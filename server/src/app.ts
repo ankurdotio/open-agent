@@ -1,6 +1,7 @@
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import morgan from 'morgan';
 import { buildAgent } from './agent/agent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
@@ -13,6 +14,7 @@ import { notFoundMiddleware } from './middleware/notFound.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
 import { sendSuccess } from './utils/apiResponse.js';
+import { AppError } from './utils/AppError.js';
 
 /** Builds a value on first use, so the server starts before any LLM is needed. */
 function lazy<T>(create: () => T): () => T {
@@ -25,8 +27,10 @@ export function createApp(deps: {
   buildAgent?: typeof buildAgent;
   buildTitleAgent?: typeof buildTitleAgent;
   authController?: AuthController;
+  mongoConnection?: { readyState: mongoose.ConnectionStates };
 } = {}) {
   const app = express();
+  const mongoConnection = deps.mongoConnection ?? mongoose.connection;
   const getAgent = lazy(() => (deps.buildAgent ?? buildAgent)());
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   app.use(helmet());
@@ -40,7 +44,12 @@ export function createApp(deps: {
   }
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
-  app.get('/api/health', (_req, res) => sendSuccess(res, 200, 'Service is healthy', { status: 'ok' }));
+  app.get('/api/health', (_req, res) => {
+    if (mongoConnection.readyState !== mongoose.ConnectionStates.connected) {
+      throw new AppError(503, 'DATABASE_UNAVAILABLE', 'Service temporarily unavailable');
+    }
+    return sendSuccess(res, 200, 'Service is healthy', { status: 'ok' });
+  });
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;

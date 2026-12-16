@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import mongoose from 'mongoose';
 import request from 'supertest';
+import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 
 describe('HTTP foundation', () => {
-  it('returns the health success envelope', async () => {
-    const response = await request(createApp()).get('/api/health');
+  it('returns the health success envelope when MongoDB is connected', async () => {
+    const mongoConnection = { readyState: mongoose.ConnectionStates.connected };
+    const response = await request(createApp({ mongoConnection })).get('/api/health');
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
@@ -12,6 +14,29 @@ describe('HTTP foundation', () => {
       message: 'Service is healthy',
       data: { status: 'ok' },
     });
+  });
+
+  it('returns a safe 503 error when MongoDB is disconnected', async () => {
+    const mongoConnection = { readyState: mongoose.ConnectionStates.disconnected };
+    const response = await request(createApp({ mongoConnection })).get('/api/health');
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      success: false,
+      message: 'Service temporarily unavailable',
+      error: { code: 'DATABASE_UNAVAILABLE', details: [] },
+    });
+  });
+
+  it('checks the current MongoDB connection state on every health request', async () => {
+    const mongoConnection = { readyState: mongoose.ConnectionStates.connecting };
+    const app = createApp({ mongoConnection });
+
+    await request(app).get('/api/health').expect(503);
+    mongoConnection.readyState = mongoose.ConnectionStates.connected;
+    await request(app).get('/api/health').expect(200);
+    mongoConnection.readyState = mongoose.ConnectionStates.disconnecting;
+    await request(app).get('/api/health').expect(503);
   });
 
   it('returns the not-found error envelope', async () => {
