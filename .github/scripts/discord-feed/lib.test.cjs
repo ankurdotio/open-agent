@@ -47,6 +47,10 @@ test('first merge ignores later merges and other authors', () => {
   assert.equal(isFirstMerge(first, all), true);
   assert.equal(isFirstMerge(second, all), false);
   assert.equal(isFirstMerge(other, all), true);
+  const tieA = pull('tie', '2026-12-10T10:00:00Z');
+  const tieB = pull('tie', '2026-12-10T10:00:00Z');
+  assert.equal(isFirstMerge(tieA, [tieA, tieB]), true);
+  assert.equal(isFirstMerge(tieB, [tieA, tieB]), false);
 });
 
 test('merged message names the student and never pings', () => {
@@ -60,8 +64,9 @@ test('merged message names the student and never pings', () => {
   assert.equal(embed.url, 'https://github.com/o/r/pull/1');
 });
 
-test('opted-out students are celebrated without a name or link', () => {
-  const payload = mergedMessage(pull('Shy', '2026-12-16T10:00:00Z'), {}, settings({ optOut: ['shy'] }));
+test('opted-out students are celebrated without a name, title or link', () => {
+  const payload = mergedMessage(pull('Shy', '2026-12-16T10:00:00Z', { title: 'Add tool by Shy (https://github.com/Shy)' }), {}, settings({ optOut: ['shy'] }));
+  assert.doesNotMatch(payload.embeds[0].description, /Add tool/);
   const [embed] = payload.embeds;
   assert.doesNotMatch(JSON.stringify(payload), /shy/i);
   assert.match(embed.description, /A Cohort 3 contributor/);
@@ -108,7 +113,7 @@ test('release thanks students merged since the last release', () => {
     settings({ optOut: ['shy'] }),
   );
   const text = payload.embeds[0].description;
-  assert.match(text, /3 merged PRs from 2 contributors/);
+  assert.match(text, /Since the last release, 2 contributors got 3 merged PRs/);
   assert.match(text, /Thank you \[asha\]/);
   assert.match(text, /and everyone else who helped/);
   assert.doesNotMatch(text, /shy|old|later/);
@@ -122,13 +127,27 @@ test('postToDiscord skips quietly without a webhook and throws on errors', async
   const notices = [];
   assert.equal(await postToDiscord({}, { webhookUrl: '', core: { notice: (m) => notices.push(m) } }), false);
   assert.equal(notices.length, 1);
-  const ok = await postToDiscord({ a: 1 }, { webhookUrl: 'https://hook', fetchImpl: async (url, init) => {
-    assert.equal(url, 'https://hook');
+  const ok = await postToDiscord({ a: 1 }, { webhookUrl: 'https://hook/x?thread_id=7', fetchImpl: async (url, init) => {
+    assert.equal(url, 'https://hook/x?thread_id=7&wait=true');
     assert.deepEqual(JSON.parse(init.body), { a: 1 });
     return { ok: true };
   } });
   assert.equal(ok, true);
   await assert.rejects(postToDiscord({}, { webhookUrl: 'https://hook', fetchImpl: async () => ({ ok: false, status: 404 }) }), /404/);
+});
+
+test('postToDiscord honors the full retry_after delay once', async () => {
+  const waits = [];
+  const responses = [
+    { ok: false, status: 429, json: async () => ({ retry_after: 40 }) },
+    { ok: true },
+  ];
+  const ok = await postToDiscord({}, { webhookUrl: 'https://hook', wait: async (ms) => waits.push(ms), fetchImpl: async () => responses.shift() });
+  assert.equal(ok, true);
+  assert.deepEqual(waits, [40_000]);
+
+  const limited = { ok: false, status: 429, json: async () => ({ retry_after: 1.5 }) };
+  await assert.rejects(postToDiscord({}, { webhookUrl: 'https://hook', wait: async () => {}, fetchImpl: async () => limited }), /429/);
 });
 
 function fakeGithub(pulls) {

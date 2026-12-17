@@ -28,10 +28,12 @@ function isOptedOut(login, settings = config) {
 // True when no other student PR by this author was merged before this one.
 function isFirstMerge(pull, mergedPulls) {
   const mergedAt = Date.parse(pull.merged_at);
-  return !mergedPulls.some((other) => other.number !== pull.number
-    && other.merged_at
-    && sameLogin(other.user?.login, pull.user.login)
-    && Date.parse(other.merged_at) <= mergedAt);
+  return !mergedPulls.some((other) => {
+    if (other.number === pull.number || !other.merged_at || !sameLogin(other.user?.login, pull.user.login)) return false;
+    const otherAt = Date.parse(other.merged_at);
+    // Equal merge times: the lower PR number counts as first.
+    return otherAt < mergedAt || (otherAt === mergedAt && other.number < pull.number);
+  });
 }
 
 function truncate(text = '', max = 200) {
@@ -61,11 +63,11 @@ function mergedMessage(pull, { firstTime = false } = {}, settings = config) {
   const login = pull.user.login;
   const hidden = isOptedOut(login, settings);
   const who = hidden ? 'A Cohort 3 contributor' : profileLink(login);
-  const title = escapeMarkdown(truncate(pull.title, 200));
   const lines = firstTime
     ? [`🎉 ${who} just got their **first PR merged**. Welcome to the contributors!`]
     : [`✅ ${who} just got a PR merged.`];
-  lines.push('', `**${title}**`);
+  // A title can name its author, so it is left out for students who opted out.
+  if (!hidden) lines.push('', `**${escapeMarkdown(truncate(pull.title, 200))}**`);
   const embed = {
     title: firstTime ? 'First contribution merged' : 'PR merged',
     description: lines.join('\n'),
@@ -100,7 +102,7 @@ function releaseMessage(release, mergedSinceLast, settings = config) {
   if (mergedSinceLast.length > 0) {
     const prs = mergedSinceLast.length === 1 ? '1 merged PR' : `${mergedSinceLast.length} merged PRs`;
     const from = people === 1 ? '1 contributor' : `${people} contributors`;
-    lines.push('', `It ships ${prs} from ${from}.`);
+    lines.push('', `Since the last release, ${from} got ${prs}.`);
     if (named.length > 0) {
       const shown = named.slice(0, 30).map(profileLink);
       const more = named.length - shown.length;
