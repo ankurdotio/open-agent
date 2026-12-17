@@ -30,8 +30,8 @@ jobs:
             server/package-lock.json
             client/package-lock.json
 
-      - name: Claim bot tests
-        run: node --test ".github/scripts/claim-bot/*.test.cjs"
+      - name: Bot script tests
+        run: node --test ".github/scripts/*/*.test.cjs"
 
       - name: Reject generated files and environment secrets
         run: |

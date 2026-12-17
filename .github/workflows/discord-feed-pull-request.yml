@@ -1,0 +1,33 @@
+name: discord-feed-pull-request
+
+# Celebrates merged PRs on Discord. Runs on pull_request_target so it can read the
+# webhook secret for PRs from forks. It never checks out or runs PR code: only the
+# base branch's .github/scripts are used, and PR text is sent as plain data.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  merged:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out trusted base scripts only
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Post merged PR
+        uses: actions/github-script@v8
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        with:
+          script: |
+            const run = require('./.github/scripts/discord-feed/merged.cjs');
+            await run({ github, context, core });

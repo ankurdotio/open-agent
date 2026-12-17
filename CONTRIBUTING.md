@@ -98,6 +98,12 @@ Review at least two classmates' PRs each week. A second pair of eyes catches bug
 
 Approve only the latest commit after checking it. A peer approval on the latest commit adds `peer-approved` and puts the PR in the maintainer's queue.
 
+## Shoutouts on Discord
+
+When your PR is merged, the bot celebrates it on the project Discord with your GitHub name, and your first merged PR gets a welcome. A leaderboard of the top contributors by merged PRs is posted every Sunday. Only good news is posted: closed PRs, expired claims, and review feedback stay on GitHub.
+
+If you'd rather not be named on Discord, tell Ankur. Your merged PRs will still be celebrated, without your name, and you won't appear on the leaderboard.
+
 ## Getting help
 
 Ask a clear question in the project Discord or on the issue. Include what you tried and the exact error, but never include keys or other secrets.
