@@ -34,11 +34,28 @@ export function ChatPage() {
   }, []);
 
   useEffect(() => {
-    if (!chatId) { setMessages([]); return; }
-    // A chat created by the first message already shows that message and its streaming reply.
-    if (startedChatId.current === chatId) { startedChatId.current = null; return; }
-    listMessages(chatId).then(setMessages)
-      .catch((reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'Unable to load messages.'));
+    let ignore = false;
+    setError('');
+
+    if (!chatId) {
+      setMessages([]);
+    } else if (startedChatId.current === chatId) {
+      // A chat created by the first message already shows that message and its streaming reply.
+      startedChatId.current = null;
+    } else {
+      setMessages([]);
+      listMessages(chatId)
+        .then((loadedMessages) => {
+          if (!ignore) setMessages(loadedMessages);
+        })
+        .catch((reason: unknown) => {
+          if (!ignore) setError(reason instanceof ApiError ? reason.message : 'Unable to load messages.');
+        });
+    }
+
+    return () => {
+      ignore = true;
+    };
   }, [chatId]);
 
   useEffect(() => {
