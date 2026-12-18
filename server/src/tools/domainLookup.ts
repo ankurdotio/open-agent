@@ -14,12 +14,19 @@ const record = z.object({
 export default tool(
   async ({ domain }) => {
     const res = await fetch(`https://rdap.org/domain/${domain}`, {
+      headers: {
+        Accept: 'application/rdap+json, application/json',
+        'User-Agent': 'QuietChat/1.0 (RDAP client)',
+      },
       redirect: 'follow',
       signal: AbortSignal.timeout(10_000),
     }).catch((cause: unknown) => {
       throw new Error('Could not reach the RDAP service.', { cause });
     });
 
+    if (res.status === 403) {
+      throw new Error('RDAP denied access (HTTP 403). Registration status is unknown.');
+    }
     if (res.status === 404) throw new Error(`No RDAP record found for ${domain}.`);
     if (res.status === 429) throw new Error('RDAP rate limit reached. Please try again later.');
     if (!res.ok) throw new Error(`RDAP lookup failed (HTTP ${res.status}).`);

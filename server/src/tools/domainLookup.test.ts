@@ -48,6 +48,10 @@ it('normalizes the domain and returns only public registration details', async (
 
   const result = await domainLookup.invoke({ domain: '  ExAmPlE.COM  ' });
   expect(fetch).toHaveBeenCalledWith('https://rdap.org/domain/example.com', {
+    headers: {
+      Accept: 'application/rdap+json, application/json',
+      'User-Agent': 'QuietChat/1.0 (RDAP client)',
+    },
     redirect: 'follow',
     signal: expect.any(AbortSignal),
   });
@@ -68,6 +72,7 @@ Nameservers: unknown`);
 });
 
 it.each([
+  [403, 'RDAP denied access (HTTP 403). Registration status is unknown.'],
   [404, 'No RDAP record found for example.com.'],
   [429, 'try again later'],
   [500, 'HTTP 500'],
