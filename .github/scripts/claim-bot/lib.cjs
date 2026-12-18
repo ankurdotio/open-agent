@@ -134,17 +134,52 @@ function getIssueLevel(labels, levels) {
     .map(([, required]) => required));
 }
 
-function decideClaim({ issue, user, labels, activeClaims, markers, mergedPrCount, now, config }) {
-  const available = labels.includes(config.labels.available);
-  const claimed = labels.includes(config.labels.claimed) || labels.includes(config.labels.inReview);
-  if (issue.state !== 'open' || !available || issue.assignees?.length || claimed) {
-    return {
-      ok: false,
-      reason: 'unavailable',
-      assignee: issue.assignees?.[0]?.login || null,
-      claim: getCurrentClaim(markers, issue.assignees?.[0]?.login),
-    };
+// Returns the label with the lowest merged-PR ceiling on this issue, or null when no label sets one.
+function getMaxMerged(labels, maxMergedForLevel = {}) {
+  const names = labels.map((label) => typeof label === 'string' ? label : label.name);
+  return Object.entries(maxMergedForLevel)
+    .filter(([label]) => names.includes(label))
+    .map(([label, max]) => ({ label, max }))
+    .sort((a, b) => a.max - b.max)[0] || null;
+}
+
+// Counting merged PRs is a search API call, so it is made only when a label sets a minimum or a maximum.
+function needsMergedCount(labels, config) {
+  return getIssueLevel(labels, config.levels) > 0 || getMaxMerged(labels, config.maxMergedForLevel) !== null;
+}
+
+// Picks the hardest level a student with this many merged PRs can claim, to suggest in a reply.
+function suggestLevel(mergedPrCount, config) {
+  return Object.entries(config.levels)
+    .filter(([label, min]) => mergedPrCount >= min && mergedPrCount <= (config.maxMergedForLevel?.[label] ?? Infinity))
+    .sort(([, a], [, b]) => b - a)[0]?.[0] || null;
+}
+
+// The text after /claim in the same comment, with each run of whitespace counted as one space.
+function getClaimNote(body = '') {
+  return body.trim().replace(/^\/claim(?=\s|$)/, '').replace(/\s+/g, ' ').trim();
+}
+
+// Checks that need only the freshly fetched issue and the comment, so a burst of /claim comments
+// on a closed, claimed or not-yet-open issue is answered without any other API call.
+function decideClaimGate({ issue, labels = labelNames(issue), body = '/claim', config }) {
+  const assignee = issue.assignees?.[0]?.login || null;
+  if (issue.state !== 'open') return { ok: false, reason: 'closed' };
+  if (assignee || labels.includes(config.labels.claimed) || labels.includes(config.labels.inReview)) {
+    return { ok: false, reason: 'claimed', assignee };
   }
+  if (!labels.includes(config.labels.available)) return { ok: false, reason: 'not-open' };
+  if (config.requireClaimNote && [...getClaimNote(body)].length < config.minClaimNoteLength) {
+    return { ok: false, reason: 'note', min: config.minClaimNoteLength };
+  }
+  return { ok: true };
+}
+
+// Pass mergedPrCount: null to skip the count. If the issue's level needs it, the result is
+// 'needs-merged-count' after every other check has passed; count then and decide again.
+function decideClaim({ issue, user, labels, body, activeClaims, markers, mergedPrCount, now, config }) {
+  const gate = decideClaimGate({ issue, labels, body, config });
+  if (!gate.ok) return gate;
   if (activeClaims.length >= config.maxActiveClaims) {
     return { ok: false, reason: 'active-claim', issue: activeClaims[0] };
   }
@@ -158,8 +193,16 @@ function decideClaim({ issue, user, labels, activeClaims, markers, mergedPrCount
       availableAt: Date.parse(cooldown.time) + config.reclaimCooldownHours * HOUR,
     };
   }
-  const required = getIssueLevel(issue.labels || [], config.levels);
-  if (mergedPrCount < required) return { ok: false, reason: 'level', required, actual: mergedPrCount };
+  const issueLabels = issue.labels || [];
+  if (needsMergedCount(issueLabels, config)) {
+    if (!Number.isFinite(mergedPrCount)) return { ok: false, reason: 'needs-merged-count' };
+    const required = getIssueLevel(issueLabels, config.levels);
+    if (mergedPrCount < required) return { ok: false, reason: 'level', required, actual: mergedPrCount };
+    const ceiling = getMaxMerged(issueLabels, config.maxMergedForLevel);
+    if (ceiling && mergedPrCount > ceiling.max) {
+      return { ok: false, reason: 'too-many-merged', label: ceiling.label, max: ceiling.max, actual: mergedPrCount };
+    }
+  }
   return { ok: true, deadline: now + config.claimHours * HOUR };
 }
 
@@ -225,6 +268,7 @@ module.exports = {
   HOUR,
   decideAssignees,
   decideClaim,
+  decideClaimGate,
   decideClaimLimit,
   decideClaimSweep,
   decidePullClosed,
@@ -234,14 +278,18 @@ module.exports = {
   formatAssigneeFix,
   formatIst,
   getAssignedAt,
+  getClaimNote,
   getCurrentClaim,
   getIssueLevel,
+  getMaxMerged,
   getNewestReview,
   hasCurrentHeadApproval,
   labelNames,
   marker,
+  needsMergedCount,
   parseClosingIssues,
   parseCommand,
   parseMarkers,
   pullStillMatches,
+  suggestLevel,
 };

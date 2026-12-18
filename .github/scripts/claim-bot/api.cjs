@@ -33,8 +33,8 @@ function createApi(github, context) {
     },
     async mergedPullCount(login) {
       const result = await github.graphql(
-        'query($query: String!) { search(query: $query, type: ISSUE, first: 1) { issueCount } }',
-        { query: `repo:${owner}/${repo} is:pr is:merged author:${login}` },
+        'query($search: String!) { search(query: $search, type: ISSUE, first: 1) { issueCount } }',
+        { search: `repo:${owner}/${repo} is:pr is:merged author:${login}` },
       );
       return result.search.issueCount;
     },

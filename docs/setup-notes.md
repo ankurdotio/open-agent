@@ -174,3 +174,22 @@
   - `bash -n` passes on Bash 3.2, and the script's helpers, JSON bodies and read-back filter were tested on their own.
   - `shellcheck` and `actionlint` are not installed.
 - Skipped: `scripts/setup-repo.sh` (including `--dry-run`) and `scripts/create-issues.sh` were not run. Nothing was pushed or changed on GitHub. Run `scripts/setup-repo.sh --dry-run` first to review every write.
+
+## Wave 2
+
+- **Issue drafts:** 23 independent drafts in `issues/wave-2/` use the wave-1 format, `wave: 2` label and bold acceptance-criteria warning.
+  - 18 `good first issue`: 10 keyless API tools, 2 offline tools, 3 small UI issues and 3 test-only issues. 5 `level: medium`, including 2 more keyless API tools. No new `level: hard`.
+  - Compared all 14 tools with the registry and wave 1. The only shared edit across wave 2 is an alphabetized export in `server/src/tools/index.tools.ts`.
+- **Two-step release:**
+  1. `scripts/create-issues.sh --hold issues/wave-2` creates missing wave labels and omits `status: available`. Without `--hold`, issues are available immediately.
+  2. Announce the opening time on Discord. At that time, `scripts/open-wave.sh 2` pages through all open `wave: 2` issues and adds `status: available` to every unassigned one, even if a claimed or in-review label remains. It prints each eligible issue, including those already available, without editing them again. Assigned issues and pull requests are excluded.
+- **Claim bot:**
+  - `maxMergedForLevel` reserves `good first issue` for students with zero merged PRs in this repository. The bot only counts merges if the level sets a positive minimum or a maximum.
+  - Claim notes are off by default. Set `requireClaimNote: true` in `.github/scripts/claim-bot/config.cjs` on the default branch to require at least 30 characters after `/claim` in the same comment. A missing or short note gets an example.
+  - After one fresh issue lookup, closed, claimed or held issues get one reply and no other lookups. The already-claimed reply no longer needs a comment-history lookup for the deadline.
+  - `CONTRIBUTING.md` lists the rules and replies. Steps 14–16 in `docs/claim-bot-test-plan.md` cover held issues, opening a wave twice, merged-PR eligibility and both claim-note settings.
+- **Checks:**
+  - `node --test ".github/scripts/claim-bot/*.test.cjs"` passed all 28 tests on Node 26.11.1. Fake GitHub calls verify early exits, conditional merge counts and the example note.
+  - Checked all 23 drafts' headers, warnings, section order and file lists. Keyless sample requests succeeded for all 12 network tools. Two quoted arXiv queries timed out, so draft 22 uses a single unquoted keyword.
+  - `bash -n` passed for both release scripts. An offline `jq` check matched held, previously available and both stale-label cases, excluding an assigned issue and a pull request.
+- **Not run:** No setup or release script was executed. No push or GitHub changes. No application package changed.

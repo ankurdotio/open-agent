@@ -1,9 +1,10 @@
 'use strict';
 
-const config = require('./config.cjs');
+const defaultConfig = require('./config.cjs');
 const {
   decideAssignees,
   decideClaim,
+  decideClaimGate,
   decideClaimLimit,
   decideRelease,
   formatAssigneeFix,
@@ -13,6 +14,7 @@ const {
   marker,
   parseCommand,
   parseMarkers,
+  suggestLevel,
 } = require('./lib.cjs');
 const { createApi } = require('./api.cjs');
 
@@ -22,24 +24,36 @@ async function setIssueLabels(api, issue, add, remove) {
   await api.setLabels(issue.number, names);
 }
 
-function failureMessage(decision, api, issue, config) {
-  if (decision.reason === 'unavailable') {
-    if (decision.assignee) {
-      const deadline = decision.claim?.time
-        ? formatIst(Date.parse(decision.claim.time) + config.claimHours * 3600000, config.timeZone)
-        : 'until it is released';
-      return `This issue is currently claimed by @${decision.assignee} ${deadline === 'until it is released' ? deadline : `until ${deadline}`}.`;
-    }
-    return 'This issue is not available to claim right now.';
+function pullRequests(count) {
+  return `${count} merged pull request${count === 1 ? '' : 's'}`;
+}
+
+function failureMessage(decision, config) {
+  if (decision.reason === 'closed') return 'This issue is closed, so it can\'t be claimed.';
+  if (decision.reason === 'claimed') {
+    return decision.assignee
+      ? `This issue is already claimed by @${decision.assignee}. If it's released, it gets \`${config.labels.available}\` again.`
+      : 'This issue is already claimed.';
+  }
+  if (decision.reason === 'not-open') return 'Claiming for this issue hasn\'t opened yet. Check Discord for the time.';
+  if (decision.reason === 'note') {
+    return `Please say what you will build, in at least ${decision.min} characters after \`/claim\` in the same comment. Post a new comment like this:\n\n\`\`\`text\n/claim I'll add the tool file, register it in index.tools.ts, and test success and an error with a mocked fetch.\n\`\`\``;
   }
   if (decision.reason === 'active-claim') {
     return `You already have an active claim: [#${decision.issue.number}](${decision.issue.html_url}). Please finish or release it first.`;
   }
   if (decision.reason === 'cooldown') return `You can claim this issue again after ${formatIst(decision.availableAt, config.timeZone)}.`;
-  return `This issue needs ${decision.required} merged pull request${decision.required === 1 ? '' : 's'}; you have ${decision.actual}. Try a good first issue.`;
+  if (decision.reason === 'too-many-merged') {
+    if (decision.label === 'good first issue') {
+      return `Good first issues are for students who haven't had a PR merged yet. You have ${decision.actual} merged, so try a \`level: medium\` issue.`;
+    }
+    return `Issues labelled \`${decision.label}\` are for students with at most ${pullRequests(decision.max)}. You have ${decision.actual} merged.`;
+  }
+  const suggestion = suggestLevel(decision.actual, config);
+  return `This issue needs ${pullRequests(decision.required)}; you have ${decision.actual}.${suggestion ? ` Try an issue labelled \`${suggestion}\`.` : ''}`;
 }
 
-module.exports = async function run({ github, context, core }) {
+module.exports = async function run({ github, context, config = defaultConfig }) {
   const issue = context.payload.issue;
   const comment = context.payload.comment;
   if (!issue || issue.pull_request || comment.user?.type === 'Bot' || comment.user?.login === 'github-actions[bot]') return;
@@ -52,8 +66,7 @@ module.exports = async function run({ github, context, core }) {
     await api.comment(issue.number, 'Maintainers do not need to claim issues. Use `/assign @login` to assign an approved contribution.');
     return;
   }
-  const comments = await api.comments(issue.number);
-  const markers = parseMarkers(comments);
+  // Re-fetch once: an earlier run for another comment may have claimed the issue since this event fired.
   const fullIssue = await api.issue(issue.number);
   const timestamp = Date.now();
 
@@ -92,23 +105,34 @@ module.exports = async function run({ github, context, core }) {
   }
 
   const user = requester;
+  const labels = labelNames(fullIssue);
+  // When a wave opens many students claim at once; most of them only need this cheap check.
+  const gate = decideClaimGate({ issue: fullIssue, labels, body: comment.body, config });
+  if (!gate.ok) {
+    await api.comment(issue.number, failureMessage(gate, config));
+    return;
+  }
+
   const assignedIssues = await api.assignedOpenIssues(user);
   const activeClaims = assignedIssues.filter((candidate) =>
     candidate.number !== issue.number &&
     labelNames(candidate).some((name) => [config.labels.claimed, config.labels.inReview].includes(name)));
-  const mergedPrCount = await api.mergedPullCount(user);
-  const decision = decideClaim({
+  const claimInput = {
     issue: fullIssue,
     user,
-    labels: labelNames(fullIssue),
+    labels,
+    body: comment.body,
     activeClaims,
-    markers,
-    mergedPrCount,
+    markers: parseMarkers(await api.comments(issue.number)),
     now: timestamp,
     config,
-  });
+  };
+  let decision = decideClaim({ ...claimInput, mergedPrCount: null });
+  if (decision.reason === 'needs-merged-count') {
+    decision = decideClaim({ ...claimInput, mergedPrCount: await api.mergedPullCount(user) });
+  }
   if (!decision.ok) {
-    await api.comment(issue.number, failureMessage(decision, api, issue, config));
+    await api.comment(issue.number, failureMessage(decision, config));
     return;
   }
 

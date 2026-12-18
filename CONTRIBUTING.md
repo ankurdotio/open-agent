@@ -4,8 +4,8 @@ QuietChat is a small AI chat app. Students add tools and features through GitHub
 
 ## The contribution path
 
-1. Find an open issue with `status: available`; start with `good first issue` if this is your first PR. This label means the bot can assign it to you.
-2. Comment `/claim`. Wait for the bot to confirm the assignment before coding. You may have one active issue and 48 hours to open a PR.
+1. Find an open issue with `status: available`. This label means the bot can assign it to you. Issues are released in waves: a new wave's issues appear first without `status: available` and can't be claimed until the wave opens at the time announced on Discord. Pick a `good first issue` if you haven't had a PR merged yet, and a `level: medium` issue after that.
+2. Read the issue's acceptance criteria before you claim. A PR that doesn't meet them will be closed and the issue released. Then comment `/claim`. Wait for the bot to confirm the assignment before coding. You may have one active issue and 48 hours to open a PR.
 3. Fork the repository, clone your fork, and add this repository as `upstream`. This keeps your work separate from the class repository.
 4. Create a branch such as `issue-12-word-count`. Branches keep separate tasks easy to review.
 5. Run the app and read the files named in the issue. Change only what the issue asks for.
@@ -24,14 +24,29 @@ QuietChat is a small AI chat app. Students add tools and features through GitHub
 
 ## Levels and bot commands
 
-- `good first issue` is level 0 and needs no merged PRs.
+- `good first issue` is only for students with no merged PRs in this repository. After your first PR is merged, move on to `level: medium`, so newer students get a turn.
 - `level: medium` needs 1 merged PR.
 - `level: hard` needs 2 merged PRs.
-- `/claim` requests an available issue. The bot checks your active claims, cooldown, and level.
+- `/claim` requests an available issue. The bot first checks that the issue is open, unclaimed and has `status: available`, then checks your active claims and cooldown. It counts your merged PRs only if the issue's level requires it.
+- Claim notes are off by default. When enabled, describe what you'll build after `/claim` in the same comment. Write at least 30 characters, not counting the command or extra whitespace. For example: `/claim I'll add the tool file, register it in index.tools.ts, and test success and an error with a mocked fetch.` Editing a comment doesn't trigger the bot, so post a new comment if the bot asks for a note.
 - `/unclaim` releases your own issue. A maintainer can release any claim.
 - `/assign @login` is for maintainers and is used for approved proposals.
 - The bot reminder at 36 hours means your 48-hour claim is nearing expiry. If no PR is opened by the deadline, the issue becomes available again.
 - When a linked PR is in review, the claim timer pauses. If changes are requested, respond within 48 hours.
+
+When a claim is refused, the bot replies with one of these messages:
+
+| Situation | Bot reply |
+| --- | --- |
+| The issue is closed | This issue is closed, so it can't be claimed. |
+| The issue is already claimed | This issue is already claimed by @login. If it's released, it gets `status: available` again. |
+| A claimed or in-review label is present but there's no assignee | This issue is already claimed. |
+| The wave hasn't opened | Claiming for this issue hasn't opened yet. Check Discord for the time. |
+| Claim notes are on and the note is missing or shorter than 30 characters | Please say what you will build, in at least 30 characters after `/claim` in the same comment. Post a new comment like this: (followed by the example above) |
+| You already hold an issue | You already have an active claim: #N. Please finish or release it first. |
+| You released this issue recently | You can claim this issue again after (date and time in IST). |
+| A `good first issue` when you already have a merged PR | Good first issues are for students who haven't had a PR merged yet. You have N merged, so try a `level: medium` issue. |
+| You need more merged PRs for this level | This issue needs N merged pull requests; you have M. Try an issue labelled (the hardest level you can claim, e.g. `good first issue`). |
 
 ## Adding a tool
 
