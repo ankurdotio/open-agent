@@ -23,6 +23,7 @@ describe('unit_converter tool', () => {
     [{ value: 1e308, from: 'km', to: 'mm' }, 'too large'],
     [{ value: 1, from: 'parsec', to: 'm' }, 'did not match expected schema'],
     [{ value: Infinity, from: 'm', to: 'km' }, 'did not match expected schema'],
+    [{ value: -Infinity, from: 'm', to: 'km' }, 'did not match expected schema'],
     [{ value: Number.NaN, from: 'm', to: 'km' }, 'did not match expected schema'],
   ])('rejects %o', async (input, message) => {
     await expect(unitConverter.invoke(input as never)).rejects.toThrow(message);
