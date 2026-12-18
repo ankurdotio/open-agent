@@ -8,8 +8,9 @@ const mass = { mg: 0.000001, g: 0.001, kg: 1, oz: 0.028349523125, lb: 0.45359237
 const temperature = {
   c: { toCelsius: (value: number) => value, fromCelsius: (value: number) => value },
   f: {
-    toCelsius: (value: number) => ((value - 32) * 5) / 9,
-    fromCelsius: (value: number) => (value * 9) / 5 + 32,
+    // Multiplying by 5 / 9 directly avoids overflowing before the division for very large values.
+    toCelsius: (value: number) => (value - 32) * (5 / 9),
+    fromCelsius: (value: number) => value * (9 / 5) + 32,
   },
   k: { toCelsius: (value: number) => value - 273.15, fromCelsius: (value: number) => value + 273.15 },
 };
@@ -27,7 +28,8 @@ const factorTables: Record<string, number>[] = [length, mass];
 function convert(value: number, from: Unit, to: Unit): number {
   for (const factors of factorTables) {
     if (from in factors && to in factors) {
-      return (value * factors[from]) / factors[to];
+      // Using the ratio keeps the intermediate value small, so only a truly too-large result overflows.
+      return value * (factors[from] / factors[to]);
     }
   }
   if (from in temperature && to in temperature) {

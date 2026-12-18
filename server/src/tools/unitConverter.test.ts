@@ -10,6 +10,9 @@ describe('unit_converter tool', () => {
     [{ value: 100, from: 'c', to: 'f' }, '100 c = 212 f'],
     [{ value: 32, from: 'f', to: 'c' }, '32 f = 0 c'],
     [{ value: 0, from: 'c', to: 'k' }, '0 c = 273.15 k'],
+    [{ value: 1e308, from: 'km', to: 'mi' }, '1e+308 km = 6.21371192237e+307 mi'],
+    [{ value: 1e308, from: 'f', to: 'c' }, '1e+308 f = 5.55555555556e+307 c'],
+    [{ value: 5e307, from: 'c', to: 'f' }, '5e+307 c = 9e+307 f'],
   ] as const)('converts %o', async (input, expected) => {
     await expect(unitConverter.invoke(input)).resolves.toBe(expected);
   });
