@@ -49,7 +49,7 @@ module.exports = async function run({ github, context, core, config }) {
   async function assign(pull, assignments, reason) {
     const exclude = assignments.map((item) => item.login);
     const login = pickReviewer({ reviewers, author: pull.user.login, exclude, load, lastAssigned });
-    if (!login) return;
+    if (!login) return false;
     const round = assignments.length + 1;
     const time = new Date(now).toISOString();
     const intro = reason === 'overdue'
@@ -60,9 +60,15 @@ module.exports = async function run({ github, context, core, config }) {
       body: `${intro}\n\n@${login}, please review this PR using the checklist in [REVIEWING.md](https://github.com/${owner}/${repo}/blob/main/REVIEWING.md). Approve the latest commit if it is good, or leave kind, specific comments. Please respond within ${settings.reviewHours} hours.\n\n${marker({ login, time, round })}`,
     });
     await github.rest.issues.addLabels({ owner, repo, issue_number: pull.number, labels: [settings.label] });
+    // The earlier reviewer's open review only goes away once someone else has taken over.
+    if (assignments.length > 0) {
+      const previous = assignments.at(-1).login;
+      load[previous] = Math.max((load[previous] || 1) - 1, 0);
+    }
     load[login] = (load[login] || 0) + 1;
     lastAssigned[login] = now;
     core.info(`PR #${pull.number}: asked ${login} (round ${round}).`);
+    return true;
   }
 
   for (const pull of pulls) {
@@ -78,12 +84,15 @@ module.exports = async function run({ github, context, core, config }) {
       await assign(pull, assignments, 'new');
       continue;
     }
+    // Restore the label if it was lost, for example when a new commit cleared peer-approved.
+    if (!labelNames(pull).includes(settings.label)) {
+      await github.rest.issues.addLabels({ owner, repo, issue_number: pull.number, labels: [settings.label] });
+    }
     if (assignments.length >= settings.maxRounds) continue;
     if (!isOverdue({ assignedAt: current.time, now, hours: settings.reviewHours })) continue;
     const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
     const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
     if (hasResponded({ login: current.login, since: current.time, reviews, comments: [...comments, ...reviewComments] })) continue;
-    load[current.login] = Math.max((load[current.login] || 1) - 1, 0);
     await assign(pull, assignments, 'overdue');
   }
 };
