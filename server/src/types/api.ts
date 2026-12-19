@@ -18,9 +18,3 @@ export interface ApiError {
   };
 }
 
-export interface ExchangeRateResponse {
-  base: string;
-  quote: string;
-  rate: number;
-  date: string;
-}

@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { tool } from 'langchain';
-import type { ExchangeRateResponse } from '../types/api.js';
+
+interface ExchangeRateResponse {
+  base: string;
+  quote: string;
+  rate: number;
+  date: string;
+}
+
 
 const currencySchema = z.object({
   from: z.string().regex(/^[A-Z]{3}$/).describe('Three-letter source currency code, e.g. USD'),
