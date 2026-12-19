@@ -26,7 +26,12 @@ export function ChatPage() {
   const bottom = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const startedChatId = useRef<string | null>(null);
+  const currentChatId = useRef(chatId);
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
+
+  useEffect(() => {
+    currentChatId.current = chatId;
+  }, [chatId]);
 
   useEffect(() => {
     listChats().then(setChats)
@@ -78,6 +83,8 @@ export function ChatPage() {
     event.preventDefault();
     const content = prompt.trim();
     if (!content || busy) return;
+    const submittedChatId = chatId;
+    let responseChatId = chatId;
     setPrompt('');
     setError('');
     setActiveTools([]);
@@ -89,10 +96,17 @@ export function ChatPage() {
     try {
       const response = await streamMessage(content, chatId);
       if (!response.body) throw new Error('The server did not start a response stream.');
-      for await (const event of readSseStream(response.body)) applyEvent(event);
+      for await (const streamEvent of readSseStream(response.body)) {
+        applyEvent(streamEvent, submittedChatId, responseChatId);
+        if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
+      }
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
-      setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+      const responseIsVisible = currentChatId.current === submittedChatId
+        || currentChatId.current === responseChatId;
+      if (responseIsVisible) {
+        setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
+        setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+      }
     } finally {
       setBusy(false);
     }
@@ -113,22 +127,29 @@ export function ChatPage() {
     input.current?.focus();
   }
 
-  function applyEvent(event: StreamEvent) {
+  function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string) {
+    const responseIsVisible = currentChatId.current === submittedChatId
+      || currentChatId.current === responseChatId;
+
     if (event.type === 'conversation') {
       if (event.conversationId === chatId) return;
-      // A new conversation already shows its first message and streaming reply, so don't reload them.
       setChats((current) => [{ id: event.conversationId, title: event.title }, ...current]);
+      if (!responseIsVisible) return;
+      // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
       navigate(`/chats/${event.conversationId}`, { replace: true });
     } else if (event.type === 'token') {
+      if (!responseIsVisible) return;
       setMessages((current) => current.map((message) =>
         message.id === 'assistant-pending' ? { ...message, content: message.content + event.text } : message));
     } else if (event.type === 'tool') {
+      if (!responseIsVisible) return;
       setActiveTools((current) => {
         const existing = current.filter((tool) => tool.name !== event.name);
         return [...existing, { name: event.name, status: event.status }];
       });
     } else if (event.type === 'done') {
+      if (!responseIsVisible) return;
       setMessages((current) => current.map((message) =>
         message.id === 'assistant-pending'
           ? { ...message, id: event.messageId, content: event.text, toolsUsed: event.toolsUsed }
@@ -137,6 +158,7 @@ export function ChatPage() {
       setChats((current) => current.map((chat) =>
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
     } else if (event.type === 'error') {
+      if (!responseIsVisible) return;
       setError(event.message);
       setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       setActiveTools([]);
