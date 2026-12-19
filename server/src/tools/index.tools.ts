@@ -3,6 +3,7 @@ export { default as calculator } from './calculator.js';
 export { default as convertTimeZone } from './convertTimeZone.js';
 export { default as currentTime } from './currentTime.js';
 export { default as dateDifference } from './dateDifference.js';
+export { default as dictionary } from './dictionary.js';
 export { default as ipCountry } from './ipCountry.js';
 export { default as npmPackage } from './npmPackage.js';
 export { default as postalCodeLookup } from './postalCodeLookup.js';
