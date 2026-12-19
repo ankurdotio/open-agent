@@ -7,6 +7,7 @@ export { default as ipCountry } from './ipCountry.js';
 export { default as npmPackage } from './npmPackage.js';
 export { default as postalCodeLookup } from './postalCodeLookup.js';
 export { default as publicHolidays } from './publicHolidays.js';
+export { default as recentEarthquakes } from './recentEarthquakes.js';
 export { default as safeJoke } from './safeJoke.js';
 export { default as unitConverter } from './unitConverter.js';
 export { default as weather } from './weather.js';
