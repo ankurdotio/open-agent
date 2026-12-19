@@ -101,12 +101,17 @@ module.exports = async function run({ github, context, core, config }) {
     }
     const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
     const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
+    // After new commits, only reviews and line comments on the latest commit count as a response.
+    const headChanged = Boolean(current.sha) && current.sha !== pull.head.sha;
+    const usable = headChanged
+      ? reviewComments.filter((item) => item.commit_id === pull.head.sha)
+      : [...comments, ...reviewComments];
     const responded = hasResponded({
-      login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: [...comments, ...reviewComments],
+      login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: usable,
     });
     if (responded) continue;
     // New commits since the request and no review of them yet: give the same reviewer a fresh window.
-    if (current.sha && current.sha !== pull.head.sha) {
+    if (headChanged) {
       await github.rest.issues.createComment({
         owner, repo, issue_number: pull.number,
         body: `New commits were pushed. @${current.login}, please take another look when you can, within ${settings.reviewHours} hours.\n\n${marker({ login: current.login, time: new Date(now).toISOString(), round: current.round, sha: pull.head.sha, refresh: true })}`,
