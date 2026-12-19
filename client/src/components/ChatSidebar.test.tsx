@@ -58,5 +58,7 @@ describe('ChatSidebar search', () => {
     await user.type(screen.getByRole('searchbox', { name: 'Search chats' }), 'recipes');
 
     expect(screen.getByText('No matching chats')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Trip to Kyoto' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Team time zones' })).not.toBeInTheDocument();
   });
 });
