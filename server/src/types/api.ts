@@ -17,3 +17,10 @@ export interface ApiError {
     details: ApiFieldError[];
   };
 }
+
+export interface ExchangeRateResponse {
+  base: string;
+  quote: string;
+  rate: number;
+  date: string;
+}
