@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateTextStats } from './textStats.js';
-import textStats from './textStats.js';
+import textStats, { calculateTextStats } from './textStats.js';
 
 describe('textStats', () => {
   it('handles empty text', () => {
@@ -34,15 +33,15 @@ describe('textStats', () => {
   });
 
   it('tests the tool through invoke', async () => {
-  const result = await textStats.invoke({
-    text: 'Hello world.\nHow are you?',
-  });
+    const result = await textStats.invoke({
+      text: 'Hello world.\nHow are you?',
+    });
 
-  expect(JSON.parse(result)).toMatchObject({
-    words: 5,
-    characters: 25,
-    lines: 2,
-    sentences: 2,
+    expect(JSON.parse(result)).toMatchObject({
+      words: 5,
+      characters: 25,
+      lines: 2,
+      sentences: 2,
+    });
   });
-});
 });

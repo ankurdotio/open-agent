@@ -1,6 +1,6 @@
+
 import { tool } from 'langchain';
 import { z } from 'zod';
-
 
 const CHARACTER_COUNT_CONVENTION =
   'characters includes spaces, tabs, and newlines; empty text returns 0 for all counts.';
