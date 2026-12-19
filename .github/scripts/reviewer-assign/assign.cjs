@@ -35,6 +35,13 @@ module.exports = async function run({ github, context, core, config }) {
     state.set(pull.number, { comments, assignments: parseAssignments(comments) });
   }
 
+  // Recently closed PRs still count towards rotation, so the same student isn't picked again and again.
+  const closed = (await github.rest.pulls.list({ owner, repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 30 })).data;
+  const closedAssignments = [];
+  for (const pull of closed) {
+    closedAssignments.push(...parseAssignments(await paginate(github.rest.issues.listComments, { issue_number: pull.number })));
+  }
+
   // How many open PRs each reviewer holds, and when each was last asked.
   const load = {};
   const lastAssigned = {};
@@ -44,6 +51,10 @@ module.exports = async function run({ github, context, core, config }) {
     for (const item of state.get(pull.number).assignments) {
       lastAssigned[item.login] = Math.max(lastAssigned[item.login] || 0, Date.parse(item.time));
     }
+  }
+
+  for (const item of closedAssignments) {
+    lastAssigned[item.login] = Math.max(lastAssigned[item.login] || 0, Date.parse(item.time));
   }
 
   async function assign(pull, assignments, reason) {
@@ -57,7 +68,7 @@ module.exports = async function run({ github, context, core, config }) {
       : 'Thanks for the PR! A classmate will review it.';
     await github.rest.issues.createComment({
       owner, repo, issue_number: pull.number,
-      body: `${intro}\n\n@${login}, please review this PR using the checklist in [REVIEWING.md](https://github.com/${owner}/${repo}/blob/main/REVIEWING.md). Approve the latest commit if it is good, or leave kind, specific comments. Please respond within ${settings.reviewHours} hours.\n\n${marker({ login, time, round })}`,
+      body: `${intro}\n\n@${login}, please review this PR using the checklist in [REVIEWING.md](https://github.com/${owner}/${repo}/blob/main/REVIEWING.md). Approve the latest commit if it is good, or leave kind, specific comments. Please respond within ${settings.reviewHours} hours.\n\n${marker({ login, time, round, sha: pull.head.sha })}`,
     });
     await github.rest.issues.addLabels({ owner, repo, issue_number: pull.number, labels: [settings.label] });
     // The earlier reviewer's open review only goes away once someone else has taken over.
@@ -92,7 +103,7 @@ module.exports = async function run({ github, context, core, config }) {
     if (!isOverdue({ assignedAt: current.time, now, hours: settings.reviewHours })) continue;
     const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
     const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
-    if (hasResponded({ login: current.login, since: current.time, reviews, comments: [...comments, ...reviewComments] })) continue;
+    if (hasResponded({ login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: [...comments, ...reviewComments] })) continue;
     await assign(pull, assignments, 'overdue');
   }
 };

@@ -37,6 +37,12 @@ test('hasResponded needs a review or comment after the request', () => {
   assert.equal(hasResponded({ login: 'b', since, comments: [after] }), false);
 });
 
+test('hasResponded ignores a review of an older commit', () => {
+  const review = { user: { login: 'a' }, submitted_at: '2026-01-01T05:00:00Z', commit_id: 'old' };
+  assert.equal(hasResponded({ login: 'a', since: '2026-01-01T00:00:00Z', headSha: 'new', reviews: [review] }), false);
+  assert.equal(hasResponded({ login: 'a', since: '2026-01-01T00:00:00Z', headSha: 'old', reviews: [review] }), true);
+});
+
 test('isOverdue turns true once the review window has passed', () => {
   const assignedAt = '2026-01-01T00:00:00Z';
   const base = Date.parse(assignedAt);

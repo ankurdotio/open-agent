@@ -38,10 +38,11 @@ function pickReviewer({ reviewers, author, exclude = [], load = {}, lastAssigned
   return options[0] || null;
 }
 
-// A review counts when the assigned student reviewed or commented after being asked.
-function hasResponded({ login, since, reviews = [], comments = [] }) {
+// A review counts when the assigned student reviewed the latest commit, or commented, after being asked.
+function hasResponded({ login, since, headSha, reviews = [], comments = [] }) {
   const after = (time) => Date.parse(time) > Date.parse(since);
-  return reviews.some((item) => sameLogin(item.user?.login, login) && after(item.submitted_at))
+  return reviews.some((item) => sameLogin(item.user?.login, login) && after(item.submitted_at)
+      && (!headSha || item.commit_id === headSha))
     || comments.some((item) => sameLogin(item.user?.login, login) && after(item.created_at));
 }
 
