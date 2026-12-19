@@ -51,7 +51,13 @@ describe('conversation API', () => {
   });
 
   it('starts a conversation, streams the reply, saves both messages, and saves the AI title', async () => {
-    const app = scriptedApp([new AIMessage('The answer is 42.')], [new AIMessage('"Title: The Ultimate Answer."')]);
+    const titleModel = new ScriptedModel([new AIMessage('"Title: The Ultimate Answer."')]);
+    const titleSpy = vi.spyOn(titleModel, '_generate');
+
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('The answer is 42.')])),
+      buildTitleAgent: () => buildTitleAgent(titleModel),
+    });
     const token = await register(app, 'stream@example.com');
     const response = await request(app)
       .post('/api/conversation')
@@ -69,6 +75,17 @@ describe('conversation API', () => {
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
     expect(messages[1].content).toBe('The answer is 42.');
     expect(savedChat?.title).toBe('The Ultimate Answer');
+    expect(titleSpy).toHaveBeenCalledTimes(1);
+
+    const titleMessages = titleSpy.mock.calls[0][0];
+
+    expect(titleMessages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          content: 'User: What is the answer?\nAssistant: The answer is 42.',
+        }),
+      ]),
+    );
   });
 
   it('continues an existing conversation without creating or renaming one', async () => {

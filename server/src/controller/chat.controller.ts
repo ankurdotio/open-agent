@@ -76,8 +76,8 @@ export class ChatController {
       role: message.role,
       content: message.content,
     }));
-    // The title agent runs alongside the reply, so the title is usually ready when the reply ends.
-    const titleTask = chat.title === DEFAULT_CHAT_TITLE ? this.nameConversation(chatId, content) : undefined;
+    // Generate the conversation title after the first successful assistant reply.
+    let titleTask: Promise<string | undefined> | undefined;
 
     res.status(200).set({
       'Content-Type': 'text/event-stream',
@@ -104,6 +104,10 @@ export class ChatController {
             content: event.text,
             toolsUsed: event.toolsUsed,
           });
+
+          if (chat.title === DEFAULT_CHAT_TITLE) {
+            titleTask = this.nameConversation(chatId, content, event.text);
+          }
           await this.chats.touch(chatId);
           writeSseEvent(res, {
             type: 'done',
@@ -140,10 +144,15 @@ export class ChatController {
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */
-  private async nameConversation(chatId: string, firstMessage: string): Promise<string | undefined> {
+  private async nameConversation(
+    chatId: string,
+    firstMessage: string,
+    assistantReply: string,
+  ): Promise<string | undefined> {
     let title: string;
+    const context = `User: ${firstMessage}\nAssistant: ${assistantReply}`;
     try {
-      title = await generateTitle(this.getTitleAgent(), firstMessage, AbortSignal.timeout(TITLE_TIMEOUT_MS));
+      title = await generateTitle(this.getTitleAgent(), context, AbortSignal.timeout(TITLE_TIMEOUT_MS));
     } catch (error) {
       console.error('Title generation failed; using the first message instead.', error);
       title = fallbackTitle(firstMessage);
