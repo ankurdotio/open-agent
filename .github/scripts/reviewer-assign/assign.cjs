@@ -99,7 +99,13 @@ module.exports = async function run({ github, context, core, config }) {
     if (!labelNames(pull).includes(settings.label)) {
       await github.rest.issues.addLabels({ owner, repo, issue_number: pull.number, labels: [settings.label] });
     }
-    // New commits since the request: give the same reviewer a fresh window to look again.
+    const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
+    const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
+    const responded = hasResponded({
+      login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: [...comments, ...reviewComments],
+    });
+    if (responded) continue;
+    // New commits since the request and no review of them yet: give the same reviewer a fresh window.
     if (current.sha && current.sha !== pull.head.sha) {
       await github.rest.issues.createComment({
         owner, repo, issue_number: pull.number,
@@ -109,9 +115,6 @@ module.exports = async function run({ github, context, core, config }) {
     }
     if (assignments.filter((item) => !item.refresh).length >= settings.maxRounds) continue;
     if (!isOverdue({ assignedAt: current.time, now, hours: settings.reviewHours })) continue;
-    const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
-    const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
-    if (hasResponded({ login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: [...comments, ...reviewComments] })) continue;
     await assign(pull, assignments, 'overdue');
   }
 };
