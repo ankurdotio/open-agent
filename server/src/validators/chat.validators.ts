@@ -7,8 +7,20 @@ export const conversationIdValidators = [
 
 /** Validates a trimmed message and the optional conversation it continues. */
 export const sendMessageValidators = [
-  body('content').trim().isLength({ min: 1, max: 4000 }).withMessage('Message must be 1–4000 characters'),
-  body('conversationId').optional().isMongoId().withMessage('Invalid conversation id'),
+  body('content')
+    .isString()
+    .withMessage('content must be a string')
+    .bail()
+    .trim()
+    .isLength({ min: 1, max: 4000 })
+    .withMessage('Message must be 1-4000 characters'),
+  body('conversationId')
+    .optional()
+    .isString()
+    .withMessage('conversationId must be a string')
+    .bail()
+    .isMongoId()
+    .withMessage('Invalid conversation id'),
 ];
 
 /** Validates the conversation id and replacement title for a rename request. */
