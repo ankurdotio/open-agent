@@ -61,7 +61,7 @@ module.exports = async function run({ github, context, core, config }) {
     const exclude = assignments.map((item) => item.login);
     const login = pickReviewer({ reviewers, author: pull.user.login, exclude, load, lastAssigned });
     if (!login) return false;
-    const round = assignments.length + 1;
+    const round = assignments.filter((item) => !item.refresh).length + 1;
     const time = new Date(now).toISOString();
     const intro = reason === 'overdue'
       ? `@${assignments.at(-1).login} has not had a chance to review in ${settings.reviewHours} hours, so this PR moves to a new reviewer.`
@@ -99,7 +99,15 @@ module.exports = async function run({ github, context, core, config }) {
     if (!labelNames(pull).includes(settings.label)) {
       await github.rest.issues.addLabels({ owner, repo, issue_number: pull.number, labels: [settings.label] });
     }
-    if (assignments.length >= settings.maxRounds) continue;
+    // New commits since the request: give the same reviewer a fresh window to look again.
+    if (current.sha && current.sha !== pull.head.sha) {
+      await github.rest.issues.createComment({
+        owner, repo, issue_number: pull.number,
+        body: `New commits were pushed. @${current.login}, please take another look when you can, within ${settings.reviewHours} hours.\n\n${marker({ login: current.login, time: new Date(now).toISOString(), round: current.round, sha: pull.head.sha, refresh: true })}`,
+      });
+      continue;
+    }
+    if (assignments.filter((item) => !item.refresh).length >= settings.maxRounds) continue;
     if (!isOverdue({ assignedAt: current.time, now, hours: settings.reviewHours })) continue;
     const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
     const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
