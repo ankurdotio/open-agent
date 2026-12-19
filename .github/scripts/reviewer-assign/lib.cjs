@@ -1,0 +1,52 @@
+'use strict';
+
+const HOUR = 60 * 60 * 1000;
+const MARKER = /<!-- reviewer-assign:(\{.*?\}) -->/g;
+
+function marker(data) {
+  return `<!-- reviewer-assign:${JSON.stringify(data)} -->`;
+}
+
+// Reads every assignment note the workflow left on a PR, oldest first.
+function parseAssignments(comments = []) {
+  const found = [];
+  for (const comment of comments) {
+    if (comment.user?.login !== 'github-actions[bot]') continue;
+    for (const match of comment.body?.matchAll(MARKER) || []) {
+      try {
+        found.push(JSON.parse(match[1]));
+      } catch {
+        // Ignore a damaged note.
+      }
+    }
+  }
+  return found.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+}
+
+function sameLogin(a, b) {
+  return String(a).toLowerCase() === String(b).toLowerCase();
+}
+
+// Picks the reviewer with the fewest open PRs, then the one who was assigned longest ago.
+function pickReviewer({ reviewers, author, exclude = [], load = {}, lastAssigned = {} }) {
+  const options = reviewers.filter((login) =>
+    !sameLogin(login, author) && !exclude.some((other) => sameLogin(other, login)));
+  options.sort((a, b) =>
+    (load[a] || 0) - (load[b] || 0)
+    || (lastAssigned[a] || 0) - (lastAssigned[b] || 0)
+    || a.localeCompare(b));
+  return options[0] || null;
+}
+
+// A review counts when the assigned student reviewed or commented after being asked.
+function hasResponded({ login, since, reviews = [], comments = [] }) {
+  const after = (time) => Date.parse(time) > Date.parse(since);
+  return reviews.some((item) => sameLogin(item.user?.login, login) && after(item.submitted_at))
+    || comments.some((item) => sameLogin(item.user?.login, login) && after(item.created_at));
+}
+
+function isOverdue({ assignedAt, now, hours }) {
+  return now - Date.parse(assignedAt) >= hours * HOUR;
+}
+
+module.exports = { marker, parseAssignments, pickReviewer, hasResponded, isOverdue, sameLogin };
