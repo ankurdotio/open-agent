@@ -3,14 +3,14 @@ import { tool } from 'langchain';
 import type { ExchangeRateResponse } from '../types/api.js';
 
 const currencySchema = z.object({
-  from: z.string().regex(/^[A-Z]{3}$/),
-  to: z.string().regex(/^[A-Z]{3}$/),
-  amount: z.number().positive().finite(),
+  from: z.string().regex(/^[A-Z]{3}$/).describe('Three-letter source currency code, e.g. USD'),
+  to: z.string().regex(/^[A-Z]{3}$/).describe('Three-letter target currency code, e.g. INR'),
+  amount: z.number().positive().finite().describe('Positive amount to convert, e.g. 100'),
 });
 
 export default tool(
   async ({ from, to, amount }) => {
-    const response = await fetch(`https://api.frankfurter.dev/v2/rate/${from}/${to}`);
+    const response = await fetch(`https://api.frankfurter.dev/v2/rate/${from}/${to}`, { signal: AbortSignal.timeout(10_000) });
 
     if (!response.ok) {
       if (response.status === 404) {
