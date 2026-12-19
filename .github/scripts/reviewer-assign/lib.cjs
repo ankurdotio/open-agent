@@ -46,8 +46,14 @@ function hasResponded({ login, since, headSha, reviews = [], comments = [] }) {
     || comments.some((item) => sameLogin(item.user?.login, login) && after(item.created_at));
 }
 
+// Line comments made on the newest commit. A reply in an old thread can report the newest commit_id,
+// so original_commit_id (the commit the thread started on) is the one to trust.
+function commentsOnHead(reviewComments = [], headSha) {
+  return reviewComments.filter((item) => (item.original_commit_id || item.commit_id) === headSha);
+}
+
 function isOverdue({ assignedAt, now, hours }) {
   return now - Date.parse(assignedAt) >= hours * HOUR;
 }
 
-module.exports = { marker, parseAssignments, pickReviewer, hasResponded, isOverdue, sameLogin };
+module.exports = { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue, sameLogin };

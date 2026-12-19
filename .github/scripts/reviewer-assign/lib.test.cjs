@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { marker, parseAssignments, pickReviewer, hasResponded, isOverdue } = require('./lib.cjs');
+const { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue } = require('./lib.cjs');
 
 const bot = { login: 'github-actions[bot]' };
 
@@ -48,4 +48,12 @@ test('isOverdue turns true once the review window has passed', () => {
   const base = Date.parse(assignedAt);
   assert.equal(isOverdue({ assignedAt, now: base + 47 * 3600e3, hours: 48 }), false);
   assert.equal(isOverdue({ assignedAt, now: base + 48 * 3600e3, hours: 48 }), true);
+});
+
+test('a reply in an old thread does not count even when it reports the newest commit', () => {
+  const since = '2026-01-01T00:00:00Z';
+  const reply = { user: { login: 'a' }, created_at: '2026-01-02T00:00:00Z', commit_id: 'new', original_commit_id: 'old', in_reply_to_id: 5 };
+  const fresh = { user: { login: 'a' }, created_at: '2026-01-02T00:00:00Z', commit_id: 'new', original_commit_id: 'new' };
+  assert.equal(hasResponded({ login: 'a', since, headSha: 'new', comments: commentsOnHead([reply], 'new') }), false);
+  assert.equal(hasResponded({ login: 'a', since, headSha: 'new', comments: commentsOnHead([reply, fresh], 'new') }), true);
 });

@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
-const { marker, parseAssignments, pickReviewer, hasResponded, isOverdue } = require('./lib.cjs');
+const { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue } = require('./lib.cjs');
 
 const MAINTAINERS = ['ankurdotio'];
 const PEER_APPROVED = 'peer-approved';
@@ -104,7 +104,7 @@ module.exports = async function run({ github, context, core, config }) {
     // After new commits, only reviews and line comments on the latest commit count as a response.
     const headChanged = Boolean(current.sha) && current.sha !== pull.head.sha;
     const usable = headChanged
-      ? reviewComments.filter((item) => item.commit_id === pull.head.sha)
+      ? commentsOnHead(reviewComments, pull.head.sha)
       : [...comments, ...reviewComments];
     const responded = hasResponded({
       login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: usable,
