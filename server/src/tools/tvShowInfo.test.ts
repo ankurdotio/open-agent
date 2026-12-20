@@ -117,4 +117,35 @@ describe('tvShowInfo tool', () => {
       'TVMaze service returned an HTTP error (500).',
     );
   });
+  it('accepts a show name between 51 and 100 characters', async () => {
+    const longName = 'A'.repeat(60);
+    const mockShow = {
+      name: longName,
+      status: 'Running',
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(mockShow), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await tvShowInfo.invoke({ name: longName });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl] = fetchMock.mock.calls[0] as [string];
+    expect(calledUrl).toBe(`https://api.tvmaze.com/singlesearch/shows?q=${longName}`);
+    expect(result).toContain(`Name: ${longName}`);
+  });
+
+  it('rejects a show name longer than 100 characters before calling fetch', async () => {
+    const tooLongName = 'A'.repeat(101);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(tvShowInfo.invoke({ name: tooLongName })).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

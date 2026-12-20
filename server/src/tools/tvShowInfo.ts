@@ -126,6 +126,6 @@ export default tool(
     name : 'tv_show_info',
     description : 'Gets basic information about a TV show including its premiere date, status, genres, network, rating, and a short summary. Use this tool when users ask about a TV show.',
     schema : z.object({
-        name: z.string().trim().min(1 ,'TV show cannot be empty').max(50, 'TV show name is too long.').describe('TV show name to look up, e.g. Panchayat')
+        name: z.string().trim().min(1 ,'TV show cannot be empty').max(100, 'TV show name is too long.').describe('TV show name to look up, e.g. Panchayat')
     })
 })
