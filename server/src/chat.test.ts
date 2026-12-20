@@ -239,4 +239,39 @@ describe('conversation API', () => {
     expect(badId.body.error.details).toContainEqual({ field: 'conversationId', message: 'Invalid conversation id' });
     expect(await ChatModel.countDocuments()).toBe(0);
   });
+
+    it('updates conversation activity when the assistant reply fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const app = scriptedApp([]);
+    const token = await register(app, 'failed-reply@example.com');
+
+    const user = await UserModel.findOne({ email: 'failed-reply@example.com' });
+    const chat = await ChatModel.create({
+      userId: user?._id,
+      title: 'Existing conversation',
+    });
+
+    const oldUpdatedAt = new Date('2020-01-01T00:00:00.000Z');
+
+    await ChatModel.updateOne(
+      { _id: chat._id },
+      { $set: { updatedAt: oldUpdatedAt } },
+      { timestamps: false },
+    );
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        content: 'Hello, assistant!',
+        conversationId: chat._id.toString(),
+      });
+
+    const updatedChat = await ChatModel.findById(chat._id);
+
+    expect(response.text).toContain('event: error');
+    expect(updatedChat).not.toBeNull();
+    expect(updatedChat!.updatedAt.getTime()).toBeGreaterThan(oldUpdatedAt.getTime());
+  });
 });
