@@ -46,13 +46,11 @@ const arxivSearch = tool(
       max_results: String(maxResults),
     });
      
-    // 1. Joins with dots -> "https://arxiv.org"
+    // Build the arXiv API host and endpoint path
     const host = ['https://export', 'arxiv', 'org'].join('.');
-
-    // 2. Joins with slashes -> "https://arxiv.org"
     const baseUrl = [host, 'api', 'query'].join('/');
 
-    // 3. Appends the query parameters -> "https://arxiv.org"
+    // Append encoded query parameters (search_query, start, max_results)
     const url = baseUrl + '?' + params.toString();
     const res = await fetch(url, {
       signal: AbortSignal.timeout(10_000),
