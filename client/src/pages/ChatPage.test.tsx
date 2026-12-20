@@ -321,6 +321,46 @@ describe('chat workspace', () => {
     expect(screen.getByRole('link', { name: 'New chat' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('keeps a fresh composer empty when an earlier new-chat reply finishes late', async () => {
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+          },
+        }), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First prompt{Enter}');
+    await waitFor(() => expect(streamController).toBeDefined());
+    await act(async () => {
+      streamController?.enqueue(new TextEncoder().encode(
+        'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n',
+      ));
+    });
+    expect(await screen.findByRole('link', { name: 'New chat' })).toHaveAttribute('aria-current', 'page');
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    expect(composer).toHaveValue('');
+
+    await act(async () => {
+      streamController?.enqueue(new TextEncoder().encode(
+        'event: done\ndata: {"messageId":"reply-1","text":"Old reply","toolsUsed":[]}\n\n',
+      ));
+      streamController?.close();
+    });
+
+    expect(composer).toHaveValue('');
+    expect(screen.queryByText('Old reply')).not.toBeInTheDocument();
+  });
+
   it('continues the open conversation by sending its id', async () => {
     const { sent } = stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'

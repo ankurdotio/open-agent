@@ -116,8 +116,8 @@ export function ChatPage() {
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
       }
     } catch (reason) {
-      const responseIsVisible = currentChatId.current === submittedChatId
-        || currentChatId.current === responseChatId;
+      const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
+        || (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
         setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
@@ -143,8 +143,8 @@ export function ChatPage() {
   }
 
   function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string) {
-    const responseIsVisible = currentChatId.current === submittedChatId
-      || currentChatId.current === responseChatId;
+    const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
+      || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
       if (event.conversationId === chatId) return;
