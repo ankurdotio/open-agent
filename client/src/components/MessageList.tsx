@@ -3,6 +3,7 @@ import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge } from './ToolBadge.tsx';
+import { AvailableTools } from './AvailableTools.tsx';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
@@ -28,6 +29,7 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
             </button>
           ))}
         </div>
+        <AvailableTools />
       </div>
     );
   }
