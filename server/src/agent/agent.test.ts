@@ -34,3 +34,37 @@ describe('buildAgent tool call limit', () => {
     expect(result.messages.at(-1)?.content).toBe('Final answer.');
   });
 });
+
+it('still returns a final answer when the blocked call is alone in its turn', async () => {
+  const turns = Array.from({ length: MAX_TOOL_CALLS_PER_REPLY + 1 }, (_, i) => calculatorCalls(i, 1));
+  const agent = buildAgent(new ScriptedModel([...turns, new AIMessage('Final answer.')]));
+
+  const result = await agent.invoke({ messages: [new HumanMessage('Keep calculating')] });
+
+  const toolMessages = result.messages.filter((m) => ToolMessage.isInstance(m));
+  const blocked = toolMessages.filter((m) => String(m.content).includes('Tool call limit exceeded'));
+  const realAnswers = toolMessages.length - blocked.length;
+
+  expect(realAnswers).toBeLessThanOrEqual(MAX_TOOL_CALLS_PER_REPLY);
+  expect(blocked.length).toBeGreaterThan(0);
+  expect(result.messages.at(-1)?.content).toBe('Final answer.');
+});
+
+it('stops retrying after repeated blocked tool calls', async () => {
+  const turns = Array.from({ length: MAX_TOOL_CALLS_PER_REPLY + 5 }, (_, i) =>
+    calculatorCalls(i, 1),
+  );
+  const agent = buildAgent(new ScriptedModel([...turns, new AIMessage('Final answer.')]));
+
+  const result = await agent.invoke({ messages: [new HumanMessage('Keep calculating')] });
+
+  const blocked = result.messages.filter(
+    (message) =>
+      ToolMessage.isInstance(message) &&
+      String(message.content).includes('Tool call limit exceeded'),
+  );
+  expect(blocked).toHaveLength(4);
+  const last = result.messages.at(-1);
+  expect(AIMessage.isInstance(last)).toBe(true);
+  expect(String(last?.content).length).toBeGreaterThan(0);
+});
