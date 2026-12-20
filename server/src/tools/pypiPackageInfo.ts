@@ -17,6 +17,7 @@ const responseSchema = z.object({
     requires_python: z.string().nullable().optional(),
     summary: z.string().nullable().optional(),
     home_page: z.string().nullable().optional(),
+    project_urls: z.record(z.string(), z.string()).nullable().optional(),
   }),
 });
 
@@ -49,13 +50,16 @@ export default tool(
 
     const infoVar = infos.data.info;
 
+    const homepage =
+      infoVar.home_page || infoVar.project_urls?.Homepage;
+
     return [
       `name: ${infoVar.name}`,
       `latest_version: ${infoVar.version}`,
       `summary: ${infoVar.summary || 'not specified'}`,
       `requires_python: ${infoVar.requires_python || 'not specified'}`,
-      ...(infoVar.home_page
-        ? [`homepage: ${infoVar.home_page}`]
+      ...(homepage
+        ? [`homepage: ${homepage}`]
         : []),
     ].join('\n');
   },

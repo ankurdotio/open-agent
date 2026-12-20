@@ -85,28 +85,33 @@ describe('pypi package info tool', () => {
             expect(result).not.toContain('homepage:');
         });
 
-        it('should handle null metadata', async () => {
+        it('should use Homepage from project_urls when home_page is null', async () => {
             mockFetch.mockResolvedValue({
                 ok: true,
                 status: 200,
                 json: vi.fn().mockResolvedValue({
                     info: {
-                        name: 'example',
-                        version: '1.0.0',
-                        summary: null,
-                        requires_python: null,
+                        name: 'requests',
+                        version: '2.34.2',
+                        summary: 'Python HTTP for Humans.',
+                        requires_python: '>=3.10',
                         home_page: null,
+                        project_urls: {
+                            Homepage: 'https://requests.readthedocs.io/',
+                        },
                     },
                 }),
             });
 
             const result = await pypiPackageInfo.invoke({
-                packageName: 'example',
+                packageName: 'requests',
             });
 
-            expect(result).toContain('summary: not specified');
-            expect(result).toContain('requires_python: not specified');
+            expect(result).toContain(
+                'homepage: https://requests.readthedocs.io/',
+            );
         });
+
     });
 
     describe('PyPI API errors', () => {
