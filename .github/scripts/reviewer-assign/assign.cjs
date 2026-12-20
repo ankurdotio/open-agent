@@ -17,7 +17,7 @@ function skipped(pull) {
     || labelNames(pull).includes(PEER_APPROVED);
 }
 
-module.exports = async function run({ github, context, core, config }) {
+module.exports = async function run({ github, context, core, config, now = Date.now() }) {
   const { owner, repo } = context.repo;
   const settings = config || JSON.parse(fs.readFileSync('.github/reviewers.json', 'utf8'));
   const reviewers = settings.reviewers || [];
@@ -27,7 +27,6 @@ module.exports = async function run({ github, context, core, config }) {
   }
 
   const paginate = (method, params) => github.paginate(method, { owner, repo, per_page: 100, ...params });
-  const now = Date.now();
   const pulls = await paginate(github.rest.pulls.list, { state: 'open' });
   const state = new Map();
   for (const pull of pulls) {
@@ -101,11 +100,10 @@ module.exports = async function run({ github, context, core, config }) {
     }
     const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
     const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
-    // After new commits, only reviews and line comments on the latest commit count as a response.
+    // Line comments always have to belong to the latest commit, even on later sweeps. Conversation comments
+    // are only trusted while the head is unchanged, because they carry no commit.
     const headChanged = Boolean(current.sha) && current.sha !== pull.head.sha;
-    const usable = headChanged
-      ? commentsOnHead(reviewComments, pull.head.sha)
-      : [...comments, ...reviewComments];
+    const usable = [...(headChanged ? [] : comments), ...commentsOnHead(reviewComments, pull.head.sha)];
     const responded = hasResponded({
       login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: usable,
     });
