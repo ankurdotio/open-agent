@@ -15,6 +15,9 @@ const suggestions = [
 ];
 
 export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
+
+
+
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center">
@@ -37,15 +40,29 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
         <article key={message.id}
           className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
           {message.content}
+
+
         </article>
       ) : (
         <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
+
       ))}
     </div>
   );
 }
 
 function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+  function formatMessageTime(createdAt?: string) {
+  if (!createdAt) return '';
+
+  return new Date(createdAt).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+  
+  
   const pending = message.id === 'assistant-pending';
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
@@ -57,8 +74,18 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
-      {message.content && <div className="whitespace-pre-wrap leading-8">{message.content}</div>}
-      {!pending && message.content && <CopyButton text={message.content} />}
+      {message.content && <div className="whitespace-pre-wrap leading-8">
+        {message.content}</div>}
+      <p className=' flex items-center ' >
+        {!pending && message.content && <CopyButton text={message.content} />}
+
+        {!pending && message.createdAt && (
+          <time className="mt-2 block text-xs text-muted">
+            {formatMessageTime(message.createdAt)}
+          </time>
+        )}
+      </p>
+
     </article>
   );
 }

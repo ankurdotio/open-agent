@@ -1,7 +1,7 @@
 import { request, requestStream } from './client.ts';
 
 export type Chat = { id: string; title: string };
-export type Message = { id: string; role: 'user' | 'assistant'; content: string; toolsUsed?: string[] };
+export type Message = { id: string; role: 'user' | 'assistant'; content: string; toolsUsed?: string[], createdAt?: string; };
 
 export async function listChats(): Promise<Chat[]> {
   return (await request<{ conversations: Chat[] }>('/conversation')).conversations;

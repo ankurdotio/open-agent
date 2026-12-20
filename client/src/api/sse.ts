@@ -2,7 +2,7 @@ export type StreamEvent =
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[] }
+  | { type: 'done'; messageId: string; text: string; toolsUsed: string[], createdAt: string; }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 

@@ -83,8 +83,8 @@ export function ChatPage() {
     setActiveTools([]);
     setBusy(true);
     setMessages((current) => [...current,
-      { id: crypto.randomUUID(), role: 'user', content },
-      { id: 'assistant-pending', role: 'assistant', content: '' },
+    { id: crypto.randomUUID(), role: 'user', content, createdAt: new Date().toISOString(), },
+    { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
       const response = await streamMessage(content, chatId);
@@ -129,10 +129,12 @@ export function ChatPage() {
         return [...existing, { name: event.name, status: event.status }];
       });
     } else if (event.type === 'done') {
+
       setMessages((current) => current.map((message) =>
         message.id === 'assistant-pending'
-          ? { ...message, id: event.messageId, content: event.text, toolsUsed: event.toolsUsed }
+          ? { ...message, id: event.messageId, content: event.text, toolsUsed: event.toolsUsed, createdAt: event.createdAt, }
           : message));
+
     } else if (event.type === 'title') {
       setChats((current) => current.map((chat) =>
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
