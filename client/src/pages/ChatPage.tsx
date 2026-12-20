@@ -51,7 +51,22 @@ export function ChatPage() {
       setMessages([]);
       listMessages(chatId)
         .then((loadedMessages) => {
-          if (!ignore) setMessages(loadedMessages);
+          if (!ignore) {
+            setMessages((current) => {
+              const streamedAssistantById = new Map(
+                current
+                  .filter((message) => message.role === 'assistant' && message.id !== 'assistant-pending')
+                  .map((message) => [message.id, message]),
+              );
+              const loadedIds = new Set(loadedMessages.map((message) => message.id));
+              const latestLoadedMessages = loadedMessages.map((message) =>
+                streamedAssistantById.get(message.id) ?? message);
+              const streamedAssistantMessages = [...streamedAssistantById.values()]
+                .filter((message) => !loadedIds.has(message.id));
+              const pendingMessages = current.filter((message) => message.id === 'assistant-pending');
+              return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
+            });
+          }
         })
         .catch((reason: unknown) => {
           if (!ignore) setError(reason instanceof ApiError ? reason.message : 'Unable to load messages.');
@@ -150,10 +165,23 @@ export function ChatPage() {
       });
     } else if (event.type === 'done') {
       if (!responseIsVisible) return;
-      setMessages((current) => current.map((message) =>
-        message.id === 'assistant-pending'
-          ? { ...message, id: event.messageId, content: event.text, toolsUsed: event.toolsUsed }
-          : message));
+      setMessages((current) => {
+        const reply: Message = {
+          id: event.messageId,
+          role: 'assistant',
+          content: event.text,
+          toolsUsed: event.toolsUsed,
+        };
+        if (current.some((message) => message.id === event.messageId)) {
+          return current
+            .filter((message) => message.id !== 'assistant-pending')
+            .map((message) => message.id === event.messageId ? reply : message);
+        }
+        if (current.some((message) => message.id === 'assistant-pending')) {
+          return current.map((message) => message.id === 'assistant-pending' ? reply : message);
+        }
+        return [...current, reply];
+      });
     } else if (event.type === 'title') {
       setChats((current) => current.map((chat) =>
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
