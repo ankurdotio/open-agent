@@ -5,7 +5,6 @@ import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge } from './ToolBadge.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
-import 'highlight.js/styles/github-dark.css';
 import type { ReactNode } from 'react';
 
 
@@ -70,6 +69,7 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
               pre: ({ children }) => (
                 <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
               ),
+              img: () => null,
             }}
           >
             {message.content}

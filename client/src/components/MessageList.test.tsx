@@ -141,6 +141,16 @@ describe('MessageList Markdown rendering', () => {
   expect(writeText).toHaveBeenCalledWith('const second = 2;\n');
 });
 
+  it('does not render remote Markdown images', () => {
+    const { container } = renderMessages([
+      assistantMessage(
+        'Here is an image: ![Remote image](https://example.com/tracking-image.png)',
+      ),
+    ]);
+
+    expect(container.querySelector('img')).not.toBeInTheDocument();
+  });
+
   it('does not render untrusted raw HTML', () => {
     renderMessages([
       assistantMessage('<img src=x onerror=alert(1)>'),

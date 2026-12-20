@@ -19,6 +19,14 @@
   --radius-large: 24px;
   --app-font: Inter, ui-sans-serif, system-ui, sans-serif;
   --display-font: Newsreader, ui-serif, Georgia, serif;
+  --code-background: #f0efeb;
+  --code-foreground: #1a1c1a;
+  --code-keyword: #8b3fa0;
+  --code-string: #18734a;
+  --code-number: #a34b16;
+  --code-comment: #777d77;
+  --code-function: #245f9c;
+  --code-operator: #7b4b91;
 }
 
 html[data-theme='dark'] {
@@ -36,6 +44,14 @@ html[data-theme='dark'] {
   --accent-soft: #1e2f28;
   --danger: #ffb4ab;
   --overlay: rgb(0 0 0 / 50%);
+  --code-background: #1e2421;
+  --code-foreground: #e8e9e5;
+  --code-keyword: #c792ea;
+  --code-string: #c3e88d;
+  --code-number: #f78c6c;
+  --code-comment: #82918a;
+  --code-function: #82aaff;
+  --code-operator: #89ddff;
 }
 
 @theme inline {
@@ -174,14 +190,45 @@ html[data-theme='dark'] {
     padding: 1rem;
     padding-top: 3rem;
     border-radius: 12px;
-    background: #1e1e1e;
+    background: var(--code-background);
+    color: var(--code-foreground);
     font-size: 0.875rem;
     line-height: 1.6;
   }
 
   .markdown-content pre code {
+    color: var(--code-foreground);
     background: transparent;
     padding: 0;
+  }
+
+  .markdown-content .hljs-keyword,
+  .markdown-content .hljs-literal {
+    color: var(--code-keyword);
+  }
+
+  .markdown-content .hljs-string,
+  .markdown-content .hljs-regexp {
+    color: var(--code-string);
+  }
+
+  .markdown-content .hljs-number {
+    color: var(--code-number);
+  }
+
+  .markdown-content .hljs-comment {
+    color: var(--code-comment);
+  }
+
+  .markdown-content .hljs-title,
+  .markdown-content .hljs-function,
+  .markdown-content .hljs-built_in {
+    color: var(--code-function);
+  }
+
+  .markdown-content .hljs-operator,
+  .markdown-content .hljs-punctuation {
+    color: var(--code-operator);
   }
 
   .markdown-content hr {
