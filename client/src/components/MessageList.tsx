@@ -38,10 +38,20 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
     <div className="mx-auto max-w-3xl space-y-10">
       {messages.map((message) => message.role === 'user' ? (
         <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
+          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-2 leading-7 text-accent-text">
           {message.content}
-
-
+          {message.createdAt && !Number.isNaN(Date.parse(message.createdAt)) && (
+            <time
+              dateTime={message.createdAt}
+              className=" block text-right text-xs opacity-90"
+            >
+              {new Date(message.createdAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true,
+              })}
+            </time>
+          )}
         </article>
       ) : (
         <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
@@ -53,16 +63,16 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
 
 function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
   function formatMessageTime(createdAt?: string) {
-  if (!createdAt) return '';
+    if (!createdAt) return '';
 
-  return new Date(createdAt).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  });
-}
-  
-  
+    return new Date(createdAt).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+
+
   const pending = message.id === 'assistant-pending';
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
