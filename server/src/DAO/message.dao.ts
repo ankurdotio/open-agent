@@ -23,6 +23,31 @@ export class MessageDAO {
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: -1 }).limit(limit).exec();
     return messages.reverse();
   }
+
+  /** Replaces an assistant message when it belongs to the specified user and chat. */
+  async updateAssistantForRegeneration(input: {
+    messageId: string;
+    chatId: string;
+    userId: string;
+    content: string;
+    toolsUsed: string[];
+  }) {
+    return MessageModel.findOneAndUpdate(
+      {
+        _id: input.messageId,
+        chatId: input.chatId,
+        userId: input.userId,
+        role: 'assistant',
+      },
+      {
+        $set: {
+          content: input.content,
+          toolsUsed: input.toolsUsed,
+        },
+      },
+      { new: true, runValidators: true },
+    ).exec();
+  }
 }
 
 /** Shared message persistence adapter. */

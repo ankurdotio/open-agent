@@ -138,6 +138,117 @@ export class ChatController {
     }
   };
 
+  /** Regenerates the latest assistant answer without creating another message. */
+  regenerate: RequestHandler = async (req, res) => {
+    const { conversationId } = matchedData<{ conversationId: string }>(req);
+    const userId = req.userId!;
+
+    await this.findOwned(conversationId, userId);
+    const latestMessages = await this.messages.findRecentForChat(conversationId, 2);
+
+    if (
+      latestMessages.length !== 2 ||
+      latestMessages[0].role !== 'user' ||
+      latestMessages[1].role !== 'assistant'
+    ) {
+      throw new AppError(
+        400,
+        'INVALID_REGENERATION',
+        'Only the latest completed assistant answer can be regenerated',
+      );
+    }
+
+    const userMessage = latestMessages[0];
+    const assistantMessage = latestMessages[1];
+    const agent = this.getAgent();
+
+    const recentMessages = await this.messages.findRecentForChat(conversationId, 21);
+    const history = recentMessages.slice(0, -1).map((message) => ({
+      role: message.role,
+      content: message.content,
+    }));
+
+    res.status(200).set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+
+    res.on('close', onClose);
+    const stopPing = startSsePing(res);
+
+    try {
+      for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+        if (event.type === 'done') {
+          const latestPair = await this.messages.findRecentForChat(conversationId, 2);
+
+          if (
+            latestPair.length !== 2 ||
+            latestPair[0]._id.toString() !== userMessage._id.toString() ||
+            latestPair[1]._id.toString() !== assistantMessage._id.toString()
+          ) {
+            writeSseEvent(res, {
+              type: 'error',
+              message: 'The conversation changed. Please try again.',
+            });
+            break;
+          }
+
+          const updatedMessage = await this.messages.updateAssistantForRegeneration({
+            messageId: assistantMessage._id.toString(),
+            chatId: conversationId,
+            userId,
+            content: event.text,
+            toolsUsed: event.toolsUsed,
+          });
+
+          if (!updatedMessage) {
+            writeSseEvent(res, {
+              type: 'error',
+              message: 'The assistant answer could not be updated. Please try again.',
+            });
+            break;
+          }
+
+          try {
+            await this.chats.touch(conversationId);
+          } catch (error) {
+            console.error('Failed to update conversation activity.', error);
+          }
+
+          writeSseEvent(res, {
+            type: 'done',
+            messageId: updatedMessage._id.toString(),
+            text: event.text,
+            toolsUsed: event.toolsUsed,
+          });
+          break;
+        }
+
+        writeSseEvent(res, event);
+      }
+    } catch (error) {
+      if (!abortController.signal.aborted && isOpen(res)) {
+        console.error(error);
+        writeSseEvent(res, {
+          type: 'error',
+          message: "The assistant couldn't reply. Please try again.",
+        });
+      }
+    } finally {
+      stopPing();
+      res.off('close', onClose);
+      if (isOpen(res)) res.end();
+    }
+  };
+
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
     const chat = await this.chats.findByIdForUser(conversationId, userId);

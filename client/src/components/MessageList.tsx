@@ -8,7 +8,13 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
 type ActiveTool = { name: string; status: 'started' | 'finished' };
-type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
+type Props = {
+  messages: Message[];
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onSuggestion: (text: string) => void;
+  onRegenerate: (messageId: string) => void;
+};
 
 const suggestions = [
   'What time is it in Tokyo right now?',
@@ -17,7 +23,7 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({ messages, busy, activeTools, onSuggestion, onRegenerate }: Props) {
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -25,8 +31,12 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
         <p className="mt-4 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
           {suggestions.map((text) => (
-            <button key={text} type="button" onClick={() => onSuggestion(text)}
-              className="rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover">
+            <button
+              key={text}
+              type="button"
+              onClick={() => onSuggestion(text)}
+              className="rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover"
+            >
               {text}
             </button>
           ))}
@@ -37,27 +47,62 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
   }
   return (
     <div className="mx-auto max-w-3xl space-y-10">
-      {messages.map((message) => message.role === 'user' ? (
-        <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
-          {message.content}
-        </article>
-      ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
-      ))}
+      {messages.map((message, index) => {
+        const canRegenerate =
+          !busy &&
+          message.role === 'assistant' &&
+          index === messages.length - 1 &&
+          messages[index - 1]?.role === 'user';
+
+        return message.role === 'user' ? (
+          <article
+            key={message.id}
+            className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text"
+          >
+            {message.content}
+          </article>
+        ) : (
+          <AssistantMessage
+            key={message.id}
+            message={message}
+            busy={busy}
+            activeTools={activeTools}
+            canRegenerate={canRegenerate}
+            onRegenerate={() => onRegenerate(message.id)}
+          />
+        );
+      })}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
-  const pending = message.id === 'assistant-pending';
-  const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
+function AssistantMessage({
+  message,
+  busy,
+  activeTools,
+  canRegenerate,
+  onRegenerate,
+}: {
+  message: Message;
+  busy: boolean;
+  activeTools: ActiveTool[];
+  canRegenerate: boolean;
+  onRegenerate: () => void;
+}) {
+  const pending =
+  message.id === 'assistant-pending' ||
+  message.id === 'assistant-regenerating';
+  const tools = pending
+    ? activeTools
+    : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
   return (
     <article>
       {(tools.length > 0 || thinking) && (
         <div className="mb-4 flex flex-wrap gap-2">
-          {tools.map((tool) => <ToolBadge key={tool.name} {...tool} />)}
+          {tools.map((tool) => (
+            <ToolBadge key={tool.name} {...tool} />
+          ))}
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
@@ -77,6 +122,11 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
         </div>
       )}
       {!pending && message.content && <CopyButton text={message.content} />}
+      {canRegenerate && (
+        <IconButton label="Regenerate answer" onClick={onRegenerate} className="mt-2 size-9">
+          <Icon name="refresh" className="size-[18px]" />
+        </IconButton>
+      )}
     </article>
   );
 }
@@ -93,7 +143,11 @@ function CopyButton({ text }: { text: string }) {
     }
   }
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 mt-2 size-9">
+    <IconButton
+      label={copied ? 'Copied' : 'Copy message'}
+      onClick={() => void copy()}
+      className="-ml-2.5 mt-2 size-9"
+    >
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
   );

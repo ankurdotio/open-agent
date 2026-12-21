@@ -22,3 +22,8 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
 export function streamMessage(content: string, conversationId?: string): Promise<Response> {
   return requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content, conversationId }) });
 }
+
+/** Streams a replacement for the latest assistant answer in a conversation. */
+export function streamRegenerate(chatId: string): Promise<Response> {
+  return requestStream(`/conversation/${chatId}/regenerate`, { method: 'POST' });
+}
