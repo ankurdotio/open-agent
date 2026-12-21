@@ -42,7 +42,6 @@ type UseSpeechRecognitionOptions = {
 };
 
 const STOP_TIMEOUT_MS = 8_000;
-export const TAIL_GRACE_MS = 1000;
 export const SILENCE_TIMEOUT_MS = 15_000;
 export const MAX_SESSION_MS = 120_000;
 const MIN_RESTART_DURATION_MS = 300;
@@ -98,7 +97,6 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
   const onErrorRef = useRef(onError);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const graceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const maxSessionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const offlineListenerRef = useRef<(() => void) | null>(null);
@@ -142,13 +140,6 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
     }
   }, []);
 
-  const clearGraceTimer = useCallback(() => {
-    if (graceTimerRef.current !== null) {
-      clearTimeout(graceTimerRef.current);
-      graceTimerRef.current = null;
-    }
-  }, []);
-
   const clearSessionTimers = useCallback(() => {
     if (silenceTimerRef.current !== null) {
       clearTimeout(silenceTimerRef.current);
@@ -161,10 +152,9 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
   }, []);
 
   const clearAllTimers = useCallback(() => {
-    clearGraceTimer();
     clearStopTimer();
     clearSessionTimers();
-  }, [clearGraceTimer, clearSessionTimers, clearStopTimer]);
+  }, [clearSessionTimers, clearStopTimer]);
 
   const flushPendingInterim = useCallback(() => {
     const pending = pendingInterimRef.current.trim();
@@ -249,52 +239,32 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
     abortSession(true);
   }, [abortSession]);
 
-  const stopGracefully = useCallback(
-    (withGrace: boolean) => {
-      const recognition = recognitionRef.current;
-      if (statusRef.current !== 'listening' || !recognition) return;
-
-      sessionActiveRef.current = false;
-      clearSessionTimers();
-      setStatus('processing');
-
-      const abortAfterStop = () => {
-        const shouldReportNoSpeech =
-          silenceExpiredRef.current && !hasResultInSessionRef.current && !errorReportedRef.current;
-        abortSession(false);
-        if (shouldReportNoSpeech) reportError(getSpeechErrorMessage('no-speech'));
-      };
-
-      const callRealStop = () => {
-        if (recognitionRef.current !== recognition || statusRef.current !== 'processing') return;
-        clearStopTimer();
-        stopTimerRef.current = setTimeout(() => {
-          if (statusRef.current === 'processing') abortAfterStop();
-        }, STOP_TIMEOUT_MS);
-
-        try {
-          recognition.stop();
-        } catch {
-          abortAfterStop();
-        }
-      };
-
-      if (withGrace) {
-        clearGraceTimer();
-        graceTimerRef.current = setTimeout(() => {
-          graceTimerRef.current = null;
-          callRealStop();
-        }, TAIL_GRACE_MS);
-      } else {
-        callRealStop();
-      }
-    },
-    [abortSession, clearGraceTimer, clearSessionTimers, clearStopTimer, reportError, setStatus],
-  );
-
   const stop = useCallback(() => {
-    stopGracefully(true);
-  }, [stopGracefully]);
+    const recognition = recognitionRef.current;
+    if (statusRef.current !== 'listening' || !recognition) return;
+
+    sessionActiveRef.current = false;
+    clearSessionTimers();
+    setStatus('processing');
+
+    const abortAfterStop = () => {
+      const shouldReportNoSpeech =
+        silenceExpiredRef.current && !hasResultInSessionRef.current && !errorReportedRef.current;
+      abortSession(false);
+      if (shouldReportNoSpeech) reportError(getSpeechErrorMessage('no-speech'));
+    };
+
+    clearStopTimer();
+    stopTimerRef.current = setTimeout(() => {
+      if (statusRef.current === 'processing') abortAfterStop();
+    }, STOP_TIMEOUT_MS);
+
+    try {
+      recognition.stop();
+    } catch {
+      abortAfterStop();
+    }
+  }, [abortSession, clearSessionTimers, clearStopTimer, reportError, setStatus]);
 
   const resetSilenceTimer = useCallback(() => {
     if (silenceTimerRef.current !== null) clearTimeout(silenceTimerRef.current);
@@ -302,9 +272,9 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
     silenceTimerRef.current = setTimeout(() => {
       if (!sessionActiveRef.current || statusRef.current !== 'listening') return;
       silenceExpiredRef.current = true;
-      stopGracefully(false);
+      stop();
     }, SILENCE_TIMEOUT_MS);
-  }, [stopGracefully]);
+  }, [stop]);
 
   const startInstance = useCallback(
     (SpeechRecognitionCtor: SpeechRecognitionConstructor) => {
@@ -321,18 +291,26 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
         resetSilenceTimer();
       };
 
+      const finalizedIndices = new Set<number>();
       recognition.onresult = (event) => {
         if (recognitionRef.current !== recognition || abortedByUsRef.current) return;
         if (sessionActiveRef.current && statusRef.current === 'listening') resetSilenceTimer();
+        if (event.results.length === 0) return;
 
         let next = valueRef.current;
         let interimText = '';
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        // Scan the full results list for this instance instead of trusting event.resultIndex:
+        // - Every finalized index is appended strictly once (no skips or duplicates).
+        // - Unfinalized interims at earlier indices are never wiped out when another index changes.
+        for (let i = 0; i < event.results.length; i += 1) {
           const result = event.results[i];
           if (!result) continue;
           const transcript = result[0]?.transcript ?? '';
           if (result.isFinal) {
-            next = appendDictation(next, transcript);
+            if (!finalizedIndices.has(i) && transcript.trim()) {
+              finalizedIndices.add(i);
+              next = appendDictation(next, transcript);
+            }
           } else {
             interimText = appendDictation(interimText, transcript);
           }
@@ -382,7 +360,6 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
 
       recognition.onend = () => {
         if (recognitionRef.current !== recognition) return;
-        clearGraceTimer();
         clearStopTimer();
 
         const shouldRestart =
@@ -432,7 +409,6 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
     [
       cleanupSession,
       clearAllTimers,
-      clearGraceTimer,
       clearStopTimer,
       flushPendingInterim,
       removeOfflineListener,
@@ -482,11 +458,11 @@ export function useSpeechRecognition({ value, onChange, onError }: UseSpeechReco
     maxSessionTimerRef.current = setTimeout(() => {
       if (!sessionActiveRef.current || statusRef.current !== 'listening') return;
       maxSessionExpiredRef.current = true;
-      stopGracefully(false);
+      stop();
     }, MAX_SESSION_MS);
 
     startInstance(SpeechRecognitionCtor);
-  }, [abortSession, reportError, resetSilenceTimer, startInstance, stopGracefully]);
+  }, [abortSession, reportError, resetSilenceTimer, startInstance, stop]);
 
   useEffect(() => () => {
     abort();

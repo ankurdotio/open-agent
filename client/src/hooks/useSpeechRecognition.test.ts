@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_SESSION_MS,
   SILENCE_TIMEOUT_MS,
-  TAIL_GRACE_MS,
   appendDictation,
   isBraveBrowser,
   useSpeechRecognition,
@@ -160,14 +159,20 @@ describe('useSpeechRecognition', () => {
     const rec = FakeSpeechRecognition.latest();
     act(() => {
       rec.emitResult([{ isFinal: true, transcript: 'one' }], 0);
-      rec.emitResult([{ isFinal: true, transcript: 'two' }], 0);
+      rec.emitResult(
+        [
+          { isFinal: true, transcript: 'one' },
+          { isFinal: true, transcript: 'two' },
+        ],
+        1,
+      );
     });
 
     expect(onChange).toHaveBeenNthCalledWith(1, 'Updated one');
     expect(onChange).toHaveBeenNthCalledWith(2, 'Updated one two');
   });
 
-  it('sets processing immediately on manual stop, waits TAIL_GRACE_MS before calling stop(), ignores duplicate stops, and delivers late final results', () => {
+  it('calls recognition.stop() immediately on manual stop, ignores duplicate stops, keeps processing, and delivers late final results', () => {
     vi.useFakeTimers();
     const onChange = vi.fn();
     const { result } = renderHook(() =>
@@ -183,17 +188,6 @@ describe('useSpeechRecognition', () => {
       result.current.stop();
     });
     expect(result.current.status).toBe('processing');
-    expect(rec.stop).not.toHaveBeenCalled();
-    expect(rec.abort).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(TAIL_GRACE_MS - 1);
-    });
-    expect(rec.stop).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
     expect(rec.stop).toHaveBeenCalledOnce();
     expect(rec.abort).not.toHaveBeenCalled();
 
@@ -202,11 +196,12 @@ describe('useSpeechRecognition', () => {
       rec.emitEnd();
     });
     expect(FakeSpeechRecognition.instances).toHaveLength(1);
+    expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith('Hello late words');
     expect(result.current.status).toBe('idle');
   });
 
-  it('starts the 8 s safety timer when the real stop() runs after TAIL_GRACE_MS', () => {
+  it('starts the 8 s safety timer immediately when stop() is called', () => {
     vi.useFakeTimers();
     const { result } = renderHook(() =>
       useSpeechRecognition({ value: '', onChange: vi.fn(), onError: vi.fn() }),
@@ -217,10 +212,6 @@ describe('useSpeechRecognition', () => {
 
     act(() => result.current.stop());
     expect(result.current.status).toBe('processing');
-
-    act(() => {
-      vi.advanceTimersByTime(TAIL_GRACE_MS);
-    });
     expect(rec.stop).toHaveBeenCalledOnce();
     expect(rec.abort).not.toHaveBeenCalled();
 
@@ -237,53 +228,123 @@ describe('useSpeechRecognition', () => {
     expect(result.current.status).toBe('idle');
   });
 
-  it('cancels the grace timer on abort, offline, and unmount without calling stop()', () => {
-    vi.useFakeTimers();
-
-    // Abort during grace period
-    const hook1 = renderHook(() =>
-      useSpeechRecognition({ value: '', onChange: vi.fn(), onError: vi.fn() }),
+  it('flushes pending interim once on end after manual stop without duplicating finalized text', () => {
+    const onChange = vi.fn();
+    const { result } = renderHook(() =>
+      useSpeechRecognition({ value: 'Hello', onChange, onError: vi.fn() }),
     );
-    act(() => {
-      hook1.result.current.start();
-      hook1.result.current.stop();
-      hook1.result.current.abort();
-      vi.advanceTimersByTime(TAIL_GRACE_MS);
-    });
-    expect(FakeSpeechRecognition.latest().stop).not.toHaveBeenCalled();
-    expect(FakeSpeechRecognition.latest().abort).toHaveBeenCalledOnce();
 
-    // Offline during grace period
-    FakeSpeechRecognition.reset();
-    const hook2 = renderHook(() =>
-      useSpeechRecognition({ value: '', onChange: vi.fn(), onError: vi.fn() }),
-    );
+    act(() => result.current.start());
+    const rec = FakeSpeechRecognition.latest();
     act(() => {
-      hook2.result.current.start();
-      hook2.result.current.stop();
-      window.dispatchEvent(new Event('offline'));
-      vi.advanceTimersByTime(TAIL_GRACE_MS);
+      rec.emitResult([{ isFinal: false, transcript: 'trailing words' }], 0);
+      result.current.stop();
     });
-    expect(FakeSpeechRecognition.latest().stop).not.toHaveBeenCalled();
-    expect(FakeSpeechRecognition.latest().abort).toHaveBeenCalledOnce();
+    expect(rec.stop).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe('processing');
+    expect(onChange).not.toHaveBeenCalled();
 
-    // Unmount during grace period
-    FakeSpeechRecognition.reset();
-    const hook3 = renderHook(() =>
-      useSpeechRecognition({ value: '', onChange: vi.fn(), onError: vi.fn() }),
+    act(() => {
+      rec.emitEnd();
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith('Hello trailing words');
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('keeps processing after immediate Stop and preserves the final word whether resultIndex advances, skips, or re-emits', () => {
+    const onChange = vi.fn();
+    const { result } = renderHook(() =>
+      useSpeechRecognition({ value: '', onChange, onError: vi.fn() }),
     );
+
+    act(() => result.current.start());
+    const rec = FakeSpeechRecognition.latest();
+
+    // User speaks and clicks Stop immediately while the last word is still interim.
     act(() => {
-      hook3.result.current.start();
-      hook3.result.current.stop();
+      rec.emitResult(
+        [
+          { isFinal: true, transcript: 'hello' },
+          { isFinal: false, transcript: 'world' },
+        ],
+        0,
+      );
+      result.current.stop();
     });
-    const unmountRec = FakeSpeechRecognition.latest();
-    hook3.unmount();
+    expect(rec.stop).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe('processing');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith('hello');
+
+    // A result event whose resultIndex jumps past index 1 must not wipe pending interim 'world'
+    // or drop index 1 if it becomes final, and re-emitting index 0 must not duplicate 'hello'.
     act(() => {
-      vi.advanceTimersByTime(TAIL_GRACE_MS);
+      rec.emitResult(
+        [
+          { isFinal: true, transcript: 'hello' },
+          { isFinal: false, transcript: 'world' },
+          { isFinal: false, transcript: 'today' },
+        ],
+        2,
+      );
+      // Empty trailing result event must not wipe pending interim.
+      rec.emitResult([], 0);
+      // Final results arrive after stop(), re-emitting index 0 and finalizing indices 1 & 2.
+      rec.emitResult(
+        [
+          { isFinal: true, transcript: 'hello' },
+          { isFinal: true, transcript: 'world' },
+          { isFinal: true, transcript: 'today' },
+        ],
+        0,
+      );
     });
-    expect(unmountRec.stop).not.toHaveBeenCalled();
-    expect(unmountRec.abort).toHaveBeenCalledOnce();
-    expect(vi.getTimerCount()).toBe(0);
+    expect(result.current.status).toBe('processing');
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith('hello world today');
+
+    // onend fires after the final result and must not duplicate any words.
+    act(() => {
+      rec.emitEnd();
+    });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith('hello world today');
+    expect(result.current.status).toBe('idle');
+  });
+
+  it('appends an unfinalized last word when resultIndex skips over it before onend', () => {
+    const onChange = vi.fn();
+    const { result } = renderHook(() =>
+      useSpeechRecognition({ value: '', onChange, onError: vi.fn() }),
+    );
+
+    act(() => result.current.start());
+    const rec = FakeSpeechRecognition.latest();
+
+    act(() => {
+      rec.emitResult(
+        [
+          { isFinal: true, transcript: 'remember' },
+          { isFinal: false, transcript: 'this' },
+        ],
+        1,
+      );
+      // resultIndex skips index 1 while index 1 becomes final.
+      rec.emitResult(
+        [
+          { isFinal: true, transcript: 'remember' },
+          { isFinal: true, transcript: 'this' },
+          { isFinal: true, transcript: 'word' },
+        ],
+        2,
+      );
+      result.current.stop();
+      rec.emitEnd();
+    });
+
+    expect(onChange).toHaveBeenLastCalledWith('remember this word');
+    expect(result.current.status).toBe('idle');
   });
 
   it('appends interim-only content once on end, clears interim when finalized, and never duplicates text', () => {

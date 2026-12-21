@@ -872,7 +872,7 @@ describe('chat workspace', () => {
 
       await user.click(screen.getByRole('button', { name: 'Stop voice input' }));
       expect(screen.getByRole('status')).toHaveTextContent('Processing…');
-      await waitFor(() => expect(rec.stop).toHaveBeenCalledOnce(), { timeout: 2_000 });
+      expect(rec.stop).toHaveBeenCalledOnce();
       expect(rec.abort).not.toHaveBeenCalled();
 
       act(() => {
@@ -964,17 +964,14 @@ describe('chat workspace', () => {
       // First Enter stops gracefully without submitting.
       await user.keyboard('{Enter}');
       expect(screen.getByRole('status')).toHaveTextContent('Processing…');
-      expect(rec.stop).not.toHaveBeenCalled();
+      expect(rec.stop).toHaveBeenCalledOnce();
       expect(rec.abort).not.toHaveBeenCalled();
       expect(sent).toHaveLength(0);
 
       // Second Enter while processing does nothing.
       await user.keyboard('{Enter}');
+      expect(rec.stop).toHaveBeenCalledOnce();
       expect(sent).toHaveLength(0);
-
-      // Recognizer stop() runs after the tail grace period.
-      await waitFor(() => expect(rec.stop).toHaveBeenCalledOnce(), { timeout: 2_000 });
-      expect(rec.abort).not.toHaveBeenCalled();
 
       // Recognizer finishes and appends text -> focus is in textarea with caret at end.
       act(() => {
@@ -1055,6 +1052,30 @@ describe('chat workspace', () => {
       await user.click(screen.getByRole('link', { name: 'Team time zones' }));
       expect(rec2.abort).toHaveBeenCalledOnce();
       expect(input).toHaveValue('');
+    });
+
+    it('aborts active dictation when clicking New chat while already on /chats without losing the draft', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      renderChat('/chats');
+
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Keep draft');
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+      act(() => {
+        rec.emitResult([{ isFinal: false, transcript: 'discard on new chat' }], 0);
+      });
+
+      const newChatButton = screen.getByRole('button', { name: 'New chat' });
+      await user.click(newChatButton);
+
+      expect(rec.abort).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Start voice input' })).toBeInTheDocument();
+      expect(input).toHaveValue('Keep draft');
+      expect(input).not.toHaveAttribute('readonly');
+      expect(newChatButton).toHaveFocus();
     });
   });
 });

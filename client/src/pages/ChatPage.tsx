@@ -111,6 +111,7 @@ export function ChatPage() {
 
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
+    abortVoice();
     setError('');
     setSidebarOpen(false);
     navigate('/chats');
