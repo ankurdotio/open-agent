@@ -82,4 +82,47 @@ describe('arxiv_search tool', () => {
       /arXiv API request failed with status 503/
     );
   });
+
+  it('caps output to maxResults when the API returns more entries than requested', async () => {
+    const oversizedXml = `<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns="http://w3.org">
+  <entry>
+    <id>http://arxiv.org</id>
+    <published>2024-01-01T00:00:00Z</published>
+    <title>First Paper</title>
+    <author><name>Author One</name></author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org</id>
+    <published>2024-01-02T00:00:00Z</published>
+    <title>Second Paper</title>
+    <author><name>Author Two</name></author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org</id>
+    <published>2024-01-03T00:00:00Z</published>
+    <title>Third Paper</title>
+    <author><name>Author Three</name></author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org</id>
+    <published>2024-01-04T00:00:00Z</published>
+    <title>Fourth Paper</title>
+    <author><name>Author Four</name></author>
+  </entry>
+</feed>`;
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(oversizedXml, { status: 200, statusText: 'OK' })
+    );
+
+    const result = await arxivSearch.invoke({ query: 'transformer', maxResults: 2 });
+
+    expect(result).toBe(
+      [
+        'First Paper by Author One (2024-01-01): http://arxiv.org',
+        'Second Paper by Author Two (2024-01-02): http://arxiv.org',
+      ].join('\n')
+    );
+  });
 });

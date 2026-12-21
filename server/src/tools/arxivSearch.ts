@@ -1,4 +1,4 @@
-import { tool } from '@langchain/core/tools';
+import { tool } from 'langchain';
 import { z } from 'zod';
 
 const XML_ENTITIES: Record<string, string> = {
@@ -29,7 +29,7 @@ function parseEntry(entryXml: string): string {
 
   const authors = Array.from(
     entryXml.matchAll(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/g),
-    (match) => cleanText(match[1])
+    (match) => cleanText(match[1]),
   ).filter(Boolean);
 
   const authorList = authors.slice(0, 3).join(', ');
@@ -45,13 +45,9 @@ const arxivSearch = tool(
       start: '0',
       max_results: String(maxResults),
     });
-     
-    // Build the arXiv API host and endpoint path
-    const host = ['https://export', 'arxiv', 'org'].join('.');
-    const baseUrl = [host, 'api', 'query'].join('/');
 
-    // Append encoded query parameters (search_query, start, max_results)
-    const url = baseUrl + '?' + params.toString();
+    const url = 'https://export.arxiv.org/api/query?' + params.toString();
+
     const res = await fetch(url, {
       signal: AbortSignal.timeout(10_000),
     });
@@ -68,6 +64,7 @@ const arxivSearch = tool(
     }
 
     return rawEntries
+      .slice(0, maxResults)
       .map((chunk) => chunk.split('</entry>')[0])
       .map(parseEntry)
       .join('\n');
@@ -90,7 +87,7 @@ const arxivSearch = tool(
         .optional()
         .describe('Maximum number of papers to return, from 1 to 5, defaulting to 3 (e.g. 3)'),
     }),
-  }
+  },
 );
 
 export default arxivSearch;
