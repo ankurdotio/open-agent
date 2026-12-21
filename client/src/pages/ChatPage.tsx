@@ -147,7 +147,17 @@ export function ChatPage() {
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
-      if (event.conversationId === chatId) return;
+      if (event.conversationId === submittedChatId) {
+        // The server has saved the message, so move this chat to the top now instead of waiting
+        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
+        // even when another chat is selected, so the sidebar always matches the server's order.
+        const sentChatId = event.conversationId;
+        setChats((current) => {
+          const sentChat = current.find((chat) => chat.id === sentChatId);
+          return sentChat ? [sentChat, ...current.filter((chat) => chat.id !== sentChatId)] : current;
+        });
+        return;
+      }
       setChats((current) => [{ id: event.conversationId, title: event.title }, ...current]);
       if (!responseIsVisible) return;
       // A new conversation already shows its first message and streaming reply, so don't reload them.
