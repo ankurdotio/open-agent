@@ -34,6 +34,23 @@ module.exports = async function run({ github, context, core, config, now = Date.
     state.set(pull.number, { comments, assignments: parseAssignments(comments) });
   }
 
+  // Has the current reviewer already answered the latest commit? Worked out once and used for load and rotation.
+  for (const pull of pulls) {
+    const info = state.get(pull.number);
+    const current = info.assignments.at(-1);
+    if (!current || skipped(pull)) continue;
+    const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
+    const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
+    // Line comments always have to belong to the latest commit, even on later sweeps. Conversation comments
+    // are only trusted while the head is unchanged, because they carry no commit.
+    const headChanged = Boolean(current.sha) && current.sha !== pull.head.sha;
+    const usable = [...(headChanged ? [] : info.comments), ...commentsOnHead(reviewComments, pull.head.sha)];
+    info.headChanged = headChanged;
+    info.responded = hasResponded({
+      login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: usable,
+    });
+  }
+
   // Recently closed PRs still count towards rotation, so the same student isn't picked again and again.
   const closed = (await github.rest.pulls.list({ owner, repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 30 })).data;
   const closedAssignments = [];
@@ -46,7 +63,8 @@ module.exports = async function run({ github, context, core, config, now = Date.
   const lastAssigned = {};
   for (const pull of pulls) {
     const current = state.get(pull.number).assignments.at(-1);
-    if (current && !skipped(pull)) load[current.login] = (load[current.login] || 0) + 1;
+    // A reviewer who has answered the latest commit is only waiting on the maintainer, so they are free again.
+    if (current && !skipped(pull) && !state.get(pull.number).responded) load[current.login] = (load[current.login] || 0) + 1;
     for (const item of state.get(pull.number).assignments) {
       lastAssigned[item.login] = Math.max(lastAssigned[item.login] || 0, Date.parse(item.time));
     }
@@ -82,7 +100,7 @@ module.exports = async function run({ github, context, core, config, now = Date.
   }
 
   for (const pull of pulls) {
-    const { comments, assignments } = state.get(pull.number);
+    const { assignments } = state.get(pull.number);
     if (skipped(pull)) {
       if (labelNames(pull).includes(PEER_APPROVED) && labelNames(pull).includes(settings.label)) {
         await github.rest.issues.removeLabel({ owner, repo, issue_number: pull.number, name: settings.label }).catch(() => {});
@@ -98,15 +116,7 @@ module.exports = async function run({ github, context, core, config, now = Date.
     if (!labelNames(pull).includes(settings.label)) {
       await github.rest.issues.addLabels({ owner, repo, issue_number: pull.number, labels: [settings.label] });
     }
-    const reviews = await paginate(github.rest.pulls.listReviews, { pull_number: pull.number });
-    const reviewComments = await paginate(github.rest.pulls.listReviewComments, { pull_number: pull.number });
-    // Line comments always have to belong to the latest commit, even on later sweeps. Conversation comments
-    // are only trusted while the head is unchanged, because they carry no commit.
-    const headChanged = Boolean(current.sha) && current.sha !== pull.head.sha;
-    const usable = [...(headChanged ? [] : comments), ...commentsOnHead(reviewComments, pull.head.sha)];
-    const responded = hasResponded({
-      login: current.login, since: current.time, headSha: pull.head.sha, reviews, comments: usable,
-    });
+    const { responded, headChanged } = state.get(pull.number);
     if (responded) continue;
     // New commits since the request and no review of them yet: give the same reviewer a fresh window.
     if (headChanged) {

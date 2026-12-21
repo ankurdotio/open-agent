@@ -102,3 +102,46 @@ test('a missing label is restored on an existing assignment', async () => {
   await run({ github, context, core, config, now: T0 });
   assert.deepEqual(written.labels, [{ number: 1, labels: ['needs-peer-review'] }]);
 });
+
+test('a reviewer who already answered the latest commit is free again when the next PR is assigned', async () => {
+  const review = { user: { login: 'ann' }, submitted_at: new Date(T0 - 1 * HOUR).toISOString(), commit_id: 'h1', state: 'APPROVED' };
+  const { github, written } = fakeGithub({
+    pulls: [
+      pull({ number: 1, head: { sha: 'h1' } }), // ann approved this head and is now waiting on the maintainer
+      pull({ number: 2, head: { sha: 'h' } }), // bob is still working on this one
+      pull({ number: 3, head: { sha: 'h' } }), // cy is still working on this one
+      pull({ number: 4, labels: [], head: { sha: 'h' } }), // new PR that needs a reviewer
+    ],
+    issueComments: {
+      1: [assigned('ann', 5, 'h1')],
+      2: [assigned('bob', 6, 'h')],
+      3: [assigned('cy', 7, 'h')],
+    },
+    reviews: { 1: [review] },
+  });
+  await run({ github, context, core, config, now: T0 });
+  assert.equal(written.comments.length, 1);
+  assert.equal(written.comments[0].number, 4);
+  assert.match(written.comments[0].body, /@ann, please review/);
+});
+
+test('a reviewer who only answered an older commit still counts as busy', async () => {
+  const review = { user: { login: 'ann' }, submitted_at: new Date(T0 - 1 * HOUR).toISOString(), commit_id: 'old', state: 'APPROVED' };
+  const { github, written } = fakeGithub({
+    pulls: [
+      pull({ number: 1, head: { sha: 'h1' } }),
+      pull({ number: 2, head: { sha: 'h' } }),
+      pull({ number: 3, head: { sha: 'h' } }),
+      pull({ number: 4, labels: [], head: { sha: 'h' } }),
+    ],
+    issueComments: {
+      1: [assigned('ann', 5, 'h1')],
+      2: [assigned('bob', 6, 'h')],
+      3: [assigned('cy', 7, 'h')],
+    },
+    reviews: { 1: [review] },
+  });
+  await run({ github, context, core, config, now: T0 });
+  const asked = written.comments.find((item) => item.number === 4);
+  assert.match(asked.body, /@cy, please review/);
+});
