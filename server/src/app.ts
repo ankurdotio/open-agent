@@ -2,18 +2,21 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
-import morgan from 'morgan';
 import { buildAgent } from './agent/agent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
 import { ChatController } from './controller/chat.controller.js';
 import type { AuthController } from './controller/auth.controller.js';
+import { ToolController } from './controller/tool.controller.js';
 import { errorMiddleware } from './middleware/error.middleware.js';
 import { notFoundMiddleware } from './middleware/notFound.middleware.js';
+import { createRequestId } from './middleware/requestId.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
+import { createToolRouter } from './routes/tool.routes.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
+import { tools } from './agent/toolRegistry.js';
 
 /** Builds a value on first use, so the server starts before any LLM is needed. */
 function lazy<T>(create: () => T): () => T {
@@ -30,17 +33,13 @@ export function createApp(deps: {
   const app = express();
   const getAgent = lazy(() => (deps.buildAgent ?? buildAgent)());
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
+  app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
-  if (config.nodeEnv !== 'test') {
-    // The OAuth callback query contains a one-time authorization code.
-    app.use(morgan(config.nodeEnv === 'development' ? 'dev' : 'combined', {
-      skip: (req) => /^\/api\/auth\/google\/callback\/?$/i.test(req.path),
-    }));
-  }
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
+  app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.get('/api/health', (_req, res) => {
     if (mongoose.connection.readyState !== mongoose.STATES.connected) {
       return sendError(res, 503, 'DATABASE_UNAVAILABLE', 'Service is temporarily unavailable');
