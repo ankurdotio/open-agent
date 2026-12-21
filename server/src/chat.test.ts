@@ -14,9 +14,13 @@ import { ScriptedModel } from './test/scriptedModel.js';
 let mongo: MongoMemoryServer;
 
 /** Creates an app whose reply and title agents return scripted messages. */
-function scriptedApp(replies: AIMessage[], titles: AIMessage[] = []) {
+function scriptedApp(
+  replies: AIMessage[],
+  titles: AIMessage[] = [],
+  beforeGenerate?: (responseIndex: number) => Promise<void>,
+) {
   return createApp({
-    buildAgent: () => buildAgent(new ScriptedModel(replies)),
+    buildAgent: () => buildAgent(new ScriptedModel(replies, beforeGenerate)),
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
   });
 }
@@ -254,6 +258,129 @@ describe('conversation API', () => {
     expect(messages).toHaveLength(2);
     expect(messages[0].content).toBe('Explain microservices.');
     expect(messages[1]._id.toString()).toBe(originalAssistantId);
+    expect(messages[1].content).toBe('Regenerated answer.');
+  });
+
+  it('rejects a new message while regeneration owns the generation guard', async () => {
+    let markGenerationStarted!: () => void;
+    let releaseGeneration!: () => void;
+
+    const generationStarted = new Promise<void>((resolve) => {
+      markGenerationStarted = resolve;
+    });
+
+    const generationGate = new Promise<void>((resolve) => {
+      releaseGeneration = resolve;
+    });
+
+    const app = scriptedApp(
+      [new AIMessage('Original answer.'), new AIMessage('Regenerated answer.')],
+      [],
+      async (responseIndex) => {
+        if (responseIndex === 1) {
+          markGenerationStarted();
+          await generationGate;
+        }
+      },
+    );
+
+    const token = await register(app, 'concurrent-send@example.com');
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Explain microservices.' });
+
+    const chatId = conversationIdFrom(first.text);
+
+    const regeneration = request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`)
+      .then((response) => response);
+
+    await generationStarted;
+
+    try {
+      const concurrentMessage = await request(app)
+        .post('/api/conversation')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          conversationId: chatId,
+          content: 'Explain containers too.',
+        });
+
+      expect(concurrentMessage.status).toBe(409);
+      expect(concurrentMessage.body.error.code).toBe('GENERATION_IN_PROGRESS');
+    } finally {
+      releaseGeneration();
+    }
+
+    const regenerationResponse = await regeneration;
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(regenerationResponse.status).toBe(200);
+    expect(regenerationResponse.text).toContain('event: done');
+    expect(messages).toHaveLength(2);
+    expect(messages[1].content).toBe('Regenerated answer.');
+  });
+
+  it('rejects a concurrent regeneration while another regeneration owns the generation guard', async () => {
+    let markGenerationStarted!: () => void;
+    let releaseGeneration!: () => void;
+
+    const generationStarted = new Promise<void>((resolve) => {
+      markGenerationStarted = resolve;
+    });
+
+    const generationGate = new Promise<void>((resolve) => {
+      releaseGeneration = resolve;
+    });
+
+    const app = scriptedApp(
+      [new AIMessage('Original answer.'), new AIMessage('Regenerated answer.')],
+      [],
+      async (responseIndex) => {
+        if (responseIndex === 1) {
+          markGenerationStarted();
+          await generationGate;
+        }
+      },
+    );
+
+    const token = await register(app, 'concurrent-regenerate@example.com');
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Explain microservices.' });
+
+    const chatId = conversationIdFrom(first.text);
+
+    const regeneration = request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`)
+      .then((response) => response);
+
+    // Wait until the first regeneration has acquired the generation guard and started generating.
+    await generationStarted;
+
+    try {
+      const concurrentRegeneration = await request(app)
+        .post(`/api/conversation/${chatId}/regenerate`)
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(concurrentRegeneration.status).toBe(409);
+      expect(concurrentRegeneration.body.error.code).toBe('GENERATION_IN_PROGRESS');
+    } finally {
+      releaseGeneration();
+    }
+
+    const regenerationResponse = await regeneration;
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(regenerationResponse.status).toBe(200);
+    expect(regenerationResponse.text).toContain('event: done');
+    expect(messages).toHaveLength(2);
     expect(messages[1].content).toBe('Regenerated answer.');
   });
 

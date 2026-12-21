@@ -151,7 +151,8 @@ export function ChatPage() {
     setActiveTools([]);
     setBusy(true);
     resetAutoScroll();
-    setMessages((current) => [...current,
+    setMessages((current) => [
+      ...current,
       { id: crypto.randomUUID(), role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
@@ -385,40 +386,38 @@ export function ChatPage() {
         onCollapse={collapseSidebar}
       />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-<AppHeader
-  title={title}
-  sidebarCollapsed={sidebarCollapsed}
-  onMenuClick={openSidebar}
-  messages={messages}
-  busy={busy}
-/>
+        <AppHeader
+          title={title}
+          sidebarCollapsed={sidebarCollapsed}
+          onMenuClick={openSidebar}
+          messages={messages}
+          busy={busy}
+        />
 
-<section
-  ref={scrollContainerRef}
-  className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
-  onScroll={(event) => {
-    const container = event.currentTarget;
-    const { scrollHeight, scrollTop, clientHeight } = container;
-    const distance = scrollHeight - scrollTop - clientHeight;
+        <section
+          ref={scrollContainerRef}
+          className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
+          onScroll={(event) => {
+            const container = event.currentTarget;
+            const { scrollHeight, scrollTop, clientHeight } = container;
+            const distance = scrollHeight - scrollTop - clientHeight;
 
-    if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
-      isNearBottomRef.current = false;
-    } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
-      isNearBottomRef.current = true;
-    }
+            if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
+              isNearBottomRef.current = false;
+            } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
+              isNearBottomRef.current = true;
+            }
 
-    lastScrollTopRef.current = scrollTop;
-  }}
->
-  <MessageList
-    messages={messages}
-    busy={busy}
-    activeTools={activeTools}
-    onSuggestion={applySuggestion}
-    onRegenerate={regenerate}
-  />
-  <div ref={bottom} />
-</section>
+            lastScrollTopRef.current = scrollTop;
+          }}
+        >
+          <MessageList
+            messages={messages}
+            busy={busy}
+            activeTools={activeTools}
+            onSuggestion={applySuggestion}
+            onRegenerate={regenerate}
+          />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">

@@ -19,6 +19,12 @@ type TitleAgentGetter = () => TitleAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
 
+/**
+ * Tracks conversations that currently have an active generation request.
+ * Shared by all ChatController instances in this Node.js process.
+ */
+const activeGenerationChats = new Set<string>();
+
 function isOpen(res: Response): boolean {
   return !res.destroyed && !res.writableEnded;
 }
@@ -63,78 +69,112 @@ export class ChatController {
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
-    const { content, conversationId } = matchedData<{ content: string; conversationId?: string }>(req);
+    const { content, conversationId } = matchedData<{
+      content: string;
+      conversationId?: string;
+    }>(req);
     const userId = req.userId!;
+
     // Build the agent first so a configuration error never leaves an empty conversation behind.
     const agent = this.getAgent();
+
     const chat = conversationId
       ? await this.findOwned(conversationId, userId)
       : await this.chats.create(userId);
+
     const chatId = chat._id.toString();
 
-    await this.messages.create({ chatId, userId, role: 'user', content });
+    // Acquire the in-process generation guard synchronously.
+    if (activeGenerationChats.has(chatId)) {
+      throw new AppError(
+        409,
+        'GENERATION_IN_PROGRESS',
+        'A reply is already being generated for this conversation',
+      );
+    }
 
-    // Update chat activity as soon as the user's message is saved.
-    await this.chats.touch(chatId);
+    activeGenerationChats.add(chatId);
 
-    const recentMessages = await this.messages.findRecentForChat(chatId, 20);
-
-    const history = recentMessages.map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
-    // The title agent runs alongside the reply, so the title is usually ready when the reply ends.
-    const titleTask = chat.title === DEFAULT_CHAT_TITLE ? this.nameConversation(chatId, content) : undefined;
-
-    res.status(200).set({
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.flushHeaders();
     const abortController = new AbortController();
-    const onClose = () => {
-      if (!res.writableEnded) abortController.abort();
-    };
-    res.on('close', onClose);
-    const stopPing = startSsePing(res);
-    writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
+    let titleTask: Promise<string | undefined> | undefined;
 
     try {
-      for await (const event of streamAgentReply(agent, history, abortController.signal)) {
-        if (event.type === 'done') {
-          const assistantMessage = await this.messages.create({
-            chatId,
-            userId,
-            role: 'assistant',
-            content: event.text,
-            toolsUsed: event.toolsUsed,
-          });
-          writeSseEvent(res, {
-            type: 'done',
-            messageId: assistantMessage._id.toString(),
-            text: event.text,
-            toolsUsed: event.toolsUsed,
-          });
-          break;
+      await this.messages.create({ chatId, userId, role: 'user', content });
+
+      // Update chat activity as soon as the user's message is saved.
+      await this.chats.touch(chatId);
+
+      const recentMessages = await this.messages.findRecentForChat(chatId, 20);
+
+      const history = recentMessages.map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+
+      // The title agent runs alongside the reply, so the title is usually ready when the reply ends.
+      titleTask = chat.title === DEFAULT_CHAT_TITLE ? this.nameConversation(chatId, content) : undefined;
+
+      res.status(200).set({
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.flushHeaders();
+
+      const onClose = () => {
+        if (!res.writableEnded) abortController.abort();
+      };
+
+      res.on('close', onClose);
+      const stopPing = startSsePing(res);
+
+      writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
+
+      try {
+        for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+          if (event.type === 'done') {
+            const assistantMessage = await this.messages.create({
+              chatId,
+              userId,
+              role: 'assistant',
+              content: event.text,
+              toolsUsed: event.toolsUsed,
+            });
+
+            writeSseEvent(res, {
+              type: 'done',
+              messageId: assistantMessage._id.toString(),
+              text: event.text,
+              toolsUsed: event.toolsUsed,
+            });
+            break;
+          }
+
+          writeSseEvent(res, event);
         }
-        writeSseEvent(res, event);
-      }
-    } catch (error) {
-      if (!abortController.signal.aborted && isOpen(res)) {
-        console.error(error);
-        writeSseEvent(res, {
-          type: 'error',
-          message: "The assistant couldn't reply. Please try again.",
-        });
+      } catch (error) {
+        if (!abortController.signal.aborted && isOpen(res)) {
+          console.error(error);
+          writeSseEvent(res, {
+            type: 'error',
+            message: "The assistant couldn't reply. Please try again.",
+          });
+        }
+      } finally {
+        const title = await titleTask;
+        if (title && isOpen(res)) {
+          writeSseEvent(res, { type: 'title', conversationId: chatId, title });
+        }
+
+        stopPing();
+        res.off('close', onClose);
+
+        if (isOpen(res)) res.end();
       }
     } finally {
-      const title = await titleTask;
-      if (title && isOpen(res)) writeSseEvent(res, { type: 'title', conversationId: chatId, title });
-      stopPing();
-      res.off('close', onClose);
-      if (isOpen(res)) res.end();
+      // Always release the guard, even if saving or generation fails.
+      activeGenerationChats.delete(chatId);
     }
   };
 
@@ -144,108 +184,125 @@ export class ChatController {
     const userId = req.userId!;
 
     await this.findOwned(conversationId, userId);
-    const latestMessages = await this.messages.findRecentForChat(conversationId, 2);
 
-    if (
-      latestMessages.length !== 2 ||
-      latestMessages[0].role !== 'user' ||
-      latestMessages[1].role !== 'assistant'
-    ) {
+    // Acquire the in-process generation guard synchronously.
+    if (activeGenerationChats.has(conversationId)) {
       throw new AppError(
-        400,
-        'INVALID_REGENERATION',
-        'Only the latest completed assistant answer can be regenerated',
+        409,
+        'GENERATION_IN_PROGRESS',
+        'A reply is already being generated for this conversation',
       );
     }
 
-    const userMessage = latestMessages[0];
-    const assistantMessage = latestMessages[1];
-    const agent = this.getAgent();
-
-    const recentMessages = await this.messages.findRecentForChat(conversationId, 21);
-    const history = recentMessages.slice(0, -1).map((message) => ({
-      role: message.role,
-      content: message.content,
-    }));
-
-    res.status(200).set({
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-    res.flushHeaders();
+    activeGenerationChats.add(conversationId);
 
     const abortController = new AbortController();
-    const onClose = () => {
-      if (!res.writableEnded) abortController.abort();
-    };
-
-    res.on('close', onClose);
-    const stopPing = startSsePing(res);
 
     try {
-      for await (const event of streamAgentReply(agent, history, abortController.signal)) {
-        if (event.type === 'done') {
-          const latestPair = await this.messages.findRecentForChat(conversationId, 2);
+      // Read one snapshot while this request owns the generation guard.
+      const recentMessages = await this.messages.findRecentForChat(conversationId, 21);
+      const latestPair = recentMessages.slice(-2);
 
-          if (
-            latestPair.length !== 2 ||
-            latestPair[0]._id.toString() !== userMessage._id.toString() ||
-            latestPair[1]._id.toString() !== assistantMessage._id.toString()
-          ) {
-            writeSseEvent(res, {
-              type: 'error',
-              message: 'The conversation changed. Please try again.',
-            });
-            break;
-          }
-
-          const updatedMessage = await this.messages.updateAssistantForRegeneration({
-            messageId: assistantMessage._id.toString(),
-            chatId: conversationId,
-            userId,
-            content: event.text,
-            toolsUsed: event.toolsUsed,
-          });
-
-          if (!updatedMessage) {
-            writeSseEvent(res, {
-              type: 'error',
-              message: 'The assistant answer could not be updated. Please try again.',
-            });
-            break;
-          }
-
-          try {
-            await this.chats.touch(conversationId);
-          } catch (error) {
-            console.error('Failed to update conversation activity.', error);
-          }
-
-          writeSseEvent(res, {
-            type: 'done',
-            messageId: updatedMessage._id.toString(),
-            text: event.text,
-            toolsUsed: event.toolsUsed,
-          });
-          break;
-        }
-
-        writeSseEvent(res, event);
+      if (latestPair.length !== 2 || latestPair[0].role !== 'user' || latestPair[1].role !== 'assistant') {
+        throw new AppError(
+          400,
+          'INVALID_REGENERATION',
+          'Only the latest completed assistant answer can be regenerated',
+        );
       }
-    } catch (error) {
-      if (!abortController.signal.aborted && isOpen(res)) {
-        console.error(error);
-        writeSseEvent(res, {
-          type: 'error',
-          message: "The assistant couldn't reply. Please try again.",
-        });
+
+      const [userMessage, assistantMessage] = latestPair;
+      const agent = this.getAgent();
+
+      // Keep the latest user prompt in history, but exclude its old assistant answer.
+      const history = recentMessages.slice(0, -1).map((message) => ({
+        role: message.role,
+        content: message.content,
+      }));
+
+      res.status(200).set({
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.flushHeaders();
+
+      const onClose = () => {
+        if (!res.writableEnded) abortController.abort();
+      };
+
+      res.on('close', onClose);
+      const stopPing = startSsePing(res);
+
+      try {
+        for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+          if (event.type === 'done') {
+            // Verify that the conversation still has the pair we originally read.
+            const currentPair = await this.messages.findRecentForChat(conversationId, 2);
+
+            if (
+              currentPair.length !== 2 ||
+              currentPair[0]._id.toString() !== userMessage._id.toString() ||
+              currentPair[1]._id.toString() !== assistantMessage._id.toString()
+            ) {
+              writeSseEvent(res, {
+                type: 'error',
+                message: 'The conversation changed. Please try again.',
+              });
+              break;
+            }
+
+            const updatedMessage = await this.messages.updateAssistantForRegeneration({
+              messageId: assistantMessage._id.toString(),
+              chatId: conversationId,
+              userId,
+              content: event.text,
+              toolsUsed: event.toolsUsed,
+            });
+
+            if (!updatedMessage) {
+              writeSseEvent(res, {
+                type: 'error',
+                message: 'The assistant answer could not be updated. Please try again.',
+              });
+              break;
+            }
+
+            try {
+              await this.chats.touch(conversationId);
+            } catch (error) {
+              console.error('Failed to update conversation activity.', error);
+            }
+
+            writeSseEvent(res, {
+              type: 'done',
+              messageId: updatedMessage._id.toString(),
+              text: event.text,
+              toolsUsed: event.toolsUsed,
+            });
+            break;
+          }
+
+          writeSseEvent(res, event);
+        }
+      } catch (error) {
+        if (!abortController.signal.aborted && isOpen(res)) {
+          console.error(error);
+          writeSseEvent(res, {
+            type: 'error',
+            message: "The assistant couldn't reply. Please try again.",
+          });
+        }
+      } finally {
+        stopPing();
+        res.off('close', onClose);
+
+        if (isOpen(res)) res.end();
       }
     } finally {
-      stopPing();
-      res.off('close', onClose);
-      if (isOpen(res)) res.end();
+      // Always release the guard, even if validation or generation fails.
+      activeGenerationChats.delete(conversationId);
     }
   };
 
