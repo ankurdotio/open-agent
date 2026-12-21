@@ -11,6 +11,7 @@ vi.mock('../auth/AuthContext.tsx', () => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -440,6 +441,94 @@ describe('chat workspace', () => {
     // The reply failed, and the chat stays at the top.
     expect(await screen.findByRole('alert')).toHaveTextContent('The assistant could not reply.');
     expect(sidebarTitles()).toEqual(['Team time zones', 'Trip to Kyoto']);
+  });
+
+  it('uses the server updatedAt when sending across a local day boundary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 22, 0, 5));
+    const beforeMidnight = new Date(2026, 11, 21, 23, 55).toISOString();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+          + 'event: done\ndata: {"messageId":"reply-1","text":"Still yesterday.","toolsUsed":[]}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: {
+            conversations: [
+              { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: beforeMidnight },
+              { id: 'chat-2', title: 'Team time zones', updatedAt: beforeMidnight },
+            ],
+          },
+        });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      if (url === '/api/conversation/chat-1') {
+        return Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: beforeMidnight } },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What time is it?{Enter}');
+
+    await screen.findByText('Still yesterday.');
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Today' })).not.toBeInTheDocument();
+      const yesterdaySection = screen.getByRole('heading', { name: 'Yesterday' }).closest('section');
+      expect(within(yesterdaySection as HTMLElement).getByRole('link', { name: 'Trip to Kyoto' })).toBeInTheDocument();
+    });
+  });
+
+  it('uses the server updatedAt when creating a chat across a local day boundary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 22, 0, 5));
+    const beforeMidnight = new Date(2026, 11, 21, 23, 55).toISOString();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+          + 'event: done\ndata: {"messageId":"reply-1","text":"Started yesterday.","toolsUsed":[]}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: {
+            conversations: [{ id: 'chat-1', title: 'Trip to Kyoto', updatedAt: beforeMidnight }],
+          },
+        });
+      }
+      if (url === '/api/conversation/chat-new') {
+        return Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-new', title: 'New chat', updatedAt: beforeMidnight } },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+    await screen.findByText('Started yesterday.');
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Today' })).not.toBeInTheDocument();
+      const yesterdaySection = screen.getByRole('heading', { name: 'Yesterday' }).closest('section');
+      expect(within(yesterdaySection as HTMLElement).getByRole('link', { name: 'New chat' })).toBeInTheDocument();
+    });
   });
 
   it('removes the unfinished reply when the stream reports an error', async () => {

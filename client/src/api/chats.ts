@@ -7,6 +7,10 @@ export async function listChats(): Promise<Chat[]> {
   return (await request<{ conversations: Chat[] }>('/conversation')).conversations;
 }
 
+export async function getChat(chatId: string): Promise<Chat> {
+  return (await request<{ conversation: Chat }>(`/conversation/${chatId}`)).conversation;
+}
+
 export async function listMessages(chatId: string): Promise<Message[]> {
   return (await request<{ messages: Message[] }>(`/conversation/${chatId}/messages`)).messages;
 }

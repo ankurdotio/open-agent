@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { listChats, listMessages, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
+import { getChat, listChats, listMessages, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -166,6 +166,12 @@ export function ChatPage() {
     input.current?.focus();
   }
 
+  function refreshChat(chatId: string) {
+    getChat(chatId)
+      .then((updatedChat) => setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat)))
+      .catch(() => {});
+  }
+
   function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string) {
     const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
@@ -182,9 +188,11 @@ export function ChatPage() {
             ? [{ ...sentChat, updatedAt: new Date().toISOString() }, ...current.filter((chat) => chat.id !== sentChatId)]
             : current;
         });
+        refreshChat(sentChatId);
         return;
       }
       setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString() }, ...current]);
+      refreshChat(event.conversationId);
       if (!responseIsVisible) return;
       // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
