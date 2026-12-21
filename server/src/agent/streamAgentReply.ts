@@ -39,10 +39,19 @@ export async function* streamAgentReply(
   const startedIds = new Set<string>();
   let inputTokens = 0;
   let outputTokens = 0;
-  let hasUsageMetadata = false;
+  let hasAnyUsageMetadata = false;
+  let turnHasActivity = false;
+  let turnHasUsage = false;
+  let allTurnsHaveUsage = true;
 
   for await (const [message] of stream) {
     if (message instanceof ToolMessage) {
+      if (turnHasActivity) {
+        if (!turnHasUsage) allTurnsHaveUsage = false;
+        turnHasActivity = false;
+        turnHasUsage = false;
+      }
+
       if (!message.name) continue;
       if (!toolsUsed.includes(message.name)) toolsUsed.push(message.name);
       yield { type: 'tool', name: message.name, status: 'finished' };
@@ -50,8 +59,11 @@ export async function* streamAgentReply(
     }
 
     if (message instanceof AIMessageChunk || message instanceof AIMessage) {
+      turnHasActivity = true;
+
       if (message.usage_metadata) {
-        hasUsageMetadata = true;
+        hasAnyUsageMetadata = true;
+        turnHasUsage = true;
         inputTokens += message.usage_metadata.input_tokens ?? 0;
         outputTokens += message.usage_metadata.output_tokens ?? 0;
       }
@@ -75,9 +87,17 @@ export async function* streamAgentReply(
     }
   }
 
+  if (turnHasActivity && !turnHasUsage) {
+    allTurnsHaveUsage = false;
+  }
+
   const text = finalParts.join('');
-  const usage: TokenUsage = hasUsageMetadata
-    ? { inputTokens, outputTokens }
+  const usage: TokenUsage = hasAnyUsageMetadata
+    ? {
+        inputTokens,
+        outputTokens,
+        ...(allTurnsHaveUsage ? {} : { isEstimated: true }),
+      }
     : {
         inputTokens: estimateTokens(history.map((m) => m.content).join('')),
         outputTokens: estimateTokens(text),

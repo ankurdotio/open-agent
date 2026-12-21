@@ -214,6 +214,153 @@ describe('chat workspace', () => {
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
+  it('stays on the selected chat when the first conversation event arrives late', async () => {
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+          },
+        }), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Selected chat message.' }] },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+    await waitFor(() => expect(streamController).toBeDefined());
+    await user.click(await screen.findByRole('link', { name: 'Trip to Kyoto' }));
+    expect(await screen.findByText('Selected chat message.')).toBeInTheDocument();
+
+    await act(async () => {
+      const encoder = new TextEncoder();
+      streamController?.enqueue(encoder.encode(
+        'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n',
+      ));
+      streamController?.enqueue(encoder.encode(
+        'event: done\ndata: {"messageId":"reply-1","text":"Hello back","toolsUsed":[]}\n\n',
+      ));
+      streamController?.enqueue(encoder.encode(
+        'event: title\ndata: {"conversationId":"chat-new","title":"Friendly Greeting"}\n\n',
+      ));
+      streamController?.close();
+    });
+
+    expect(await screen.findByRole('link', { name: 'Friendly Greeting' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Trip to Kyoto' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('Selected chat message.')).toBeInTheDocument();
+    expect(screen.queryByText('Hello back')).not.toBeInTheDocument();
+  });
+
+  it('shows the final reply when returning to a chat before its stream finishes', async () => {
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+          },
+        }), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Selected chat message.' }] },
+        });
+      }
+      if (url === '/api/conversation/chat-new/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'user-new', role: 'user', content: 'Hello' }] },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+    await waitFor(() => expect(streamController).toBeDefined());
+    const encoder = new TextEncoder();
+    await act(async () => {
+      streamController?.enqueue(encoder.encode(
+        'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n',
+      ));
+    });
+    await screen.findByRole('link', { name: 'New chat' });
+    await act(async () => {
+      streamController?.enqueue(encoder.encode('event: token\ndata: {"text":"Partial"}\n\n'));
+    });
+    expect(screen.getByText('Partial')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+    expect(await screen.findByText('Selected chat message.')).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'New chat' }));
+    expect(await screen.findByText('Hello')).toBeInTheDocument();
+
+    await act(async () => {
+      streamController?.enqueue(encoder.encode(
+        'event: done\ndata: {"messageId":"reply-1","text":"Hello back","toolsUsed":[]}\n\n',
+      ));
+      streamController?.close();
+    });
+
+    expect(await screen.findByText('Hello back')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'New chat' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('keeps a fresh composer empty when an earlier new-chat reply finishes late', async () => {
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+          },
+        }), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First prompt{Enter}');
+    await waitFor(() => expect(streamController).toBeDefined());
+    await act(async () => {
+      streamController?.enqueue(new TextEncoder().encode(
+        'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n',
+      ));
+    });
+    expect(await screen.findByRole('link', { name: 'New chat' })).toHaveAttribute('aria-current', 'page');
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    expect(composer).toHaveValue('');
+
+    await act(async () => {
+      streamController?.enqueue(new TextEncoder().encode(
+        'event: done\ndata: {"messageId":"reply-1","text":"Old reply","toolsUsed":[]}\n\n',
+      ));
+      streamController?.close();
+    });
+
+    expect(composer).toHaveValue('');
+    expect(screen.queryByText('Old reply')).not.toBeInTheDocument();
+  });
+
   it('continues the open conversation by sending its id', async () => {
     const { sent } = stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
