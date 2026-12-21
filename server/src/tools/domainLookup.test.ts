@@ -100,6 +100,13 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('rejects domain names longer than 253 characters before fetching', async () => {
+  const domain = 'abc.'.repeat(63) + 'in';
+  expect(domain.length).toBe(254);
+  await expect(domainLookup.invoke({ domain })).rejects.toThrow();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('ignores an unreadable contact card when there is no registrar', async () => {
   vi.mocked(fetch).mockResolvedValue(
     Response.json({ entities: [{ roles: ['registrant'], vcardArray: ['vcard', 'jane@example.com'] }] }),

@@ -62,6 +62,7 @@ export default tool(
         .string()
         .trim()
         .toLowerCase()
+        .max(253)
         .regex(z.regexes.hostname)
         .regex(/\.[a-z]{2,}$/)
         .describe('Domain name without a URL scheme, e.g. example.com'),
