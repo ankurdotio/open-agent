@@ -158,7 +158,7 @@ function AssistantMessage({
           !Number.isNaN(Date.parse(message.createdAt)) && (
             <time
               dateTime={message.createdAt}
-              className="ml-auto mt-2 block text-xs text-muted"
+              className="mr-auto mt-2  block text-xs text-muted"
             >
               {new Date(message.createdAt).toLocaleTimeString([], {
                 hour: '2-digit',
