@@ -89,11 +89,17 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
       <p className=' flex items-center ' >
         {!pending && message.content && <CopyButton text={message.content} />}
 
-        {!pending && message.createdAt && (
-          <time className="mt-2 block text-xs text-muted">
-            {formatMessageTime(message.createdAt)}
-          </time>
-        )}
+        {!pending &&
+          message.createdAt &&
+          !Number.isNaN(Date.parse(message.createdAt)) && (
+            <time
+              dateTime={message.createdAt}
+              className="mt-2 block text-xs text-muted"
+            >
+              {formatMessageTime(message.createdAt)}
+            </time>
+          )}
+
       </p>
 
     </article>

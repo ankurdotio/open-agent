@@ -209,10 +209,18 @@ describe('chat workspace', () => {
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
 
     expect(await screen.findByRole('link', { name: 'Friendly Greeting' })).toHaveAttribute('href', '/chats/chat-new');
-    expect(screen.getAllByRole('article').map((message) => message.textContent)).toEqual(['Hello', 'Hello back']);
+
+    expect(screen.getAllByRole('article').map((message) => {
+      const timestamp = message.querySelector('time')?.textContent ?? '';
+      return message.textContent?.replace(timestamp, '').trim();
+    })).toEqual(['Hello', 'Hello back']);
+
+
     expect(sent).toEqual([{ content: 'Hello' }]);
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
+
+
 
   it('continues the open conversation by sending its id', async () => {
     const { sent } = stubConversation(
