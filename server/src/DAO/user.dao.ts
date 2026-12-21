@@ -66,6 +66,11 @@ export class UserDAO {
   async updateName(id: string, name: string): Promise<User | null> {
     return UserModel.findByIdAndUpdate(id, { $set: { name } }, { new: true }).exec() as Promise<User | null>;
   }
+
+  /** Saves a new password hash and invalidates the refresh token. */
+  async updatePassword(id: string, passwordHash: string): Promise<void> {
+    await UserModel.updateOne({ _id: id }, { $set: { passwordHash, refreshTokenHash: null } }).exec();
+  }
 }
 
 /** Shared user persistence adapter. */

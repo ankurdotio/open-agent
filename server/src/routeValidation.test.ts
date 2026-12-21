@@ -33,6 +33,7 @@ function authApp() {
     logout: spyHandler(),
     me: spyHandler(),
     updateMe: spyHandler(),
+    changePassword: spyHandler(),
   };
   const app = express();
   app.use(express.json());

@@ -210,6 +210,23 @@ export class AuthController {
     if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
     sendSuccess(res, 200, 'Profile updated', { user: publicUser(user) });
   };
+
+  /** Changes the password and ends the current session. */
+  changePassword: RequestHandler = async (req, res) => {
+    const input = matchedData<{ currentPassword: string; newPassword: string }>(req);
+    const user = req.userId ? await this.users.findById(req.userId, { includePassword: true }) : null;
+    if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    if (!user.passwordHash) {
+      throw new AppError(400, 'NO_PASSWORD', 'This account signs in with Google and has no password');
+    }
+    if (!(await bcrypt.compare(input.currentPassword, user.passwordHash))) {
+      throw new AppError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect');
+    }
+
+    await this.users.updatePassword(user._id.toString(), await bcrypt.hash(input.newPassword, 12));
+    res.clearCookie(refreshCookieName, refreshCookieOptions());
+    sendSuccess(res, 200, 'Password changed; please log in again', {});
+  };
 }
 
 /** Shared controller for the production router. */

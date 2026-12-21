@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { createApp } from './app.js';
 import { UserModel } from './models/user.model.js';
+import { createAccessToken } from './utils/tokens.js';
 
 vi.mock('./config/env.js', async (importOriginal) => {
   const { config } = await importOriginal<typeof import('./config/env.js')>();
@@ -354,5 +355,75 @@ describe('authentication API', () => {
     expect(tooLong.status).toBe(400);
     expect(anonymous.status).toBe(401);
     expect((await UserModel.findOne({ email: 'rename@example.com' }))?.name).toBe('New Name');
+  });
+
+  it('changes the password and ends the refresh session', async () => {
+    const passwordApp = createApp();
+    const credentials = { email: 'change@example.com', password: 'valid-pass-123' };
+    const registration = await request(passwordApp)
+      .post('/api/auth/register')
+      .send({ name: 'Student', ...credentials });
+    const oldCookie = cookieFrom(registration);
+    const auth = `Bearer ${registration.body.data.accessToken}`;
+    const change = (body: object) =>
+      request(passwordApp).post('/api/auth/change-password').set('Authorization', auth).send(body);
+
+    const wrong = await change({ currentPassword: 'wrong-pass-123', newPassword: 'new-pass-456' });
+    const short = await change({ currentPassword: credentials.password, newPassword: 'short' });
+    const changed = await change({ currentPassword: credentials.password, newPassword: 'new-pass-456' });
+    const refresh = await request(passwordApp).post('/api/auth/refresh').set('Cookie', oldCookie);
+    const oldLogin = await request(passwordApp).post('/api/auth/login').send(credentials);
+    const newLogin = await request(passwordApp)
+      .post('/api/auth/login')
+      .send({ ...credentials, password: 'new-pass-456' });
+
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.error.code).toBe('INVALID_CURRENT_PASSWORD');
+    expect(short.status).toBe(400);
+    expect(changed.status).toBe(200);
+    expect(cookieFrom(changed)).toBe('refresh_token=');
+    expect(refresh.status).toBe(401);
+    expect(oldLogin.status).toBe(401);
+    expect(newLogin.status).toBe(200);
+  });
+
+  it('rejects password changes for Google-only and anonymous users', async () => {
+    const passwordApp = createApp();
+    const user = await UserModel.create({
+      name: 'Google Student',
+      email: 'google.only@example.com',
+      googleId: 'google-only-subject',
+    });
+    const body = { currentPassword: 'anything-123', newPassword: 'new-pass-456' };
+
+    const google = await request(passwordApp)
+      .post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${createAccessToken(user._id.toString())}`)
+      .send(body);
+    const anonymous = await request(passwordApp).post('/api/auth/change-password').send(body);
+
+    expect(google.status).toBe(400);
+    expect(google.body.error.code).toBe('NO_PASSWORD');
+    expect(anonymous.status).toBe(401);
+  });
+
+  it('limits the eleventh password-change attempt', async () => {
+    const passwordApp = createApp();
+    const registration = await request(passwordApp).post('/api/auth/register').send({
+      name: 'Student',
+      email: 'limit@example.com',
+      password: 'valid-pass-123',
+    });
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 11; attempt += 1) {
+      const response = await request(passwordApp)
+        .post('/api/auth/change-password')
+        .set('Authorization', `Bearer ${registration.body.data.accessToken}`)
+        .send({ currentPassword: 'wrong-pass-123', newPassword: 'new-pass-456' });
+      statuses.push(response.status);
+    }
+
+    expect(statuses.slice(0, 10).every((status) => status === 400)).toBe(true);
+    expect(statuses[10]).toBe(429);
   });
 });
