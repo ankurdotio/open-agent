@@ -177,6 +177,19 @@ describe('chat workspace', () => {
     expect(fetch).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
   });
 
+  it('clears the unsent draft when clicking New chat while already on /chats', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'Unsent new chat prompt');
+    expect(composer).toHaveValue('Unsent new chat prompt');
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(composer).toHaveValue('');
+  });
+
   function stubConversation(stream: string) {
     const requests: string[] = [];
     const sent: unknown[] = [];
