@@ -827,6 +827,57 @@ describe('chat workspace', () => {
     expect(await screen.findByText('Tokyo is 3 hours ahead.')).toBeInTheDocument();
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
   });
+
+  it('shows and hides the jump-to-latest button and resumes auto-scroll when activated', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+    fireEvent.scroll(scrollContainer);
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 100 });
+    fireEvent.scroll(scrollContainer);
+
+    const jumpButton = screen.getByRole('button', { name: 'Jump to latest' });
+    expect(jumpButton).toBeInTheDocument();
+
+    // Hides automatically when scrolling back down near the bottom.
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 480 });
+    fireEvent.scroll(scrollContainer);
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    // Scroll up again and activate the button via keyboard focus + Enter.
+    setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 100 });
+    fireEvent.scroll(scrollContainer);
+    const jumpAgain = screen.getByRole('button', { name: 'Jump to latest' });
+    scrollIntoView.mockClear();
+
+    jumpAgain.focus();
+    expect(jumpAgain).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' });
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    scrollIntoView.mockClear();
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Resumed!"}\n\n');
+    });
+    expect(await screen.findByText('Resumed!')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Resumed!","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
 });
 
 describe('isNearBottom', () => {

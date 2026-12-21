@@ -6,6 +6,7 @@ import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
 import { ChatSidebar } from '../components/ChatSidebar.tsx';
+import { Icon } from '../components/Icon.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 
@@ -33,6 +34,7 @@ export function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -44,7 +46,17 @@ export function ChatPage() {
 
   function resetAutoScroll() {
     isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
+  }
+
+  function jumpToLatest() {
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
+    if (scrollContainerRef.current) {
+      lastScrollTopRef.current = scrollContainerRef.current.scrollHeight;
+    }
+    bottom.current?.scrollIntoView({ behavior: 'smooth' });
   }
 
   useEffect(() => {
@@ -234,24 +246,41 @@ export function ChatPage() {
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
-        <section
-          ref={scrollContainerRef}
-          className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
-          onScroll={(event) => {
-            const container = event.currentTarget;
-            const { scrollHeight, scrollTop, clientHeight } = container;
-            const distance = scrollHeight - scrollTop - clientHeight;
-            if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
-              isNearBottomRef.current = false;
-            } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
-              isNearBottomRef.current = true;
-            }
-            lastScrollTopRef.current = scrollTop;
-          }}
-        >
-          <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
-          <div ref={bottom} />
-        </section>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <section
+            ref={scrollContainerRef}
+            className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
+            onScroll={(event) => {
+              const container = event.currentTarget;
+              const { scrollHeight, scrollTop, clientHeight } = container;
+              const distance = scrollHeight - scrollTop - clientHeight;
+              if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
+                isNearBottomRef.current = false;
+                setShowJumpToLatest(true);
+              } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
+                isNearBottomRef.current = true;
+                setShowJumpToLatest(false);
+              }
+              lastScrollTopRef.current = scrollTop;
+            }}
+          >
+            <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+            <div ref={bottom} />
+          </section>
+          {showJumpToLatest && messages.length > 0 && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+              <button
+                type="button"
+                aria-label="Jump to latest"
+                title="Jump to latest"
+                onClick={jumpToLatest}
+                className="pointer-events-auto inline-grid size-9 place-items-center rounded-full border border-border bg-surface text-text shadow-md transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <Icon name="arrow-down" className="size-4" />
+              </button>
+            </div>
+          )}
+        </div>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
           {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
           <MessageInput value={prompt} busy={busy} inputRef={input} onChange={setPrompt} onSubmit={submit} />
