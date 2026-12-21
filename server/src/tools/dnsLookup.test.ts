@@ -15,7 +15,7 @@ describe('dnsLookup', () => {
     vi.mocked(fetch).mockResolvedValue(
       Response.json({
         Status: 0,
-        Answer: [{ data: '142.250.72.14', TTL: 300 }],
+        Answer: [{ data: '142.250.72.14', TTL: 300, type: 1 }],
       }),
     );
 
@@ -25,6 +25,22 @@ describe('dnsLookup', () => {
     });
 
     expect(result).toBe('A google.com: 142.250.72.14 (TTL 300s)');
+  });
+
+  it('uses the actual DNS record type from the answer', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      Response.json({
+        Status: 0,
+        Answer: [{ data: 'google.com', TTL: 300, type: 5 }],
+      }),
+    );
+
+    const result = await dnsLookup.invoke({
+      domain: 'example.com',
+      type: 'A',
+    });
+
+    expect(result).toBe('CNAME example.com: google.com (TTL 300s)');
   });
 
   it('normalizes the domain before making the request', async () => {
@@ -61,6 +77,14 @@ describe('dnsLookup', () => {
     );
   });
 
+  it('throws an error when the DNS server returns SERVFAIL', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({ Status: 2 }));
+
+    await expect(dnsLookup.invoke({ domain: 'google.com', type: 'A' })).rejects.toThrow(
+      'DNS lookup failed with status 2.',
+    );
+  });
+
   it.each(['', '.example.com', 'example..com', '-example.com', 'example-.com'])(
     'rejects an invalid domain: %s',
     async (domain) => {
@@ -85,6 +109,7 @@ describe('dnsLookup', () => {
     const answers = Array.from({ length: 12 }, (_, index) => ({
       data: `192.0.2.${index + 1}`,
       TTL: 300,
+      type: 1,
     }));
 
     vi.mocked(fetch).mockResolvedValue(Response.json({ Status: 0, Answer: answers }));

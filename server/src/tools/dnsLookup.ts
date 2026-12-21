@@ -11,6 +11,7 @@ const dnsResponseSchema = z.object({
       z.object({
         data: z.string(),
         TTL: z.number(),
+        type: z.number(),
       }),
     )
     .optional(),
@@ -26,10 +27,7 @@ function isValidDomain(domain: string): boolean {
   const labels = domain.split('.');
 
   return labels.every(
-    (label) =>
-      label.length >= 1 &&
-      label.length <= 63 &&
-      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label),
+    (label) => label.length >= 1 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label),
   );
 }
 
@@ -84,15 +82,32 @@ export default tool(
       throw new Error(`The domain ${normalizedDomain} does not exist.`);
     }
 
+    if (result.data.Status !== 0) {
+      throw new Error(`DNS lookup failed with status ${result.data.Status}.`);
+    }
+
     const records = result.data.Answer;
 
     if (!records || records.length === 0) {
       return `No ${type} records for ${normalizedDomain}.`;
     }
 
+    const dnsRecordTypes: Record<number, string> = {
+      1: 'A',
+      2: 'NS',
+      5: 'CNAME',
+      15: 'MX',
+      16: 'TXT',
+      28: 'AAAA',
+    };
+
     return records
       .slice(0, 10)
-      .map(({ data: value, TTL }) => `${type} ${normalizedDomain}: ${value} (TTL ${TTL}s)`)
+      .map(({ data: value, TTL, type: answerType }) => {
+        const recordType = dnsRecordTypes[answerType] ?? `TYPE${answerType}`;
+
+        return `${recordType} ${normalizedDomain}: ${value} (TTL ${TTL}s)`;
+      })
       .join('\n');
   },
   {
@@ -100,15 +115,8 @@ export default tool(
     description:
       'Looks up DNS records for a domain, including A, AAAA, CNAME, MX, NS and TXT records. Use when users ask to inspect domain DNS information.',
     schema: z.object({
-      domain: z
-        .string()
-        .trim()
-        .min(1)
-        .max(253)
-        .describe('Domain name to look up, e.g. google.com'),
-      type: z
-        .enum(recordTypes)
-        .describe('DNS record type to query, e.g. A, AAAA, MX, NS or TXT'),
+      domain: z.string().trim().min(1).max(253).describe('Domain name to look up, e.g. google.com'),
+      type: z.enum(recordTypes).describe('DNS record type to query, e.g. A, AAAA, MX, NS or TXT'),
     }),
   },
 );
