@@ -27,7 +27,9 @@ export function ChatPage() {
   const { user, logout } = useAuth();
   const [chats, setChats] = useState<Chat[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [prompt, setPrompt] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftKey = chatId ?? 'new';
+  const prompt = drafts[draftKey] ?? '';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -42,6 +44,10 @@ export function ChatPage() {
   const lastScrollTopRef = useRef(0);
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
 
+  function setPrompt(value: string) {
+    setDrafts((current) => ({ ...current, [draftKey]: value }));
+  }
+
   function resetAutoScroll() {
     isNearBottomRef.current = true;
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
@@ -52,8 +58,11 @@ export function ChatPage() {
   }, [chatId]);
 
   useEffect(() => {
-    listChats().then(setChats)
-      .catch((reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.'));
+    listChats()
+      .then(setChats)
+      .catch((reason: unknown) =>
+        setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.'),
+      );
   }, []);
 
   useEffect(() => {
@@ -80,10 +89,12 @@ export function ChatPage() {
                   .map((message) => [message.id, message]),
               );
               const loadedIds = new Set(loadedMessages.map((message) => message.id));
-              const latestLoadedMessages = loadedMessages.map((message) =>
-                streamedAssistantById.get(message.id) ?? message);
-              const streamedAssistantMessages = [...streamedAssistantById.values()]
-                .filter((message) => !loadedIds.has(message.id));
+              const latestLoadedMessages = loadedMessages.map(
+                (message) => streamedAssistantById.get(message.id) ?? message,
+              );
+              const streamedAssistantMessages = [...streamedAssistantById.values()].filter(
+                (message) => !loadedIds.has(message.id),
+              );
               const pendingMessages = current.filter((message) => message.id === 'assistant-pending');
               return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
             });
@@ -107,6 +118,7 @@ export function ChatPage() {
 
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
+    setDrafts((current) => ({ ...current, new: '' }));
     setError('');
     setSidebarOpen(false);
     navigate('/chats');
@@ -114,7 +126,7 @@ export function ChatPage() {
 
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
-    setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
+    setChats((current) => current.map((chat) => (chat.id === id ? updatedChat : chat)));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -128,7 +140,8 @@ export function ChatPage() {
     setActiveTools([]);
     setBusy(true);
     resetAutoScroll();
-    setMessages((current) => [...current,
+    setMessages((current) => [
+      ...current,
       { id: crypto.randomUUID(), role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
@@ -140,10 +153,13 @@ export function ChatPage() {
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
       }
     } catch (reason) {
-      const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
-        || (responseChatId !== undefined && startedChatId.current === responseChatId);
+      const responseIsVisible =
+        currentChatId.current === (responseChatId ?? submittedChatId) ||
+        (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
-        setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
+        setError(
+          reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.',
+        );
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
     } finally {
@@ -167,8 +183,9 @@ export function ChatPage() {
   }
 
   function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string) {
-    const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
-      || (responseChatId !== undefined && startedChatId.current === responseChatId);
+    const responseIsVisible =
+      currentChatId.current === (responseChatId ?? submittedChatId) ||
+      (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
@@ -189,8 +206,13 @@ export function ChatPage() {
       navigate(`/chats/${event.conversationId}`, { replace: true });
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
-      setMessages((current) => current.map((message) =>
-        message.id === 'assistant-pending' ? { ...message, content: message.content + event.text } : message));
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === 'assistant-pending'
+            ? { ...message, content: message.content + event.text }
+            : message,
+        ),
+      );
     } else if (event.type === 'tool') {
       if (!responseIsVisible) return;
       setActiveTools((current) => {
@@ -209,16 +231,17 @@ export function ChatPage() {
         if (current.some((message) => message.id === event.messageId)) {
           return current
             .filter((message) => message.id !== 'assistant-pending')
-            .map((message) => message.id === event.messageId ? reply : message);
+            .map((message) => (message.id === event.messageId ? reply : message));
         }
         if (current.some((message) => message.id === 'assistant-pending')) {
-          return current.map((message) => message.id === 'assistant-pending' ? reply : message);
+          return current.map((message) => (message.id === 'assistant-pending' ? reply : message));
         }
         return [...current, reply];
       });
     } else if (event.type === 'title') {
-      setChats((current) => current.map((chat) =>
-        chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
+      setChats((current) =>
+        current.map((chat) => (chat.id === event.conversationId ? { ...chat, title: event.title } : chat)),
+      );
     } else if (event.type === 'error') {
       if (!responseIsVisible) return;
       setError(event.message);
@@ -229,11 +252,26 @@ export function ChatPage() {
 
   return (
     <div className="flex h-dvh min-h-120 bg-background">
-      <ChatSidebar chats={chats} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
-        onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
-        onCollapse={collapseSidebar} />
+      <ChatSidebar
+        chats={chats}
+        chatId={chatId}
+        userName={user?.name}
+        open={sidebarOpen}
+        collapsed={sidebarCollapsed}
+        onNewChat={newChat}
+        onRenameChat={handleRenameChat}
+        onSignOut={() => void logout()}
+        onClose={() => setSidebarOpen(false)}
+        onCollapse={collapseSidebar}
+      />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
+        <AppHeader
+          title={title}
+          sidebarCollapsed={sidebarCollapsed}
+          onMenuClick={openSidebar}
+          messages={messages}
+          busy={busy}
+        />
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -249,13 +287,24 @@ export function ChatPage() {
             lastScrollTopRef.current = scrollTop;
           }}
         >
-          <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+          <MessageList
+            messages={messages}
+            busy={busy}
+            activeTools={activeTools}
+            onSuggestion={applySuggestion}
+          />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
-          {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
+          {error && (
+            <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">
+              {error}
+            </p>
+          )}
           <MessageInput value={prompt} busy={busy} inputRef={input} onChange={setPrompt} onSubmit={submit} />
-          <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
+          <p className="mt-3 text-center text-xs text-muted">
+            AI can make mistakes. Check important information.
+          </p>
         </div>
       </main>
     </div>
