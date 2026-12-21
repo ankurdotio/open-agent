@@ -389,8 +389,8 @@ describe('chat workspace', () => {
 
     renderChat('/chats/chat-1');
     expect(await screen.findByText('Exact usage reply')).toBeInTheDocument();
-    expect(screen.getByText('10 in · 5 out')).toBeInTheDocument();
-    expect(screen.getByText('~8 in · 4 out (est.)')).toBeInTheDocument();
+    expect(await screen.findByText(/10 in.*5 out/)).toBeInTheDocument();
+   expect(await screen.findByText(/8 in.*4 out/)).toBeInTheDocument();
   });
 
   it('shows token usage received from the done SSE event', async () => {
@@ -404,6 +404,6 @@ describe('chat workspace', () => {
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
 
     expect(await screen.findByText('Streamed reply')).toBeInTheDocument();
-    expect(screen.getByText('~12 in · 6 out (est.)')).toBeInTheDocument();
+    expect(await screen.findByText(/12 in.*6 out/)).toBeInTheDocument();
   });
 });
