@@ -10,6 +10,7 @@ export { default as dateDifference } from './dateDifference.js';
 export { default as dictionary } from './dictionary.js';
 export { default as dnsLookup } from './dnsLookup.js';
 export { default as githubRepo } from './githubRepo.js';
+export { default as hackerNewsTopStories } from './hackerNewsTopStories.js';
 export { default as ipCountry } from './ipCountry.js';
 export { default as npmPackage } from './npmPackage.js';
 export { default as postalCodeLookup } from './postalCodeLookup.js';
