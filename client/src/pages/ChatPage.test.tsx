@@ -354,4 +354,56 @@ describe('chat workspace', () => {
     await expect(navigator.clipboard.readText()).resolves.toBe('Kyoto is mild this weekend.');
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
+
+  it('shows exact and estimated token usage for loaded messages', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/conversation')
+          return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: {
+              messages: [
+                { id: 'u1', role: 'user', content: 'Hi' },
+                {
+                  id: 'a1',
+                  role: 'assistant',
+                  content: 'Exact usage reply',
+                  usage: { inputTokens: 10, outputTokens: 5 },
+                },
+                {
+                  id: 'a2',
+                  role: 'assistant',
+                  content: 'Estimated usage reply',
+                  usage: { inputTokens: 8, outputTokens: 4, isEstimated: true },
+                },
+              ],
+            },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    renderChat('/chats/chat-1');
+    expect(await screen.findByText('Exact usage reply')).toBeInTheDocument();
+    expect(screen.getByText('10 in · 5 out')).toBeInTheDocument();
+    expect(screen.getByText('~8 in · 4 out (est.)')).toBeInTheDocument();
+  });
+
+  it('shows token usage received from the done SSE event', async () => {
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n' +
+        'event: done\ndata: {"messageId":"reply-3","text":"Streamed reply","toolsUsed":[],"usage":{"inputTokens":12,"outputTokens":6,"isEstimated":true}}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+    expect(await screen.findByText('Streamed reply')).toBeInTheDocument();
+    expect(screen.getByText('~12 in · 6 out (est.)')).toBeInTheDocument();
+  });
 });

@@ -274,4 +274,57 @@ describe('conversation API', () => {
     expect(updatedChat).not.toBeNull();
     expect(updatedChat!.updatedAt.getTime()).toBeGreaterThan(oldUpdatedAt.getTime());
   });
+
+  it('persists and streams exact token usage when usage_metadata is present', async () => {
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: 'The answer is 42.',
+          usage_metadata: {
+            input_tokens: 12,
+            output_tokens: 5,
+            total_tokens: 17,
+          },
+        }),
+      ],
+      [new AIMessage('Exact Usage Test')],
+    );
+    const token = await register(app, 'usage-exact@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the answer?' });
+
+    const chatId = conversationIdFrom(response.text);
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+    const [userMessage, assistantMessage] = messages;
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('"usage":{"inputTokens":12,"outputTokens":5}');
+    expect(userMessage.usage).toBeUndefined();
+    expect(assistantMessage.usage).toMatchObject({
+      inputTokens: 12,
+      outputTokens: 5,
+    });
+  });
+
+  it('persists and streams estimated token usage when usage_metadata is absent', async () => {
+    const replyText = 'Hello without metadata.';
+    const app = scriptedApp([new AIMessage(replyText)], [new AIMessage('Estimated Usage Test')]);
+    const token = await register(app, 'usage-estimated@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Say hello' });
+
+    const chatId = conversationIdFrom(response.text);
+    const assistant = await MessageModel.findOne({ chatId, role: 'assistant' });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('"isEstimated":true');
+    expect(assistant?.usage).toMatchObject({
+      isEstimated: true,
+    });
+    expect(assistant?.usage?.outputTokens).toBe(Math.ceil(replyText.length / 4));
+  });
 });

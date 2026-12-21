@@ -129,10 +129,19 @@ export function ChatPage() {
         return [...existing, { name: event.name, status: event.status }];
       });
     } else if (event.type === 'done') {
-      setMessages((current) => current.map((message) =>
-        message.id === 'assistant-pending'
-          ? { ...message, id: event.messageId, content: event.text, toolsUsed: event.toolsUsed }
-          : message));
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === 'assistant-pending'
+            ? {
+                ...message,
+                id: event.messageId,
+                content: event.text,
+                toolsUsed: event.toolsUsed,
+                ...(event.usage ? { usage: event.usage } : {}),
+              }
+            : message,
+        ),
+      );
     } else if (event.type === 'title') {
       setChats((current) => current.map((chat) =>
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));

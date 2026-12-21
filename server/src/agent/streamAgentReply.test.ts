@@ -18,7 +18,13 @@ describe('streamAgentReply', () => {
     const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Hello' }]));
 
     expect(events).toContainEqual({ type: 'token', text: 'Hello there.' });
-    expect(events.at(-1)).toEqual({ type: 'done', text: 'Hello there.', toolsUsed: [] });
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        text: 'Hello there.',
+        toolsUsed: [],
+      }),
+    );
   });
 
   it('reports a tool call and includes the tool result in the final answer', async () => {
@@ -42,11 +48,13 @@ describe('streamAgentReply', () => {
 
     expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'started' });
     expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'finished' });
-    expect(events.at(-1)).toEqual({
-      type: 'done',
-      text: 'The result is 449.82.',
-      toolsUsed: ['calculator'],
-    });
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        text: 'The result is 449.82.',
+        toolsUsed: ['calculator'],
+      }),
+    );
   });
 
   it('propagates an already-aborted signal', async () => {

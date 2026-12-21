@@ -110,12 +110,14 @@ export class ChatController {
             role: 'assistant',
             content: event.text,
             toolsUsed: event.toolsUsed,
+            ...(event.usage ? { usage: event.usage } : {}),
           });
           writeSseEvent(res, {
             type: 'done',
             messageId: assistantMessage._id.toString(),
             text: event.text,
             toolsUsed: event.toolsUsed,
+            ...(event.usage ? { usage: event.usage } : {}),
           });
           break;
         }

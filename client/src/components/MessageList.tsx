@@ -53,12 +53,25 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
     <article>
       {(tools.length > 0 || thinking) && (
         <div className="mb-4 flex flex-wrap gap-2">
-          {tools.map((tool) => <ToolBadge key={tool.name} {...tool} />)}
+          {tools.map((tool) => (
+            <ToolBadge key={tool.name} {...tool} />
+          ))}
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
       {message.content && <div className="whitespace-pre-wrap leading-8">{message.content}</div>}
-      {!pending && message.content && <CopyButton text={message.content} />}
+      {!pending && message.content && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <CopyButton text={message.content} />
+          {message.usage && (
+            <span className="text-xs text-muted">
+              {message.usage.isEstimated ? '~' : ''}
+              {message.usage.inputTokens} input tokens  · {message.usage.outputTokens} output tokens
+              {message.usage.isEstimated ? ' (est.)' : ''}
+            </span>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -75,7 +88,7 @@ function CopyButton({ text }: { text: string }) {
     }
   }
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 mt-2 size-9">
+    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 size-9">
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
   );

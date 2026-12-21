@@ -1,11 +1,12 @@
 import { AIMessage, AIMessageChunk, ToolMessage } from '@langchain/core/messages';
 import type { buildAgent } from './agent.js';
+import type { TokenUsage } from '../models/message.model.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 export type AgentReplyEvent =
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; text: string; toolsUsed: string[] };
+  | { type: 'done'; text: string; toolsUsed: string[]; usage?: TokenUsage };
 
 /** Reads the plain text from string or multi-part message content. */
 export function extractText(content: unknown): string {
@@ -20,6 +21,11 @@ export function extractText(content: unknown): string {
     .join('');
 }
 
+/** Estimates token count from text length when provider metadata is unavailable. */
+function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
 /** Streams answer tokens and tool lifecycle events from a LangChain agent. */
 export async function* streamAgentReply(
   agent: Agent,
@@ -31,6 +37,9 @@ export async function* streamAgentReply(
   const finalParts: string[] = [];
   const toolsUsed: string[] = [];
   const startedIds = new Set<string>();
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let hasUsageMetadata = false;
 
   for await (const [message] of stream) {
     if (message instanceof ToolMessage) {
@@ -41,8 +50,13 @@ export async function* streamAgentReply(
     }
 
     if (message instanceof AIMessageChunk || message instanceof AIMessage) {
-      const calls =
-        (message instanceof AIMessageChunk ? message.tool_call_chunks : message.tool_calls) ?? [];
+      if (message.usage_metadata) {
+        hasUsageMetadata = true;
+        inputTokens += message.usage_metadata.input_tokens ?? 0;
+        outputTokens += message.usage_metadata.output_tokens ?? 0;
+      }
+
+      const calls = (message instanceof AIMessageChunk ? message.tool_call_chunks : message.tool_calls) ?? [];
       const hasToolCall = calls.some((call) => Boolean(call.name));
       for (const [index, call] of calls.entries()) {
         if (!call.name) continue;
@@ -61,5 +75,14 @@ export async function* streamAgentReply(
     }
   }
 
-  yield { type: 'done', text: finalParts.join(''), toolsUsed };
+  const text = finalParts.join('');
+  const usage: TokenUsage = hasUsageMetadata
+    ? { inputTokens, outputTokens }
+    : {
+        inputTokens: estimateTokens(history.map((m) => m.content).join('')),
+        outputTokens: estimateTokens(text),
+        isEstimated: true,
+      };
+
+  yield { type: 'done', text, toolsUsed, usage };
 }
