@@ -64,10 +64,11 @@ describe('ChatSidebar search', () => {
 });
 
 describe('ChatSidebar date groups', () => {
-  it('groups chats under date headings and highlights the active chat', () => {
-    vi.useFakeTimers();
+  it('groups chats under date headings and keeps the active chat reachable by keyboard', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(new Date(2026, 11, 21, 12, 0));
+      const user = userEvent.setup();
       render(
         <MemoryRouter>
           <ChatSidebar
@@ -94,7 +95,9 @@ describe('ChatSidebar date groups', () => {
       expect(screen.queryByRole('heading', { name: 'Previous 7 days' })).not.toBeInTheDocument();
       const activeChat = screen.getByRole('link', { name: 'Today chat' });
       expect(activeChat).toHaveAttribute('aria-current', 'page');
-      activeChat.focus();
+      for (let index = 0; index < 10 && document.activeElement !== activeChat; index += 1) {
+        await user.tab();
+      }
       expect(activeChat).toHaveFocus();
     } finally {
       vi.useRealTimers();
