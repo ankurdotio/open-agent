@@ -1,5 +1,5 @@
 
-import { useState, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { listTools } from '../api/tools.ts';
 import type { Tool } from '../api/tools.ts';
 
@@ -8,6 +8,9 @@ export function AvailableTools() {
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
+
+  const detailsRef = useRef<HTMLDetailsElement>(null);
 
   async function loadTools() {
     if (loaded || loading) return;
@@ -27,15 +30,36 @@ export function AvailableTools() {
   }
 
   function handleToggle(event: SyntheticEvent<HTMLDetailsElement>) {
-    if (event.currentTarget.open) {
+    const open = event.currentTarget.open;
+    setIsOpen(open);
+
+    if (open) {
       void loadTools();
     }
   }
 
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const scrollContainer = detailsRef.current?.closest('section');
+
+    if (!scrollContainer) return;
+
+    const animationFrame = requestAnimationFrame(() => {
+      scrollContainer.scrollTo({
+        top: scrollContainer.scrollHeight,
+        behavior: 'smooth',
+      });
+    });
+
+    return () => cancelAnimationFrame(animationFrame);
+  }, [isOpen, loading, tools, failed]);
+
   return (
     <details
+      ref={detailsRef}
       onToggle={handleToggle}
-      className="mt-8 w-full max-w-xl rounded-card border border-border bg-surface text-left"
+      className="mt-8 w-full max-w-xl overflow-hidden rounded-card border border-border bg-surface text-left"
     >
       <summary className="cursor-pointer px-5 py-4 text-sm font-medium transition-colors hover:bg-hover">
         Available tools

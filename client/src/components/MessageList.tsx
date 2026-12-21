@@ -18,7 +18,7 @@ const suggestions = [
 export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
   if (messages.length === 0) {
     return (
-      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center">
+      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
         <h1 className="font-display text-4xl leading-tight sm:text-5xl">What would you like to explore?</h1>
         <p className="mt-4 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
