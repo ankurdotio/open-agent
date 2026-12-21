@@ -31,6 +31,27 @@ export default tool(
         throw new Error(`openLibrary Api returned invalid json`);
       }
 
+      if (typeof data === 'object' && data !== null) {
+        if (
+          !('docs' in data) ||
+          !Array.isArray(data.docs) ||
+          (data.docs.length > 0 &&
+            data.docs.filter(
+              (doc) =>
+                typeof doc === 'object' &&
+                doc !== null &&
+                'key' in doc &&
+                typeof doc.key === 'string' &&
+                'title' in doc &&
+                typeof doc.title === 'string',
+            ).length === 0)
+        ) {
+          throw new Error(`OpenLibrary API request failed`);
+        }
+      } else {
+        throw new Error(`OpenLibrary API request failed`);
+      }
+
       let docs: OpenLibraryOutput[] = [];
       if (data && typeof data === 'object' && 'docs' in data && Array.isArray(data.docs)) {
         const docsData = data.docs.filter((docs) => {
@@ -50,6 +71,7 @@ export default tool(
             ('first_publish_year' in docs ? typeof docs.first_publish_year === 'number' : true)
           );
         });
+
         if (docsData.length > 0) {
           docs = docsData as OpenLibraryOutput[];
         }

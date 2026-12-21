@@ -162,6 +162,44 @@ describe('book_search tool', async () => {
     expect(result).not.toContain('Missing key');
     expect(result).not.toContain('Invalid author');
   });
+  it('should throw error when docs array is missing', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({}),
+    });
+
+    vi.stubGlobal('fetch', mockFetch);
+
+    await expect(
+      bookSearch.invoke({
+        query: 'Test Book',
+      }),
+    ).rejects.toThrow('OpenLibrary API request failed');
+
+    expect(mockFetch).toHaveBeenCalledOnce();
+  });
+  it('should throw error when all docs records are malformed', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        docs: [
+          { key: 123, title: 'Invalid Book' },
+          { key: '/works/OL123W', title: 456 },
+        ],
+      }),
+    });
+
+    vi.stubGlobal('fetch', mockFetch);
+
+    await expect(
+      bookSearch.invoke({
+        query: 'Test Book',
+      }),
+    ).rejects.toThrow('OpenLibrary API request failed');
+    
+
+    expect(mockFetch).toHaveBeenCalledOnce();
+  });
 
   afterEach(() => {
     vi.restoreAllMocks();
