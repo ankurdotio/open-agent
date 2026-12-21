@@ -11,6 +11,16 @@ import { MessageList } from '../components/MessageList.tsx';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
+const SCROLL_UP_TOLERANCE = 4;
+const RESUME_AUTOSCROLL_THRESHOLD = 24;
+
+export function isNearBottom(
+  element: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>,
+  threshold = RESUME_AUTOSCROLL_THRESHOLD,
+): boolean {
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
+}
+
 export function ChatPage() {
   const { chatId } = useParams();
   const navigate = useNavigate();
@@ -24,10 +34,18 @@ export function ChatPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const startedChatId = useRef<string | null>(null);
   const currentChatId = useRef(chatId);
+  const isNearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
+
+  function resetAutoScroll() {
+    isNearBottomRef.current = true;
+    lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
+  }
 
   useEffect(() => {
     currentChatId.current = chatId;
@@ -43,15 +61,18 @@ export function ChatPage() {
     setError('');
 
     if (!chatId) {
+      resetAutoScroll();
       setMessages([]);
     } else if (startedChatId.current === chatId) {
       // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
+      resetAutoScroll();
       setMessages([]);
       listMessages(chatId)
         .then((loadedMessages) => {
           if (!ignore) {
+            resetAutoScroll();
             setMessages((current) => {
               const streamedAssistantById = new Map(
                 current
@@ -79,7 +100,9 @@ export function ChatPage() {
   }, [chatId]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: 'smooth' });
+    if (isNearBottomRef.current) {
+      bottom.current?.scrollIntoView({ behavior: 'auto' });
+    }
   }, [messages]);
 
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
@@ -104,6 +127,7 @@ export function ChatPage() {
     setError('');
     setActiveTools([]);
     setBusy(true);
+    resetAutoScroll();
     setMessages((current) => [...current,
       { id: crypto.randomUUID(), role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
@@ -147,7 +171,17 @@ export function ChatPage() {
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
-      if (event.conversationId === chatId) return;
+      if (event.conversationId === submittedChatId) {
+        // The server has saved the message, so move this chat to the top now instead of waiting
+        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
+        // even when another chat is selected, so the sidebar always matches the server's order.
+        const sentChatId = event.conversationId;
+        setChats((current) => {
+          const sentChat = current.find((chat) => chat.id === sentChatId);
+          return sentChat ? [sentChat, ...current.filter((chat) => chat.id !== sentChatId)] : current;
+        });
+        return;
+      }
       setChats((current) => [{ id: event.conversationId, title: event.title }, ...current]);
       if (!responseIsVisible) return;
       // A new conversation already shows its first message and streaming reply, so don't reload them.
@@ -198,9 +232,23 @@ export function ChatPage() {
       <ChatSidebar chats={chats} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
-        <section className="flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10">
+        <section
+          ref={scrollContainerRef}
+          className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
+          onScroll={(event) => {
+            const container = event.currentTarget;
+            const { scrollHeight, scrollTop, clientHeight } = container;
+            const distance = scrollHeight - scrollTop - clientHeight;
+            if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
+              isNearBottomRef.current = false;
+            } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
+              isNearBottomRef.current = true;
+            }
+            lastScrollTopRef.current = scrollTop;
+          }}
+        >
           <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
           <div ref={bottom} />
         </section>
