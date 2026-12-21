@@ -198,9 +198,12 @@ export class AuthController {
 
   /** Returns the authenticated user's public profile. */
   me: RequestHandler = async (req, res) => {
-    const user = req.userId ? await this.users.findById(req.userId) : null;
+    const user = req.userId ? await this.users.findById(req.userId, { includePassword: true }) : null;
     if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
-    sendSuccess(res, 200, 'Current user', { user: publicUser(user) });
+    sendSuccess(res, 200, 'Current user', {
+      user: publicUser(user),
+      hasPassword: Boolean(user.passwordHash),
+    });
   };
 
   /** Updates the authenticated user's display name. */

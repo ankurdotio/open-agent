@@ -394,17 +394,21 @@ describe('authentication API', () => {
       email: 'google.only@example.com',
       googleId: 'google-only-subject',
     });
+    const auth = `Bearer ${createAccessToken(user._id.toString())}`;
     const body = { currentPassword: 'anything-123', newPassword: 'new-pass-456' };
 
     const google = await request(passwordApp)
       .post('/api/auth/change-password')
-      .set('Authorization', `Bearer ${createAccessToken(user._id.toString())}`)
+      .set('Authorization', auth)
       .send(body);
     const anonymous = await request(passwordApp).post('/api/auth/change-password').send(body);
+    const profile = await request(passwordApp).get('/api/auth/me').set('Authorization', auth);
 
     expect(google.status).toBe(400);
     expect(google.body.error.code).toBe('NO_PASSWORD');
     expect(anonymous.status).toBe(401);
+    expect(profile.body.data.hasPassword).toBe(false);
+    expect(profile.body.data.user).not.toHaveProperty('passwordHash');
   });
 
   it('limits the eleventh password-change attempt', async () => {
