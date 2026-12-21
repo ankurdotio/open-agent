@@ -74,8 +74,13 @@ describe('ChatSidebar date groups', () => {
           <ChatSidebar
             chats={[
               { id: 'today', title: 'Today chat', updatedAt: new Date(2026, 11, 21, 9, 0).toISOString() },
-              { id: 'yesterday', title: 'Yesterday chat', updatedAt: new Date(2026, 11, 20, 9, 0).toISOString() },
+              {
+                id: 'yesterday',
+                title: 'Yesterday chat',
+                updatedAt: new Date(2026, 11, 20, 9, 0).toISOString(),
+              },
               { id: 'older', title: 'Older chat', updatedAt: new Date(2025, 10, 15, 9, 0).toISOString() },
+              { id: 'legacy', title: 'Legacy chat' },
             ]}
             chatId="today"
             open={false}
@@ -92,7 +97,9 @@ describe('ChatSidebar date groups', () => {
       expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Yesterday' })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'November 2025' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Unknown date' })).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Previous 7 days' })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Legacy chat' })).toBeInTheDocument();
       const activeChat = screen.getByRole('link', { name: 'Today chat' });
       expect(activeChat).toHaveAttribute('aria-current', 'page');
       for (let index = 0; index < 10 && document.activeElement !== activeChat; index += 1) {

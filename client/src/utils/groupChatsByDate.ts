@@ -20,11 +20,18 @@ export function groupChatsByDate(chats: readonly Chat[], now: Date): ChatGroup[]
     { heading: 'Previous 7 days', from: localMidnight(today, -7) },
     { heading: 'Previous 30 days', from: localMidnight(today, -30) },
   ];
-  const sorted = [...chats].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  const groups: ChatGroup[] = [];
+  const dated: { chat: Chat; updatedAt: Date }[] = [];
+  const undated: Chat[] = [];
 
-  for (const chat of sorted) {
-    const updatedAt = new Date(chat.updatedAt);
+  for (const chat of chats) {
+    const updatedAt = new Date(chat.updatedAt ?? '');
+    if (Number.isNaN(updatedAt.getTime())) undated.push(chat);
+    else dated.push({ chat, updatedAt });
+  }
+  dated.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+
+  const groups: ChatGroup[] = [];
+  for (const { chat, updatedAt } of dated) {
     const heading =
       periods.find((period) => updatedAt >= period.from)?.heading ?? monthFormat.format(updatedAt);
     const group = groups.find((item) => item.heading === heading);
@@ -32,6 +39,7 @@ export function groupChatsByDate(chats: readonly Chat[], now: Date): ChatGroup[]
     if (group) group.chats.push(chat);
     else groups.push({ heading, chats: [chat] });
   }
+  if (undated.length > 0) groups.push({ heading: 'Unknown date', chats: undated });
 
   return groups;
 }
