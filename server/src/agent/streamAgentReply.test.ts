@@ -66,43 +66,36 @@ describe('streamAgentReply', () => {
     await expect(generator.next()).rejects.toThrow();
   });
 
-  it('marks usage as estimated when a multi-turn reply is missing usage metadata on one turn', async () => {
-    const agent = buildAgent(
-      new ScriptedModel([
-        new AIMessage({
-          content: 'Checking that calculation.',
-          tool_calls: [
-            {
-              name: 'calculator',
-              args: { expression: '18 * 2499 / 100' },
-              id: 'calculator-call',
-              type: 'tool_call',
-            },
-          ],
-          usage_metadata: {
-            input_tokens: 40,
-            output_tokens: 15,
-            total_tokens: 55,
-          },
-        }),
-        new AIMessage('The result is 449.82.'),
-      ]),
-    );
-    const events = await collect(
-      streamAgentReply(agent, [{ role: 'user', content: 'Calculate 18% of 2499' }]),
-    );
+ it('omits usage when a multi-turn reply is missing usage metadata on one turn', async () => {
+   const agent = buildAgent(
+     new ScriptedModel([
+       new AIMessage({
+         content: 'Checking that calculation.',
+         tool_calls: [
+           {
+             name: 'calculator',
+             args: { expression: '18 * 2499 / 100' },
+             id: 'calculator-call',
+             type: 'tool_call',
+           },
+         ],
+         usage_metadata: {
+           input_tokens: 40,
+           output_tokens: 15,
+           total_tokens: 55,
+         },
+       }),
+       new AIMessage('The result is 449.82.'),
+     ]),
+   );
+   const events = await collect(
+     streamAgentReply(agent, [{ role: 'user', content: 'Calculate 18% of 2499' }]),
+   );
 
-    expect(events.at(-1)).toEqual(
-      expect.objectContaining({
-        type: 'done',
-        text: 'The result is 449.82.',
-        toolsUsed: ['calculator'],
-        usage: {
-          inputTokens: 40,
-          outputTokens: 15,
-          isEstimated: true,
-        },
-      }),
-    );
-  });
+   expect(events.at(-1)).toEqual({
+     type: 'done',
+     text: 'The result is 449.82.',
+     toolsUsed: ['calculator'],
+   });
+ });
 });

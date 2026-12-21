@@ -92,17 +92,21 @@ export async function* streamAgentReply(
   }
 
   const text = finalParts.join('');
-  const usage: TokenUsage = hasAnyUsageMetadata
-    ? {
-        inputTokens,
-        outputTokens,
-        ...(allTurnsHaveUsage ? {} : { isEstimated: true }),
-      }
-    : {
-        inputTokens: estimateTokens(history.map((m) => m.content).join('')),
-        outputTokens: estimateTokens(text),
-        isEstimated: true,
-      };
+  let usage: TokenUsage | undefined;
 
-  yield { type: 'done', text, toolsUsed, usage };
+  if (hasAnyUsageMetadata) {
+    // Only report exact totals when every model turn provided usage metadata;
+    // omit partial subtotals to avoid misleading the user.
+    if (allTurnsHaveUsage) {
+      usage = { inputTokens, outputTokens };
+    }
+  } else {
+    usage = {
+      inputTokens: estimateTokens(history.map((m) => m.content).join('')),
+      outputTokens: estimateTokens(text),
+      isEstimated: true,
+    };
+  }
+
+  yield { type: 'done', text, toolsUsed, ...(usage ? { usage } : {}) };
 }
