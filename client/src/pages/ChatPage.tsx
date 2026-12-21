@@ -138,6 +138,8 @@ export function ChatPage() {
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
     } else if (event.type === 'error') {
       setError(event.message);
+      setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+      setActiveTools([]);
     }
   }
 
@@ -147,7 +149,7 @@ export function ChatPage() {
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
       <main className="flex min-w-0 flex-1 flex-col">
-        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} />
+        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
         <section className="flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10">
           <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
           <div ref={bottom} />
