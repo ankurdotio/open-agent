@@ -178,11 +178,13 @@ export function ChatPage() {
         const sentChatId = event.conversationId;
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
-          return sentChat ? [sentChat, ...current.filter((chat) => chat.id !== sentChatId)] : current;
+          return sentChat
+            ? [{ ...sentChat, updatedAt: new Date().toISOString() }, ...current.filter((chat) => chat.id !== sentChatId)]
+            : current;
         });
         return;
       }
-      setChats((current) => [{ id: event.conversationId, title: event.title }, ...current]);
+      setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString() }, ...current]);
       if (!responseIsVisible) return;
       // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;

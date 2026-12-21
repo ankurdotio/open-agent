@@ -6,8 +6,8 @@ import { ChatSidebar } from './ChatSidebar.tsx';
 
 describe('ChatSidebar search', () => {
   const chats = [
-    { id: 'chat-1', title: 'Trip to Kyoto' },
-    { id: 'chat-2', title: 'Team time zones' },
+    { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(2026, 11, 21, 10, 0).toISOString() },
+    { id: 'chat-2', title: 'Team time zones', updatedAt: new Date(2026, 11, 21, 9, 0).toISOString() },
   ];
 
   function renderSidebar() {
@@ -60,5 +60,44 @@ describe('ChatSidebar search', () => {
     expect(screen.getByText('No matching chats')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Trip to Kyoto' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Team time zones' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ChatSidebar date groups', () => {
+  it('groups chats under date headings and highlights the active chat', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 21, 12, 0));
+      render(
+        <MemoryRouter>
+          <ChatSidebar
+            chats={[
+              { id: 'today', title: 'Today chat', updatedAt: new Date(2026, 11, 21, 9, 0).toISOString() },
+              { id: 'yesterday', title: 'Yesterday chat', updatedAt: new Date(2026, 11, 20, 9, 0).toISOString() },
+              { id: 'older', title: 'Older chat', updatedAt: new Date(2025, 10, 15, 9, 0).toISOString() },
+            ]}
+            chatId="today"
+            open={false}
+            collapsed={false}
+            onNewChat={vi.fn()}
+            onRenameChat={vi.fn().mockResolvedValue(undefined)}
+            onSignOut={vi.fn()}
+            onClose={vi.fn()}
+            onCollapse={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Yesterday' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'November 2025' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Previous 7 days' })).not.toBeInTheDocument();
+      const activeChat = screen.getByRole('link', { name: 'Today chat' });
+      expect(activeChat).toHaveAttribute('aria-current', 'page');
+      activeChat.focus();
+      expect(activeChat).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

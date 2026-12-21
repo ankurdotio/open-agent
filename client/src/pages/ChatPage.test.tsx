@@ -52,7 +52,10 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
 });
 
 describe('chat workspace', () => {
-  const chats = [{ id: 'chat-1', title: 'Trip to Kyoto' }, { id: 'chat-2', title: 'Team time zones' }];
+  const chats = [
+    { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+    { id: 'chat-2', title: 'Team time zones', updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() },
+  ];
 
   function renderChat(path: string) {
     return render(
@@ -106,7 +109,7 @@ describe('chat workspace', () => {
         expect(JSON.parse(String(init.body))).toEqual({ title: 'Spring in Kyoto' });
         return Response.json({
           success: true,
-          data: { conversation: { id: 'chat-1', title: 'Spring in Kyoto' } },
+          data: { conversation: { id: 'chat-1', title: 'Spring in Kyoto', updatedAt: new Date().toISOString() } },
         });
       }
       if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
