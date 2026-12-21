@@ -196,7 +196,30 @@ describe('book_search tool', async () => {
         query: 'Test Book',
       }),
     ).rejects.toThrow('OpenLibrary API request failed');
-    
+
+    expect(mockFetch).toHaveBeenCalledOnce();
+  });
+  it('should throw error when all docs records have invalid optional fields', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        docs: [
+          {
+            key: '/works/OL123W',
+            title: 'Test Book',
+            author_name: 'Unknown',
+          },
+        ],
+      }),
+    });
+
+    vi.stubGlobal('fetch', mockFetch);
+
+    await expect(
+      bookSearch.invoke({
+        query: 'Test Book',
+      }),
+    ).rejects.toThrow('OpenLibrary API request failed');
 
     expect(mockFetch).toHaveBeenCalledOnce();
   });
