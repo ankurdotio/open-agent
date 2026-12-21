@@ -16,3 +16,9 @@ export const renameConversationValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   body('title').trim().isLength({ min: 1, max: 80 }).withMessage('Title must be 1–80 characters'),
 ];
+
+/** Validates the conversation and message identifiers for branching. */
+export const branchMessageValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation id'),
+  param('messageId').isMongoId().withMessage('Invalid message id'),
+];

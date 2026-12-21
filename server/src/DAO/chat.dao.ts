@@ -35,6 +35,11 @@ export class ChatDAO {
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
   }
+
+  /** Deletes a chat by its identifier. */
+  async deleteById(chatId: string): Promise<void> {
+    await ChatModel.deleteOne({ _id: chatId }).exec();
+  }
 }
 
 /** Shared chat persistence adapter. */

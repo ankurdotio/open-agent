@@ -20,8 +20,53 @@ export class MessageDAO {
 
   /** Loads the newest history window and returns it in chronological order. */
   async findRecentForChat(chatId: string, limit: number) {
-    const messages = await MessageModel.find({ chatId }).sort({ createdAt: -1 }).limit(limit).exec();
+    const messages = await MessageModel.find({ chatId })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .exec();
     return messages.reverse();
+  }
+
+  /** Deletes all messages belonging to a chat. */
+  async deleteByChat(chatId: string): Promise<void> {
+    await MessageModel.deleteMany({ chatId }).exec();
+  }
+
+  /** Finds a message inside a chat. */
+  async findByIdForChat(messageId: string, chatId: string) {
+    return MessageModel.findOne({ _id: messageId, chatId }).exec();
+  }
+
+  /** Gets messages up to the selected message in order. */
+  async findBatchThroughMessage(
+    chatId: string,
+    selectedCreatedAt: Date,
+    selectedId: string,
+    limit: number,
+    after?: { createdAt: Date; id: string },
+  ) {
+    const conditions: Record<string, unknown>[] = [
+      {
+        $or: [
+          { createdAt: { $lt: selectedCreatedAt } },
+          { createdAt: selectedCreatedAt, _id: { $lte: selectedId } },
+        ],
+      },
+    ];
+
+    if (after) {
+      conditions.push({
+        $or: [
+          { createdAt: { $gt: after.createdAt } },
+          { createdAt: after.createdAt, _id: { $gt: after.id } },
+        ],
+      });
+    }
+
+    return MessageModel.find({ chatId, $and: conditions })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(limit)
+      .exec();
   }
 }
 

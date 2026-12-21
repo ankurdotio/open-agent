@@ -18,6 +18,13 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
   })).conversation;
 }
 
+export async function branchChat(chatId: string, messageId: string): Promise<Chat> {
+  return (await request<{ conversation: Chat }>(
+    `/conversation/${chatId}/messages/${messageId}/branch`,
+    { method: 'POST' },
+  )).conversation;
+}
+
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
 export function streamMessage(content: string, conversationId?: string): Promise<Response> {
   return requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content, conversationId }) });

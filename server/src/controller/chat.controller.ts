@@ -53,6 +53,68 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
+  /** Creates a new conversation from the selected message and its history. */
+  branchMessage: RequestHandler = async (req, res) => {
+    const { conversationId, messageId } = matchedData<{
+      conversationId: string;
+      messageId: string;
+    }>(req);
+
+    const userId = req.userId!;
+    const sourceChat = await this.findOwned(conversationId, userId);
+    const selectedMessage = await this.messages.findByIdForChat(messageId, conversationId);
+
+    if (!selectedMessage) {
+      throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
+    }
+
+    const branchChat = await this.chats.create(userId);
+    const branchId = branchChat._id.toString();
+    const title = `${sourceChat.title} (branch)`.slice(0, 80);
+
+    try {
+      await this.chats.updateTitle(branchId, title);
+
+      const batchSize = 100;
+      let after: { createdAt: Date; id: string } | undefined;
+
+      while (true) {
+        const batch = await this.messages.findBatchThroughMessage(
+          conversationId,
+          selectedMessage.createdAt,
+          selectedMessage._id.toString(),
+          batchSize,
+          after,
+        );
+
+        if (batch.length === 0) break;
+
+        for (const message of batch) {
+          await this.messages.create({
+            chatId: branchId,
+            userId,
+            role: message.role,
+            content: message.content,
+            toolsUsed: message.toolsUsed,
+          });
+        }
+        const lastMessage = batch[batch.length - 1];
+        after = {
+          createdAt: lastMessage.createdAt,
+          id: lastMessage._id.toString(),
+        };
+
+        if (batch.length < batchSize) break;
+      }
+      const conversation = await this.chats.findByIdForUser(branchId, userId);
+      sendSuccess(res, 201, 'Conversation branched', { conversation });
+    } catch (error) {
+      await this.messages.deleteByChat(branchId);
+      await this.chats.deleteById(branchId);
+      throw error;
+    }
+  };
+
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);

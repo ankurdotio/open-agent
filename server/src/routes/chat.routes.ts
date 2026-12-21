@@ -3,6 +3,7 @@ import type { ChatController } from '../controller/chat.controller.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
+  branchMessageValidators,
   conversationIdValidators,
   renameConversationValidators,
   sendMessageValidators,
@@ -16,6 +17,12 @@ export function createChatRouter(controller: ChatController): Router {
   router.get('/', controller.list);
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
+  router.post(
+    '/:conversationId/messages/:messageId/branch',
+    branchMessageValidators,
+    validate,
+    controller.branchMessage,
+  );
   router.get('/:conversationId', conversationIdValidators, validate, controller.get);
   return router;
 }

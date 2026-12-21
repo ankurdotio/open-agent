@@ -7,6 +7,8 @@ interface MessageFields {
   role: 'user' | 'assistant';
   content: string;
   toolsUsed: string[];
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 const messageSchema = new Schema<MessageFields>(

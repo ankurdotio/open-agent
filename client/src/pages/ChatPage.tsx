@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { listChats, listMessages, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
+import { branchChat, listChats, listMessages, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -92,6 +92,21 @@ export function ChatPage() {
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
     setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
+  }
+
+  async function handleBranch(messageId: string) {
+    if (!chatId || busy) return;
+
+    setError('');
+
+    try {
+      const newChat = await branchChat(chatId, messageId);
+      setChats((current) => [newChat, ...current.filter((chat) => chat.id !== newChat.id)]);
+      setSidebarOpen(false);
+      navigate(`/chats/${newChat.id}`);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : 'Unable to branch this conversation.');
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -201,7 +216,13 @@ export function ChatPage() {
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
         <section className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10">
-          <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+          <MessageList
+            messages={messages}
+            busy={busy}
+            activeTools={activeTools}
+            onSuggestion={applySuggestion}
+            onBranch={handleBranch}
+          />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">

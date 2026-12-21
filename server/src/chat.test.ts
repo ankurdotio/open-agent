@@ -274,4 +274,147 @@ describe('conversation API', () => {
     expect(updatedChat).not.toBeNull();
     expect(updatedChat!.updatedAt.getTime()).toBeGreaterThan(oldUpdatedAt.getTime());
   });
+
+  it('branches a conversation through the selected message', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'branch@example.com');
+    const user = await UserModel.findOne({ email: 'branch@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Project discussion',
+    });
+
+    const firstTime = new Date('2026-01-01T10:00:00Z');
+
+    const messages = await MessageModel.create([
+      {
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'user',
+        content: 'First message',
+        createdAt: firstTime,
+      },
+      {
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'assistant',
+        content: 'Second message',
+        createdAt: new Date(firstTime.getTime() + 1000),
+      },
+      {
+        chatId: chat._id,
+        userId: user!._id,
+        role: 'user',
+        content: 'Third message',
+        createdAt: new Date(firstTime.getTime() + 2000),
+      },
+    ]);
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${messages[1]._id}/branch`)
+      .set('Authorization', `Bearer ${token}`);
+
+    const branchId = response.body.data.conversation?.id;
+    const branchMessages = await MessageModel.find({ chatId: branchId })
+      .sort({ createdAt: 1, _id: 1 });
+    const originalMessages = await MessageModel.find({ chatId: chat._id });
+
+    expect(response.status).toBe(201);
+    expect(response.body.data.conversation.title).toBe('Project discussion (branch)');
+    expect(branchMessages.map((message) => message.content)).toEqual([
+      'First message',
+      'Second message',
+    ]);
+    const originalIds = new Set(messages.map((message) => message._id.toString()));
+
+    expect(branchMessages.every((message) => !originalIds.has(message._id.toString()))).toBe(true);
+    expect(originalMessages).toHaveLength(3);
+  });
+
+  it('branches long conversations without skipping messages', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'branch-long@example.com');
+    const user = await UserModel.findOne({ email: 'branch-long@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Long conversation',
+    });
+
+    const firstTime = new Date('2026-01-01T10:00:00Z');
+    const messages = await MessageModel.create(
+      Array.from({ length: 205 }, (_, index) => ({
+        chatId: chat._id,
+        userId: user!._id,
+        role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
+        content: `Message ${index + 1}`,
+        createdAt: new Date(firstTime.getTime() + index * 1000),
+      })),
+    );
+
+    const selectedMessage = messages[204];
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${selectedMessage._id}/branch`)
+      .set('Authorization', `Bearer ${token}`);
+
+    const branchMessages = await MessageModel.find({
+      chatId: response.body.data.conversation?.id,
+    }).sort({ createdAt: 1, _id: 1 });
+
+    expect(response.status).toBe(201);
+    expect(branchMessages).toHaveLength(205);
+    expect(branchMessages.map((message) => message.content)).toEqual(
+      messages.map((message) => message.content),
+    );
+  });
+
+  it('does not allow another user to branch a conversation', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'branch-owner@example.com');
+    const otherToken = await register(app, 'branch-other@example.com');
+    const owner = await UserModel.findOne({ email: 'branch-owner@example.com' });
+
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'user',
+      content: 'Private message',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${message._id}/branch`)
+      .set('Authorization', `Bearer ${otherToken}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+    expect(await ChatModel.countDocuments()).toBe(1);
+    expect(await MessageModel.countDocuments()).toBe(1);
+  });
+
+  it('rejects a message that does not belong to the conversation', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'branch-invalid@example.com');
+    const user = await UserModel.findOne({ email: 'branch-invalid@example.com' });
+
+    const firstChat = await ChatModel.create({ userId: user!._id });
+    const secondChat = await ChatModel.create({ userId: user!._id });
+
+    const message = await MessageModel.create({
+      chatId: secondChat._id,
+      userId: user!._id,
+      role: 'user',
+      content: 'Different conversation',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${firstChat._id}/messages/${message._id}/branch`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('MESSAGE_NOT_FOUND');
+    expect(await ChatModel.countDocuments()).toBe(2);
+  });
 });

@@ -8,7 +8,13 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
 type ActiveTool = { name: string; status: 'started' | 'finished' };
-type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
+type Props = {
+  messages: Message[];
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onSuggestion: (text: string) => void;
+  onBranch: (messageId: string) => void;
+};
 
 const suggestions = [
   'What time is it in Tokyo right now?',
@@ -17,7 +23,7 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({ messages, busy, activeTools, onSuggestion, onBranch }: Props) {
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -38,18 +44,44 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
   return (
     <div className="mx-auto max-w-3xl space-y-10">
       {messages.map((message) => message.role === 'user' ? (
-        <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
-          {message.content}
+        <article key={message.id} className="ml-auto w-fit max-w-[85%]">
+          <div className="whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
+            {message.content}
+          </div>
+          {!busy && (
+            <IconButton
+              label="Branch from this message"
+              onClick={() => onBranch(message.id)}
+              className="ml-auto mt-1 size-9"
+            >
+              <Icon name="git-branch" />
+            </IconButton>
+          )}
         </article>
       ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
+        <AssistantMessage
+          key={message.id}
+          message={message}
+          busy={busy}
+          activeTools={activeTools}
+          onBranch={onBranch}
+        />
       ))}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+function AssistantMessage({
+  message,
+  busy,
+  activeTools,
+  onBranch,
+}: {
+  message: Message;
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onBranch: (messageId: string) => void;
+}) {
   const pending = message.id === 'assistant-pending';
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
@@ -76,7 +108,20 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           </ReactMarkdown>
         </div>
       )}
-      {!pending && message.content && <CopyButton text={message.content} />}
+      {!pending && message.content && (
+        <div className="flex items-center gap-1">
+          <CopyButton text={message.content} />
+          {!busy && (
+            <IconButton
+              label="Branch from this message"
+              onClick={() => onBranch(message.id)}
+              className="mt-2 size-9"
+            >
+              <Icon name="git-branch" />
+            </IconButton>
+          )}
+        </div>
+      )}
     </article>
   );
 }
