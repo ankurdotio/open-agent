@@ -20,13 +20,26 @@ describe('IFSC lookup tool', () => {
     vi.restoreAllMocks();
   });
 
-  it('normalizes the code and returns only the bank, branch, city, and state', async () => {
+  it('returns one short line for a found code', async () => {
     vi.mocked(fetch).mockResolvedValue(Response.json(branchDetails));
 
-    const result = await ifscLookup.invoke({ ifsc: ' hdfc0000001 ' });
+    const result = await ifscLookup.invoke({ ifsc: 'HDFC0000001' });
 
     expect(result).toBe(
-      'IFSC: HDFC0000001\nBank: HDFC Bank\nBranch: TULSIANI CHMBRS - NARIMAN PT\nCity: GREATER MUMBAI\nState: MAHARASHTRA',
+      'HDFC Bank, TULSIANI CHMBRS - NARIMAN PT, GREATER MUMBAI, MAHARASHTRA (HDFC0000001)',
+    );
+    expect(result).not.toContain('\n');
+    expect(result).not.toContain('+910000000000');
+    expect(fetch).toHaveBeenCalledWith('https://ifsc.razorpay.com/HDFC0000001', {
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it('trims and uppercases lowercase input', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json(branchDetails));
+
+    await expect(ifscLookup.invoke({ ifsc: ' hdfc0000001 ' })).resolves.toBe(
+      'HDFC Bank, TULSIANI CHMBRS - NARIMAN PT, GREATER MUMBAI, MAHARASHTRA (HDFC0000001)',
     );
     expect(fetch).toHaveBeenCalledWith('https://ifsc.razorpay.com/HDFC0000001', {
       signal: expect.any(AbortSignal),
@@ -37,7 +50,7 @@ describe('IFSC lookup tool', () => {
     vi.mocked(fetch).mockResolvedValue(Response.json({ BANK: 'HDFC Bank', CITY: null, STATE: '' }));
 
     await expect(ifscLookup.invoke({ ifsc: 'HDFC0000001' })).resolves.toBe(
-      'IFSC: HDFC0000001\nBank: HDFC Bank\nBranch: Unknown\nCity: Unknown\nState: Unknown',
+      'HDFC Bank, Unknown branch, Unknown city, Unknown state (HDFC0000001)',
     );
   });
 
@@ -52,8 +65,8 @@ describe('IFSC lookup tool', () => {
   it('throws a specific error on 404', async () => {
     vi.mocked(fetch).mockResolvedValue(Response.json('Not Found', { status: 404 }));
 
-    await expect(ifscLookup.invoke({ ifsc: 'ABCD0999999' })).rejects.toThrow(
-      'IFSC code not found: ABCD0999999.',
+    await expect(ifscLookup.invoke({ ifsc: 'abcd0999999' })).rejects.toThrow(
+      new Error('No bank branch found for IFSC ABCD0999999.'),
     );
   });
 

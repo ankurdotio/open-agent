@@ -22,7 +22,7 @@ export default tool(
     try {
       const response = await fetch(`https://ifsc.razorpay.com/${code}`, { signal });
       if (response.status === 404) {
-        throw new Error(`IFSC code not found: ${code}.`);
+        throw new Error(`No bank branch found for IFSC ${code}.`);
       }
       if (!response.ok) {
         throw new Error(`IFSC lookup failed (HTTP ${response.status}).`);
@@ -34,13 +34,8 @@ export default tool(
       }
 
       const { BANK, BRANCH, CITY, STATE } = result.data;
-      return [
-        `IFSC: ${code}`,
-        `Bank: ${BANK}`,
-        `Branch: ${BRANCH || 'Unknown'}`,
-        `City: ${CITY || 'Unknown'}`,
-        `State: ${STATE || 'Unknown'}`,
-      ].join('\n');
+      const place = [BANK, BRANCH || 'Unknown branch', CITY || 'Unknown city', STATE || 'Unknown state'];
+      return `${place.join(', ')} (${code})`;
     } catch (error) {
       if (signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
         throw new Error('IFSC lookup timed out after 10 seconds.', { cause: error });
@@ -57,7 +52,9 @@ export default tool(
   {
     name: 'ifsc_lookup',
     description:
-      'Look up the bank name, branch, city, and state when a user provides an Indian bank IFSC code.',
+      'Look up the bank name, branch, city, and state when a user provides an Indian bank IFSC code. ' +
+      'Returns one line; reply with that line as is, without extra formatting or explanation. ' +
+      'If it fails, reply with only the error message, e.g. No bank branch found for IFSC HDFC0000001.',
     schema: z.object({
       ifsc: z.string().describe('11-character Indian bank IFSC code, e.g. HDFC0000001'),
     }),
