@@ -62,4 +62,26 @@ describe('API client refresh handling', () => {
     await expect(request('/chats')).rejects.toMatchObject({ status: 401 });
     expect(signedOut).toHaveBeenCalledOnce();
   });
+
+  it('clears auth when the retry after refresh also returns 401', async () => {
+    const signedOut = vi.fn();
+    setUnauthorizedHandler(signedOut);
+    setAccessToken('expired');
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(failure(401))
+      .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+      .mockResolvedValueOnce(failure(401))
+      .mockResolvedValueOnce(success({ chats: [] }));
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(request('/chats')).rejects.toMatchObject({ status: 401 });
+    expect(signedOut).toHaveBeenCalledOnce();
+
+    await expect(request('/chats')).resolves.toEqual({ chats: [] });
+
+    const nextRequestHeaders = fetchMock.mock.calls[3]?.[1]?.headers as Headers;
+    expect(nextRequestHeaders.get('Authorization')).toBeNull();
+  });
 });

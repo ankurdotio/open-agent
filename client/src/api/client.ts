@@ -71,6 +71,10 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
+  if (response.status === 401 && !retry && !path.startsWith('/auth/')) {
+    accessToken = null;
+    onUnauthorized();
+  }
   const payload = await response.json() as ApiEnvelope<T>;
   if (!response.ok || !payload.success) {
     if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
