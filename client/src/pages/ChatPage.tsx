@@ -8,6 +8,7 @@ import { AppHeader } from '../components/AppHeader.tsx';
 import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
+import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
@@ -33,6 +34,8 @@ export function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
+  const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
+  const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -58,6 +61,7 @@ export function ChatPage() {
 
   useEffect(() => {
     let ignore = false;
+    abortVoice();
     setError('');
 
     if (!chatId) {
@@ -97,7 +101,7 @@ export function ChatPage() {
     return () => {
       ignore = true;
     };
-  }, [chatId]);
+  }, [abortVoice, chatId]);
 
   useEffect(() => {
     if (isNearBottomRef.current) {
@@ -123,6 +127,7 @@ export function ChatPage() {
     if (!content || busy) return;
     const submittedChatId = chatId;
     let responseChatId = chatId;
+    abortVoice();
     setPrompt('');
     setError('');
     setActiveTools([]);
@@ -254,7 +259,7 @@ export function ChatPage() {
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
           {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
-          <MessageInput value={prompt} busy={busy} inputRef={input} onChange={setPrompt} onSubmit={submit} />
+          <MessageInput value={prompt} busy={busy} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
       </main>

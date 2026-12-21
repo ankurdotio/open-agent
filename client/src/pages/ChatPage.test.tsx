@@ -3,6 +3,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  FakeSpeechRecognition,
+  installFakeSpeechRecognition,
+  removeSpeechRecognition,
+} from '../test/fakeSpeechRecognition.ts';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { ChatPage, isNearBottom } from './ChatPage.tsx';
 
@@ -826,6 +831,231 @@ describe('chat workspace', () => {
     await user.click(screen.getByRole('link', { name: 'Team time zones' }));
     expect(await screen.findByText('Tokyo is 3 hours ahead.')).toBeInTheDocument();
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+  });
+
+  describe('voice input', () => {
+    afterEach(() => {
+      removeSpeechRecognition();
+      Reflect.deleteProperty(navigator, 'brave');
+    });
+
+    it('hides the mic button when SpeechRecognition is missing', async () => {
+      removeSpeechRecognition();
+      renderChat('/chats');
+      await screen.findByRole('textbox', { name: 'Message' });
+      expect(screen.queryByRole('button', { name: /voice input/i })).not.toBeInTheDocument();
+    });
+
+    it.each(['SpeechRecognition', 'webkitSpeechRecognition'] as const)(
+      'hides the mic button in Brave when %s is present',
+      async (apiName) => {
+        installFakeSpeechRecognition(apiName);
+        Object.defineProperty(navigator, 'brave', { configurable: true, value: {} });
+        renderChat('/chats');
+        await screen.findByRole('textbox', { name: 'Message' });
+        expect(screen.queryByRole('button', { name: /voice input/i })).not.toBeInTheDocument();
+      },
+    );
+
+    it('renders with webkitSpeechRecognition, appends dictation without auto-sending, and stops gracefully', async () => {
+      installFakeSpeechRecognition('webkitSpeechRecognition');
+      const user = userEvent.setup();
+      renderChat('/chats');
+
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Hello');
+
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+      expect(input).toHaveAttribute('readonly');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'Stop voice input' }));
+      expect(screen.getByRole('status')).toHaveTextContent('Processing…');
+      await waitFor(() => expect(rec.stop).toHaveBeenCalledOnce(), { timeout: 2_000 });
+      expect(rec.abort).not.toHaveBeenCalled();
+
+      act(() => {
+        rec.emitResult([{ isFinal: true, transcript: 'from my mic' }], 0);
+        rec.emitEnd();
+      });
+
+      expect(input).toHaveValue('Hello from my mic');
+      expect(input).not.toHaveAttribute('readonly');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+      expect(fetch).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+    });
+
+    it('shows voice errors in the alert banner and keeps them after end', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      renderChat('/chats');
+
+      await user.click(await screen.findByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+
+      act(() => {
+        rec.emitError('network');
+        rec.emitEnd();
+      });
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Speech recognition lost its connection. Check your network and try again.',
+      );
+      expect(screen.getByRole('button', { name: 'Start voice input' })).toBeEnabled();
+    });
+
+    it('aborts active dictation on chat switch, on unmount, and on form submit', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      const { unmount } = renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      // Abort on chat switch
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const switchRec = FakeSpeechRecognition.latest();
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      expect(switchRec.abort).toHaveBeenCalledOnce();
+
+      // Abort on form submit (e.g. programmatic submit)
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          return new Response(
+            'event: done\ndata: {"messageId":"reply-3","text":"Done","toolsUsed":[]}\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          );
+        }
+        return Response.json({ success: true, data: { messages: [] } });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const input = screen.getByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Draft');
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const submitRec = FakeSpeechRecognition.latest();
+      act(() => {
+        input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(submitRec.abort).toHaveBeenCalledOnce();
+      expect(await screen.findByText('Done')).toBeInTheDocument();
+
+      // Abort on unmount
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const unmountRec = FakeSpeechRecognition.latest();
+      unmount();
+      expect(unmountRec.abort).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('supports clicking mic, stopping with Enter, restoring focus with caret at end, and submitting with Enter', async () => {
+      installFakeSpeechRecognition();
+      const { sent } = stubConversation(
+        'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+        + 'event: done\ndata: {"messageId":"reply-4","text":"Got it.","toolsUsed":[]}\n\n',
+      );
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      const input = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+      expect(input).toHaveFocus();
+
+      // First Enter stops gracefully without submitting.
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('status')).toHaveTextContent('Processing…');
+      expect(rec.stop).not.toHaveBeenCalled();
+      expect(rec.abort).not.toHaveBeenCalled();
+      expect(sent).toHaveLength(0);
+
+      // Second Enter while processing does nothing.
+      await user.keyboard('{Enter}');
+      expect(sent).toHaveLength(0);
+
+      // Recognizer stop() runs after the tail grace period.
+      await waitFor(() => expect(rec.stop).toHaveBeenCalledOnce(), { timeout: 2_000 });
+      expect(rec.abort).not.toHaveBeenCalled();
+
+      // Recognizer finishes and appends text -> focus is in textarea with caret at end.
+      act(() => {
+        rec.emitResult([{ isFinal: true, transcript: 'Hello by voice' }], 0);
+        rec.emitEnd();
+      });
+      expect(input).toHaveValue('Hello by voice');
+      expect(input).toHaveFocus();
+      expect(input.selectionStart).toBe('Hello by voice'.length);
+      expect(input.selectionEnd).toBe('Hello by voice'.length);
+
+      // Next Enter submits the message.
+      await user.keyboard('{Enter}');
+      expect(await screen.findByText('Got it.')).toBeInTheDocument();
+      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1' }]);
+    });
+
+    it('does not pull focus back from the sidebar when a chat switch aborts dictation', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+
+      const otherChatLink = screen.getByRole('link', { name: 'Team time zones' });
+      await user.click(otherChatLink);
+
+      expect(rec.abort).toHaveBeenCalledOnce();
+      expect(otherChatLink).toHaveFocus();
+      expect(screen.getByRole('textbox', { name: 'Message' })).not.toHaveFocus();
+    });
+
+    it('discards pending interim on send and chat switch', async () => {
+      installFakeSpeechRecognition();
+      const sent: unknown[] = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          sent.push(JSON.parse(String(init.body)));
+          return new Response(
+            'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+            + 'event: done\ndata: {"messageId":"reply-5","text":"Okay","toolsUsed":[]}\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          );
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+          });
+        }
+        return Response.json({ success: true, data: { messages: [] } });
+      }));
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      const input = screen.getByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Keep');
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec1 = FakeSpeechRecognition.latest();
+      act(() => {
+        rec1.emitResult([{ isFinal: false, transcript: 'discard on send' }], 0);
+        input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(rec1.abort).toHaveBeenCalledOnce();
+      expect(await screen.findByText('Okay')).toBeInTheDocument();
+      expect(sent).toEqual([{ content: 'Keep', conversationId: 'chat-1' }]);
+      expect(input).toHaveValue('');
+
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec2 = FakeSpeechRecognition.latest();
+      act(() => {
+        rec2.emitResult([{ isFinal: false, transcript: 'discard on switch' }], 0);
+      });
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      expect(rec2.abort).toHaveBeenCalledOnce();
+      expect(input).toHaveValue('');
+    });
   });
 });
 
