@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../api/chats.ts';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
@@ -11,12 +12,22 @@ describe('AppHeader export', () => {
   });
 
   it('disables export when there are no messages or a reply is streaming', () => {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false })),
+    );
 
     const { rerender } = render(
       <ThemeProvider>
-        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={[]} busy={false} />
+        <AppHeader
+          title="New chat"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          messages={[]}
+          busy={false}
+        />
       </ThemeProvider>,
+      { wrapper: MemoryRouter },
     );
     expect(screen.getByRole('button', { name: 'Export chat as Markdown' })).toBeDisabled();
 
@@ -30,7 +41,10 @@ describe('AppHeader export', () => {
   });
 
   it('downloads the current chat as Markdown and revokes the object URL', async () => {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false })),
+    );
     let exportedBlob: Blob | undefined;
     const createObjectURL = vi.fn((blob: Blob) => {
       exportedBlob = blob;
@@ -43,7 +57,9 @@ describe('AppHeader export', () => {
       revokeObjectURL,
     });
     let downloadedName = '';
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
       downloadedName = this.download;
     });
     const messages: Message[] = [
@@ -55,6 +71,7 @@ describe('AppHeader export', () => {
       <ThemeProvider>
         <AppHeader title="Trip to Kyoto" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} />
       </ThemeProvider>,
+      { wrapper: MemoryRouter },
     );
 
     await userEvent.click(screen.getByRole('button', { name: 'Export chat as Markdown' }));
