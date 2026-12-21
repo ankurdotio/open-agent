@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import bookSearch from './bookSearch.js';
 
 describe('book_search tool', async () => {
@@ -25,8 +25,6 @@ describe('book_search tool', async () => {
 
     expect(result).toContain('The White Tiger');
     expect(mockFetch).toHaveBeenCalledOnce();
-
-    vi.unstubAllGlobals();
   });
   it('should handle missing author', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
@@ -51,8 +49,6 @@ describe('book_search tool', async () => {
 
     expect(mockFetch).toHaveBeenCalledOnce();
     expect(result).toContain('Unknown author');
-
-    vi.unstubAllGlobals();
   });
   it('should handle missing publication year', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
@@ -76,8 +72,6 @@ describe('book_search tool', async () => {
 
     expect(mockFetch).toHaveBeenCalledOnce();
     expect(result).toContain('Unknown year');
-
-    vi.unstubAllGlobals();
   });
   it('should return message when no books are found', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
@@ -95,7 +89,6 @@ describe('book_search tool', async () => {
 
     expect(mockFetch).toHaveBeenCalledOnce();
     expect(result).toBe('No books found for "Nonexistent Book"');
-    vi.unstubAllGlobals();
   });
 
   it('should call Open Library with correct URL', async () => {
@@ -117,7 +110,6 @@ describe('book_search tool', async () => {
       'https://openlibrary.org/search.json?q=Test+Book&limit=5&fields=key%2Ctitle%2Cauthor_name%2Cfirst_publish_year',
       { signal: expect.any(AbortSignal) },
     );
-    vi.unstubAllGlobals();
   });
 
   it('should throw error when API request fails', async () => {
@@ -134,7 +126,45 @@ describe('book_search tool', async () => {
     ).rejects.toThrow('OpenLibrary API request failed');
 
     expect(mockFetch).toHaveBeenCalledOnce();
+  });
+  it('should handle malformed and oversized API responses', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        docs: [
+          { key: '/works/1', title: 'Book One', author_name: ['Author One'] },
+          { key: '/works/2', title: 'Book Two', author_name: ['Author Two'] },
+          { key: '/works/3', title: 'Book Three', author_name: ['Author Three'] },
+          { key: '/works/4', title: 'Book Four', author_name: ['Author Four'] },
+          { key: '/works/5', title: 'Book Five', author_name: ['Author Five'] },
+          { key: '/works/6', title: 'Book Six', author_name: ['Author Six'] },
+          { key: '/works/7', title: 'Book Seven', author_name: ['Author Seven'] },
+          { title: 'Missing key' },
+          { key: '/works/9', title: 123 },
+          { key: '/works/10', title: 'Invalid author', author_name: 'Unknown' },
+        ],
+      }),
+    });
 
+    vi.stubGlobal('fetch', mockFetch);
+    const result = await bookSearch.invoke({
+      query: 'javascript',
+    });
+
+    expect(mockFetch).toHaveBeenCalledOnce();
+    expect(result).toContain('Book One');
+    expect(result).toContain('Book Two');
+    expect(result).toContain('Book Three');
+    expect(result).toContain('Book Four');
+    expect(result).toContain('Book Five');
+    expect(result).not.toContain('Book Six');
+    expect(result).not.toContain('Book Seven');
+    expect(result).not.toContain('Missing key');
+    expect(result).not.toContain('Invalid author');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 });
