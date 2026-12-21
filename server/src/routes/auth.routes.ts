@@ -7,8 +7,10 @@ import { createGoogleOAuth } from '../middleware/googleOAuth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
   googleCallbackValidators,
+  // changePasswordValidators,
   loginValidators,
   registerValidators,
+  updateMeValidators,
 } from '../validators/auth.validators.js';
 
 /** Creates the auth route group, with optional controller injection for tests. */
@@ -35,5 +37,15 @@ export function createAuthRouter(controller: AuthController = authController): R
   router.post('/refresh', controller.refresh);
   router.post('/logout', controller.logout);
   router.get('/me', requireAuth, controller.me);
+  router.patch('/me', requireAuth, updateMeValidators, validate, controller.updateMe);
+
+  // router.post(
+  //   '/change-password',
+  //   requireAuth,
+  //   passwordChangeRateLimit, // to be created
+  //   changePasswordValidators,
+  //   validate,
+  //   controller.changePassword,
+  // );
   return router;
 }

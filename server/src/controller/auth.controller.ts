@@ -63,7 +63,11 @@ export class AuthController {
     if (existing) {
       if (existing.googleId === identity.googleId) return existing;
       if (existing.googleId) {
-        throw new AppError(409, 'GOOGLE_ACCOUNT_CONFLICT', 'This email is linked to a different Google account');
+        throw new AppError(
+          409,
+          'GOOGLE_ACCOUNT_CONFLICT',
+          'This email is linked to a different Google account',
+        );
       }
       return this.linkGoogleAccount(existing.email, identity);
     }
@@ -87,7 +91,11 @@ export class AuthController {
         return concurrentEmailUser;
       }
       if (concurrentEmailUser.googleId) {
-        throw new AppError(409, 'GOOGLE_ACCOUNT_CONFLICT', 'This email is linked to a different Google account');
+        throw new AppError(
+          409,
+          'GOOGLE_ACCOUNT_CONFLICT',
+          'This email is linked to a different Google account',
+        );
       }
       return this.linkGoogleAccount(concurrentEmailUser.email, identity);
     }
@@ -193,6 +201,14 @@ export class AuthController {
     const user = req.userId ? await this.users.findById(req.userId) : null;
     if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
     sendSuccess(res, 200, 'Current user', { user: publicUser(user) });
+  };
+
+  /** Updates the authenticated user's display name. */
+  updateMe: RequestHandler = async (req, res) => {
+    const { name } = matchedData<{ name: string }>(req);
+    const user = req.userId ? await this.users.updateName(req.userId, name) : null;
+    if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    sendSuccess(res, 200, 'Profile updated', { user: publicUser(user) });
   };
 }
 

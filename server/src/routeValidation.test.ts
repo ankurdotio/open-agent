@@ -32,6 +32,7 @@ function authApp() {
     refresh: spyHandler(),
     logout: spyHandler(),
     me: spyHandler(),
+    updateMe: spyHandler(),
   };
   const app = express();
   app.use(express.json());
