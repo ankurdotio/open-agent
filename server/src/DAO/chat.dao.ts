@@ -31,6 +31,15 @@ export class ChatDAO {
     ).exec();
   }
 
+  /** Updates a chat title only when its current title matches the expected value. */
+  async updateTitleIfCurrent(chatId: string, currentTitle: string, newTitle: string) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, title: currentTitle },
+      { $set: { title: newTitle } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
   /** Updates the chat's most-recent activity timestamp. */
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
