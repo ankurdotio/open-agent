@@ -1,13 +1,18 @@
 import { lookup } from 'node:dns/promises';
-import type { LookupAddress } from 'node:dns';
+import { request as httpRequest } from 'node:http';
+import type { ClientRequest, IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
+import type { LookupFunction, Socket } from 'node:net';
 import { tool } from 'langchain';
 import { z } from 'zod';
 
 const MAX_TEXT_LENGTH = 4_000;
+const MAX_TITLE_LENGTH = 200;
 const MAX_BODY_BYTES = 500_000;
 const MAX_REDIRECTS = 5;
 const READABLE_TYPES = /text\/html|text\/plain|application\/xhtml\+xml/i;
+const TIMEOUT_MESSAGE = 'Request timed out after 10 seconds.';
 
 function isPrivateIPv4(host: string): boolean {
   const [a, b] = host.split('.').map(Number);
@@ -67,46 +72,75 @@ function parseSafeUrl(raw: string, base?: string): URL {
   return url;
 }
 
-/** Resolves a hostname and throws if any address it points to is private or local. */
-async function assertPublicDns(url: URL, signal: AbortSignal): Promise<void> {
-  const host = normalizeHost(url);
-  if (isIP(host)) return;
+/**
+ * Connection-level guard. The socket calls this to resolve the hostname, so the address it connects to
+ * is the one checked here. A second, separate lookup can never return a different answer.
+ */
+const safeLookup: LookupFunction = (hostname, options, callback) => {
+  const host = hostname.toLowerCase();
+  const fail = (message: string) => callback(new Error(message), []);
 
-  let addresses: LookupAddress[];
-  try {
-    addresses = await new Promise<LookupAddress[]>((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      lookup(host, { all: true }).then(resolve, reject);
-    });
-  } catch (error) {
-    if (signal.aborted) throw error;
-    throw new Error(`Could not resolve the host ${host}.`);
-  }
+  lookup(hostname, { ...options, all: true }).then(
+    (addresses) => {
+      if (addresses.length === 0) return fail(`Could not resolve the host ${host}.`);
+      if (addresses.some(({ address }) => isBlockedHost(address))) {
+        return fail(`Blocked: ${host} resolves to a private or local address.`);
+      }
+      if (options.all) return callback(null, addresses);
+      return callback(null, addresses[0].address, addresses[0].family);
+    },
+    () => fail(`Could not resolve the host ${host}.`),
+  );
+};
 
-  if (addresses.length === 0) {
-    throw new Error(`Could not resolve the host ${host}.`);
-  }
-  if (addresses.some(({ address }) => isBlockedHost(address))) {
-    throw new Error(`Blocked: ${host} resolves to a private or local address.`);
-  }
+/** Second check on the socket itself: if it connected to a private address, the request is destroyed. */
+function guardSocket(req: ClientRequest, socket: Socket): void {
+  socket.once('connect', () => {
+    const address = socket.remoteAddress;
+    if (!address || isBlockedHost(address)) {
+      req.destroy(new Error(`Blocked: connected to a private or local address${address ? ` (${address})` : ''}.`));
+    }
+  });
+}
+
+/** Sends one GET request with the node http or https module. The same guard is used on every call. */
+function requestPage(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
+  const send = (url.protocol === 'https:' ? httpsRequest : httpRequest) as typeof httpRequest;
+
+  return new Promise((resolve, reject) => {
+    const req = send(
+      url,
+      {
+        method: 'GET',
+        agent: false,
+        lookup: safeLookup,
+        signal,
+        headers: { Accept: 'text/html,text/plain', 'User-Agent': 'open-agent-server/1.0' },
+      },
+      resolve,
+    );
+    req.on('error', (error) => reject(signal.aborted ? new Error(TIMEOUT_MESSAGE) : error));
+    req.on('socket', (socket) => guardSocket(req, socket));
+    req.end();
+  });
+}
+
+/** Closes a response body that will not be read, so the connection is released. */
+function discardBody(res: IncomingMessage): void {
+  res.destroy();
 }
 
 /** Fetches a page and follows redirects by hand, so each destination is checked before it is requested. */
-async function fetchPage(startUrl: string): Promise<Response> {
-  const signal = AbortSignal.timeout(10_000);
+async function fetchPage(startUrl: string, signal: AbortSignal): Promise<IncomingMessage> {
   let current = parseSafeUrl(startUrl);
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await assertPublicDns(current, signal);
+    const res = await requestPage(current, signal);
+    const status = res.statusCode ?? 0;
 
-    const res = await fetch(current.href, {
-      redirect: 'manual',
-      signal,
-      headers: { Accept: 'text/html,text/plain', 'User-Agent': 'open-agent-server/1.0' },
-    });
-
-    if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get('location');
+    if (status >= 300 && status < 400) {
+      discardBody(res);
+      const location = res.headers.location;
       if (!location) throw new Error(`Redirect from ${current.href} had no Location header.`);
       current = parseSafeUrl(location, current.href);
       continue;
@@ -117,21 +151,24 @@ async function fetchPage(startUrl: string): Promise<Response> {
 }
 
 /** Reads the body in chunks and stops once enough bytes have arrived, so a huge page is never downloaded in full. */
-async function readBody(res: Response): Promise<string> {
-  if (!res.body) return '';
-
-  const reader = res.body.getReader();
+async function readBody(res: IncomingMessage, signal: AbortSignal): Promise<string> {
   const decoder = new TextDecoder();
   let text = '';
   let bytes = 0;
 
-  while (bytes < MAX_BODY_BYTES) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    text += decoder.decode(value, { stream: true });
+  try {
+    for await (const chunk of res) {
+      const buffer = chunk as Buffer;
+      bytes += buffer.byteLength;
+      text += decoder.decode(buffer, { stream: true });
+      if (bytes >= MAX_BODY_BYTES) break;
+    }
+  } catch (error) {
+    if (signal.aborted) throw new Error(TIMEOUT_MESSAGE);
+    throw error;
+  } finally {
+    res.destroy();
   }
-  await reader.cancel();
   return text;
 }
 
@@ -170,20 +207,26 @@ function extractPage(html: string): { title: string; text: string } {
 /** Reads one public web page so the assistant can answer from its real content. */
 export default tool(
   async ({ url }) => {
-    const res = await fetchPage(url);
-    if (!res.ok) {
-      throw new Error(`Could not read the page: request failed with status ${res.status}.`);
+    const signal = AbortSignal.timeout(10_000);
+    const res = await fetchPage(url, signal);
+
+    const status = res.statusCode ?? 0;
+    if (status < 200 || status >= 300) {
+      discardBody(res);
+      throw new Error(`Could not read the page: request failed with status ${status}.`);
     }
 
-    const contentType = res.headers.get('content-type') ?? '';
+    const contentType = res.headers['content-type'] ?? '';
     if (!READABLE_TYPES.test(contentType)) {
+      discardBody(res);
       throw new Error(`Cannot read this page: unsupported content type "${contentType || 'unknown'}".`);
     }
 
-    const { title, text } = extractPage(await readBody(res));
+    const { title, text } = extractPage(await readBody(res, signal));
     const capped = text.slice(0, MAX_TEXT_LENGTH).trim();
+    const shortTitle = title.slice(0, MAX_TITLE_LENGTH).trim();
 
-    return `Title: ${title || '(no title)'}\n\n${capped || '(no readable text)'}`;
+    return `Title: ${shortTitle || '(no title)'}\n\n${capped || '(no readable text)'}`;
   },
   {
     name: 'read_url',
