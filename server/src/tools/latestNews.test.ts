@@ -258,6 +258,28 @@ describe('latest news tool', () => {
     expect(streamCancelled).toBe(true);
   });
 
+  it('preserves cancellation failure as the cause of the size limit error', async () => {
+    const cancellationError = new Error('cancel failed');
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        throw cancellationError;
+      },
+    });
+    const response = new Response(body, {
+      headers: {
+        'content-length': '1048577',
+      },
+    });
+    vi.mocked(fetch).mockResolvedValue(response);
+
+    await expect(
+      latestNews.invoke({ query: 'technology' }),
+    ).rejects.toMatchObject({
+      message: 'Google News RSS response exceeded the 1 MiB size limit.',
+      cause: cancellationError,
+    });
+  });
+
   it('reports malformed RSS data', async () => {
     vi.mocked(fetch).mockResolvedValue(
       new Response('<html>Not an RSS feed</html>'),

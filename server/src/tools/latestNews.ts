@@ -64,8 +64,8 @@ async function readResponseBody(response: Response): Promise<string> {
   ) {
     try {
       await response.body?.cancel();
-    } catch {
-      // The size limit error is more useful than a cancellation error.
+    } catch (error) {
+      throw new ResponseSizeLimitError(error);
     }
 
     throw new ResponseSizeLimitError();
