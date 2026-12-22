@@ -43,6 +43,7 @@ function authApp() {
 function chatApp() {
   const controller = {
     sendMessage: spyHandler(),
+    temporary: spyHandler(),
     list: spyHandler(),
     rename: spyHandler(),
     updateTools: spyHandler(),

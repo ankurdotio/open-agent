@@ -25,6 +25,23 @@ export const sendMessageValidators = [
   disabledToolsValidator().optional(),
 ];
 
+/** Validates a bounded, client-provided history for a temporary reply. */
+export const temporaryMessageValidators = [
+  body('messages').isArray({ min: 1, max: 20 }).bail()
+    .custom((messages: unknown) => {
+      if (!Array.isArray(messages)) return false;
+      let total = 0;
+      for (const message of messages) {
+        if (typeof message !== 'object' || message === null
+          || !['user', 'assistant'].includes(message.role)
+          || typeof message.content !== 'string'
+          || !message.content.trim() || message.content.length > 4000) return false;
+        total += message.content.length;
+      }
+      return total <= 24_000 && messages.at(-1)?.role === 'user';
+    }).withMessage('Provide up to 20 valid messages, ending with a user message, within 24000 characters'),
+];
+
 /** Validates the conversation id and replacement title for a rename request. */
 export const renameConversationValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),

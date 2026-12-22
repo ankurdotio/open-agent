@@ -7,6 +7,7 @@ import {
   conversationToolsValidators,
   renameConversationValidators,
   sendMessageValidators,
+  temporaryMessageValidators,
 } from '../validators/chat.validators.js';
 
 /** Creates the authenticated conversation route group. */
@@ -18,6 +19,7 @@ export function createChatRouter(controller: ChatController): Router {
   // PATCH /:conversationId/tools: param conversationId, body disabledTools.
   // GET /:conversationId and GET /:conversationId/messages: param conversationId.
   router.use(requireAuth);
+  router.post('/temporary', temporaryMessageValidators, validate, controller.temporary);
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
   router.get('/', controller.list);
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
