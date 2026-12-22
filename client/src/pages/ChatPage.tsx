@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { listChats, listMessages, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
+import { getChat, listChats, listMessages, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
 import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
+import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
@@ -33,6 +34,8 @@ export function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
+  const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
+  const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -58,6 +61,7 @@ export function ChatPage() {
 
   useEffect(() => {
     let ignore = false;
+    abortVoice();
     setError('');
 
     if (!chatId) {
@@ -97,7 +101,7 @@ export function ChatPage() {
     return () => {
       ignore = true;
     };
-  }, [chatId]);
+  }, [abortVoice, chatId]);
 
   useEffect(() => {
     if (isNearBottomRef.current) {
@@ -107,6 +111,7 @@ export function ChatPage() {
 
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
+    abortVoice();
     setError('');
     setSidebarOpen(false);
     navigate('/chats');
@@ -123,6 +128,7 @@ export function ChatPage() {
     if (!content || busy) return;
     const submittedChatId = chatId;
     let responseChatId = chatId;
+    abortVoice();
     setPrompt('');
     setError('');
     setActiveTools([]);
@@ -166,6 +172,12 @@ export function ChatPage() {
     input.current?.focus();
   }
 
+  function refreshChat(chatId: string) {
+    getChat(chatId)
+      .then((updatedChat) => setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat)))
+      .catch(() => {});
+  }
+
   function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string) {
     const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
@@ -178,11 +190,15 @@ export function ChatPage() {
         const sentChatId = event.conversationId;
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
-          return sentChat ? [sentChat, ...current.filter((chat) => chat.id !== sentChatId)] : current;
+          return sentChat
+            ? [{ ...sentChat, updatedAt: new Date().toISOString() }, ...current.filter((chat) => chat.id !== sentChatId)]
+            : current;
         });
+        refreshChat(sentChatId);
         return;
       }
-      setChats((current) => [{ id: event.conversationId, title: event.title }, ...current]);
+      setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString() }, ...current]);
+      refreshChat(event.conversationId);
       if (!responseIsVisible) return;
       // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
@@ -205,14 +221,15 @@ export function ChatPage() {
           role: 'assistant',
           content: event.text,
           toolsUsed: event.toolsUsed,
+          ...(event.usage ? { usage: event.usage } : {}),
         };
         if (current.some((message) => message.id === event.messageId)) {
           return current
             .filter((message) => message.id !== 'assistant-pending')
-            .map((message) => message.id === event.messageId ? reply : message);
+            .map((message) => (message.id === event.messageId ? reply : message));
         }
         if (current.some((message) => message.id === 'assistant-pending')) {
-          return current.map((message) => message.id === 'assistant-pending' ? reply : message);
+          return current.map((message) => (message.id === 'assistant-pending' ? reply : message));
         }
         return [...current, reply];
       });
@@ -254,7 +271,7 @@ export function ChatPage() {
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
           {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
-          <MessageInput value={prompt} busy={busy} inputRef={input} onChange={setPrompt} onSubmit={submit} />
+          <MessageInput value={prompt} busy={busy} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
       </main>

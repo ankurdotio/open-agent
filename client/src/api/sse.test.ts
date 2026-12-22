@@ -36,4 +36,21 @@ describe('readSseStream', () => {
       { type: 'done', messageId: 'm1', text: '4', toolsUsed: ['calculator'] },
     ]);
   });
+  it('preserves token usage on done events', async () => {
+    const stream = new Response(
+      'event: done\ndata: {"messageId":"m1","text":"Hi","toolsUsed":[],"usage":{"inputTokens":12,"outputTokens":5,"isEstimated":true}}\n\n',
+    ).body!;
+
+    const events = [];
+    for await (const event of readSseStream(stream)) events.push(event);
+    expect(events).toEqual([
+      {
+        type: 'done',
+        messageId: 'm1',
+        text: 'Hi',
+        toolsUsed: [],
+        usage: { inputTokens: 12, outputTokens: 5, isEstimated: true },
+      },
+    ]);
+  });
 });
