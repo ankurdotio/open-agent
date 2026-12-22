@@ -23,6 +23,22 @@ export class MessageDAO {
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: -1 }).limit(limit).exec();
     return messages.reverse();
   }
+
+  /** Searches messages belonging to a user. */
+  async searchByUser(userId: string, query: string) {
+    return MessageModel.find(
+      {
+        userId,
+        $text: { $search: query },
+      },
+      {
+        score: { $meta: 'textScore' },
+      },
+    )
+      .sort({ score: { $meta: 'textScore' } })
+      .limit(20)
+      .exec();
+  }
 }
 
 /** Shared message persistence adapter. */

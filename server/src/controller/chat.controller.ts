@@ -61,6 +61,45 @@ export class ChatController {
     sendSuccess(res, 200, 'Messages retrieved', { messages });
   };
 
+  /** Searches messages belonging to the signed-in user across conversations. */
+  search: RequestHandler = async (req, res) => {
+    const { q } = matchedData<{ q: string }>(req);
+    const userId = req.userId!;
+
+    const messages = await this.messages.searchByUser(userId, q);
+
+    const chatIds = [...new Set(messages.map((message) => message.chatId.toString()))];
+
+    const chats = await Promise.all(chatIds.map((chatId) => this.chats.findByIdForUser(chatId, userId)));
+
+    const chatTitles = new Map(
+      chats.filter((chat) => chat !== null).map((chat) => [chat._id.toString(), chat.title]),
+    );
+
+    const results = messages.flatMap((message) => {
+      const chatId = message.chatId.toString();
+      const chatTitle = chatTitles.get(chatId);
+
+      if (!chatTitle) return [];
+
+      const content = message.content;
+      const matchIndex = content.toLowerCase().indexOf(q.toLowerCase());
+
+      const start = matchIndex >= 0 ? Math.max(0, matchIndex - 60) : 0;
+
+      return [
+        {
+          chatId,
+          chatTitle,
+          messageId: message._id.toString(),
+          snippet: content.slice(start, start + 120),
+        },
+      ];
+    });
+
+    sendSuccess(res, 200, 'Messages search completed', { results });
+  };
+
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
     const { content, conversationId } = matchedData<{ content: string; conversationId?: string }>(req);

@@ -8,6 +8,7 @@ import { AppHeader } from '../components/AppHeader.tsx';
 import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
+import { SearchDialog } from '../components/SearchDialog.tsx';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
@@ -33,6 +34,7 @@ export function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -233,7 +235,7 @@ export function ChatPage() {
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
+        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} onSearchClick={() => setSearchOpen(true)} />
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -258,6 +260,14 @@ export function ChatPage() {
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
       </main>
+      <SearchDialog
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(result) => {
+          setSearchOpen(false);
+          navigate(`/chats/${result.chatId}`);
+        }}
+      />
     </div>
   );
 }

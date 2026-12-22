@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate.middleware.js';
 import {
   conversationIdValidators,
   renameConversationValidators,
+  searchConversationValidators,
   sendMessageValidators,
 } from '../validators/chat.validators.js';
 
@@ -18,6 +19,7 @@ export function createChatRouter(controller: ChatController): Router {
   router.use(requireAuth);
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
   router.get('/', controller.list);
+  router.get('/search', searchConversationValidators, validate, controller.search);
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
   router.get('/:conversationId', conversationIdValidators, validate, controller.get);

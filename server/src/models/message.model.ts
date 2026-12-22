@@ -30,6 +30,7 @@ const messageSchema = new Schema<MessageFields>(
 );
 
 messageSchema.index({ chatId: 1, createdAt: 1 });
+messageSchema.index({ userId: 1, content: 'text' });
 
 /** Mongoose model for persisted chat messages. */
 export const MessageModel = model('Message', messageSchema);

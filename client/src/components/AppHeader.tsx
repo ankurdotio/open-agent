@@ -8,11 +8,12 @@ type Props = {
   title: string;
   sidebarCollapsed: boolean;
   onMenuClick: () => void;
+  onSearchClick: () => void;
   messages?: readonly Message[];
   busy?: boolean;
 };
 
-export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false }: Props) {
+export function AppHeader({ title, sidebarCollapsed, onMenuClick, onSearchClick, messages = [], busy = false }: Props) {
   function exportChat() {
     if (messages.length === 0 || busy) return;
 
@@ -33,6 +34,9 @@ export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [],
         <Icon name="panel" />
       </IconButton>
       <p className="min-w-0 flex-1 truncate px-2 text-[15px] font-medium">{title}</p>
+      <IconButton label="Search messages" onClick={onSearchClick}>
+        <Icon name="search" />
+      </IconButton>
       <IconButton label="Export chat as Markdown" onClick={exportChat} disabled={messages.length === 0 || busy}>
         <Icon name="download" />
       </IconButton>
