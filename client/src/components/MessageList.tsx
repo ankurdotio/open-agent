@@ -89,9 +89,7 @@ function AssistantMessage({
   canRegenerate: boolean;
   onRegenerate: () => void;
 }) {
-  const pending =
-  message.id === 'assistant-pending' ||
-  message.id === 'assistant-regenerating';
+  const pending = message.id === 'assistant-pending' || message.id === 'assistant-regenerating';
   const tools = pending
     ? activeTools
     : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
@@ -111,9 +109,7 @@ function AssistantMessage({
           <ReactMarkdown
             rehypePlugins={[rehypeHighlight]}
             components={{
-              pre: ({ children }) => (
-                <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
-              ),
+              pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
               img: () => null,
             }}
           >
@@ -121,11 +117,23 @@ function AssistantMessage({
           </ReactMarkdown>
         </div>
       )}
-      {!pending && message.content && <CopyButton text={message.content} />}
-      {canRegenerate && (
-        <IconButton label="Regenerate answer" onClick={onRegenerate} className="mt-2 size-9">
-          <Icon name="refresh" className="size-[18px]" />
-        </IconButton>
+
+      {!pending && message.content && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <CopyButton text={message.content} />
+          {message.usage && (
+            <span className="text-xs text-muted">
+              {message.usage.isEstimated ? '~' : ''}
+              {message.usage.inputTokens} in · {message.usage.outputTokens} out
+              {message.usage.isEstimated ? ' (est.)' : ''}
+            </span>
+          )}
+          {canRegenerate && (
+            <IconButton label="Regenerate answer" onClick={onRegenerate} className="size-9">
+              <Icon name="refresh" className="size-[18px]" />
+            </IconButton>
+          )}
+        </div>
       )}
     </article>
   );
@@ -146,7 +154,7 @@ function CopyButton({ text }: { text: string }) {
     <IconButton
       label={copied ? 'Copied' : 'Copy message'}
       onClick={() => void copy()}
-      className="-ml-2.5 mt-2 size-9"
+      className="-ml-2.5 size-9"
     >
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
@@ -178,9 +186,7 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
         <Icon name={copied ? 'check' : 'copy'} />
       </IconButton>
 
-      <pre ref={codeRef}>
-        {children}
-      </pre>
+      <pre ref={codeRef}>{children}</pre>
     </div>
   );
 }
