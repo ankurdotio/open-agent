@@ -53,6 +53,22 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
+  /** Pins or unpins a conversation owned by the signed-in user. */
+  pin: RequestHandler = async (req, res) => {
+    const { conversationId, pinned } = matchedData<{
+      conversationId: string;
+      pinned: boolean;
+    }>(req);
+
+    const conversation = await this.chats.updatePinForUser(conversationId, req.userId!, pinned);
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
+    sendSuccess(res, 200, pinned ? 'Conversation pinned' : 'Conversation unpinned', { conversation });
+  };
+
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
@@ -175,7 +191,7 @@ export class ChatController {
       title = fallbackTitle(firstMessage);
     }
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
       return updatedChat?.title;
     } catch (error) {
       console.error(error);

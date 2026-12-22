@@ -1,6 +1,11 @@
 import { request, requestStream } from './client.ts';
 
-export type Chat = { id: string; title: string; updatedAt?: string };
+export type Chat = {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  pinnedAt?: string | null;
+};
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
@@ -27,13 +32,26 @@ export async function listMessages(chatId: string): Promise<Message[]> {
 }
 
 export async function renameChat(chatId: string, title: string): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ title }),
-  })).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    })
+  ).conversation;
+}
+export async function pinChat(chatId: string, pinned: boolean): Promise<Chat> {
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify({ pinned }),
+    })
+  ).conversation;
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
 export function streamMessage(content: string, conversationId?: string): Promise<Response> {
-  return requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content, conversationId }) });
+  return requestStream('/conversation', {
+    method: 'POST',
+    body: JSON.stringify({ content, conversationId }),
+  });
 }

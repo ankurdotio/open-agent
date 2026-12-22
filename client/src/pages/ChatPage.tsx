@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { getChat, listChats, listMessages, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
+import { getChat, listChats, listMessages, pinChat, renameChat, streamMessage, type Chat, type Message } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -120,6 +120,12 @@ export function ChatPage() {
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
     setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
+  }
+
+  async function handlePinChat(id: string, pinned: boolean) {
+    await pinChat(id, pinned);
+    const updatedChats = await listChats();
+    setChats(updatedChats);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -247,7 +253,7 @@ export function ChatPage() {
   return (
     <div className="flex h-dvh min-h-120 bg-background">
       <ChatSidebar chats={chats} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
-        onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
+        onNewChat={newChat} onRenameChat={handleRenameChat} onPinChat={handlePinChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
