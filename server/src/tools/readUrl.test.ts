@@ -345,4 +345,25 @@ describe('read_url tool', () => {
 
     expect(result.split('\n\n')[0]).toBe(`Title: ${'T'.repeat(200)}`);
   });
+
+
+it('handles a 500 KB malformed page promptly', async () => {
+  const malformed =
+    '<title>Test</title><p>Visible</p><script>' +
+    'x'.repeat(499_950);
+
+  serveOnce(page(malformed));
+
+  const start = performance.now();
+
+  const result = await readUrl.invoke({
+    url: 'https://example.com/malformed',
+  });
+
+  const elapsed = performance.now() - start;
+
+  expect(result).toBe('Title: Test\n\nVisible');
+  expect(elapsed).toBeLessThan(2_000);
+}, 3_000);
+
 });

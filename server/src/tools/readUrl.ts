@@ -190,19 +190,107 @@ function collapseSpaces(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+
 function extractPage(html: string): { title: string; text: string } {
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch ? collapseSpaces(decodeEntities(titleMatch[1])) : '';
+  let index = 0;
+  let title = '';
+  let titleParts = '';
+  let inTitle = false;
+  let inHead = false;
+  let ignoredTag: string | null = null;
 
-  const stripped = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|svg|head|title|template)\b[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<(script|style)\b[\s\S]*$/i, ' ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/<[^>]*$/, ' ');
+  const textParts: string[] = [];
+  const ignoredTags = new Set([
+    'script',
+    'style',
+    'noscript',
+    'svg',
+    'template',
+  ]);
 
-  return { title, text: collapseSpaces(decodeEntities(stripped)) };
+  while (index < html.length) {
+    if (html.startsWith('<!--', index)) {
+      const end = html.indexOf('-->', index + 4);
+      if (end === -1) break;
+
+      index = end + 3;
+      continue;
+    }
+
+    if (html[index] !== '<') {
+      const end = html.indexOf('<', index);
+      const next = end === -1 ? html.length : end;
+      const content = html.slice(index, next);
+
+      if (inTitle) {
+        titleParts += content;
+      } else if (!inHead && !ignoredTag) {
+        textParts.push(` ${content} `);
+      }
+
+      index = next;
+      continue;
+    }
+
+    // Find the closing > while respecting quoted attributes.
+    let end = index + 1;
+    let quote = '';
+
+    while (end < html.length) {
+      const char = html[end];
+
+      if (quote) {
+        if (char === quote) quote = '';
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === '>') {
+        break;
+      }
+
+      end++;
+    }
+
+    // Stop safely when markup is incomplete.
+    if (end >= html.length || quote) break;
+
+    const tag = html.slice(index, end + 1);
+    const match = tag.match(/^<\s*(\/?)\s*([a-zA-Z][\w:-]*)/);
+
+    if (match) {
+      const closing = match[1] === '/';
+      const name = match[2].toLowerCase();
+
+      if (closing) {
+        if (name === 'title' && inTitle) {
+          title = collapseSpaces(decodeEntities(titleParts));
+          inTitle = false;
+        }
+
+        if (name === 'head') inHead = false;
+        if (ignoredTag === name) ignoredTag = null;
+      } else if (name === 'title' && !inTitle) {
+        inTitle = true;
+        titleParts = '';
+      } else if (name === 'head') {
+        inHead = true;
+      } else if (!ignoredTag && ignoredTags.has(name)) {
+        ignoredTag = name;
+      }
+    }
+
+    index = end + 1;
+  }
+
+  if (inTitle) {
+    title = collapseSpaces(decodeEntities(titleParts));
+  }
+
+  return {
+    title,
+    text: collapseSpaces(decodeEntities(textParts.join(''))),
+  };
 }
+
 
 /** Reads one public web page so the assistant can answer from its real content. */
 export default tool(
