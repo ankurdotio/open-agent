@@ -47,7 +47,7 @@ export function ChatPage() {
   function setPrompt(value: string) {
     setDrafts((current) => ({ ...current, [draftKey]: value }));
   }
-  
+
   function resetAutoScroll() {
     isNearBottomRef.current = true;
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
