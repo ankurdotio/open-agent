@@ -72,74 +72,74 @@ describe('MessageList Markdown rendering', () => {
   });
 
   it('copies only the code from an individual code block', async () => {
-        const user = userEvent.setup();
+    const user = userEvent.setup();
 
-        const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-        Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: { writeText },
-        });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
 
-        renderMessages([
-        assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
-        ]);
+    renderMessages([
+      assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
+    ]);
 
-        await user.click(screen.getByRole('button', { name: 'Copy code' }));
+    await user.click(screen.getByRole('button', { name: 'Copy code' }));
 
-        expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
-
-        expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
-   });
+    expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
 
   it('allows copying code with the keyboard', async () => {
-  const user = userEvent.setup();
+    const user = userEvent.setup();
 
-  const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    renderMessages([
+      assistantMessage('```js\nconst answer = 42;\n```'),
+    ]);
+
+    const copyButton = screen.getByRole('button', { name: 'Copy code' });
+
+    copyButton.focus();
+    await user.keyboard('{Enter}');
+
+    expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
-  renderMessages([
-    assistantMessage('```js\nconst answer = 42;\n```'),
-  ]);
+  it('provides a separate copy button for each code block', async () => {
+    const user = userEvent.setup();
 
-  const copyButton = screen.getByRole('button', { name: 'Copy code' });
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-  copyButton.focus();
-  await user.keyboard('{Enter}');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
 
-  expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
-  expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
- });
- it('provides a separate copy button for each code block', async () => {
-  const user = userEvent.setup();
+    renderMessages([
+      assistantMessage(
+        '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
+      ),
+    ]);
 
-  const writeText = vi.fn().mockResolvedValue(undefined);
+    const copyButtons = screen.getAllByRole('button', {
+      name: 'Copy code',
+    });
 
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+    expect(copyButtons).toHaveLength(2);
+
+    await user.click(copyButtons[1]);
+
+    expect(writeText).toHaveBeenCalledWith('const second = 2;\n');
   });
-
-  renderMessages([
-    assistantMessage(
-      '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
-    ),
-  ]);
-
-  const copyButtons = screen.getAllByRole('button', {
-    name: 'Copy code',
-  });
-
-  expect(copyButtons).toHaveLength(2);
-
-  await user.click(copyButtons[1]);
-
-  expect(writeText).toHaveBeenCalledWith('const second = 2;\n');
-});
 
   it('does not render remote Markdown images', () => {
     const { container } = renderMessages([
@@ -158,5 +158,53 @@ describe('MessageList Markdown rendering', () => {
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Message timestamps', () => {
+  it('renders timestamp for loaded user messages', () => {
+    renderMessages([
+      {
+        ...userMessage('Hello'),
+        createdAt: '2026-12-22T10:30:00.000Z',
+      },
+    ]);
+
+    expect(document.querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-22T10:30:00.000Z',
+    );
+  });
+
+  it('renders timestamp for loaded assistant messages', () => {
+    renderMessages([
+      {
+        ...assistantMessage('Hello'),
+        createdAt: '2026-12-22T10:30:00.000Z',
+      },
+    ]);
+
+    expect(document.querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-22T10:30:00.000Z',
+    );
+  });
+
+  it('does not render timestamp when createdAt is missing', () => {
+    const { container } = renderMessages([
+      userMessage('Hello'),
+      assistantMessage('Hi'),
+    ]);
+
+    expect(container.querySelectorAll('time')).toHaveLength(0);
+  });
+
+  it('does not render timestamp when createdAt is invalid', () => {
+    const { container } = renderMessages([
+      { ...userMessage('Hello'), createdAt: 'invalid-date' },
+      { ...assistantMessage('Hi'), createdAt: 'invalid-date' },
+    ]);
+
+    expect(container.querySelectorAll('time')).toHaveLength(0);
   });
 });

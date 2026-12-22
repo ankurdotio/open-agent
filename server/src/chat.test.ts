@@ -123,6 +123,10 @@ describe('conversation API', () => {
     expect(response.text).toMatch(/^event: conversation\ndata: \{"conversationId":"[a-f0-9]{24}","title":"New chat"\}/);
     expect(response.text).toContain('event: token');
     expect(response.text).toContain('event: done');
+    const doneEvent = /event: done\ndata: ([^\n]+)/.exec(response.text);
+    expect(doneEvent).not.toBeNull();
+    const doneData = JSON.parse(doneEvent![1]) as { createdAt: string };
+    expect(doneData.createdAt).toBe(messages[1].createdAt.toISOString());
     expect(response.text).toContain(`event: title\ndata: {"conversationId":"${chatId}","title":"The Ultimate Answer"}`);
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
     expect(messages[1].content).toBe('The answer is 42.');
@@ -416,7 +420,7 @@ describe('conversation API', () => {
     expect(await ChatModel.countDocuments()).toBe(0);
   });
 
-    it('updates conversation activity when the assistant reply fails', async () => {
+  it('updates conversation activity when the assistant reply fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const app = scriptedApp([]);

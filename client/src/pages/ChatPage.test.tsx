@@ -1,3 +1,4 @@
+
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -324,7 +325,6 @@ describe('chat workspace', () => {
       return message.textContent?.replace(timestamp, '').trim();
     })).toEqual(['Hello', 'Hello back']);
 
-
     expect(sent).toEqual([{ content: 'Hello' }]);
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
@@ -489,6 +489,35 @@ describe('chat workspace', () => {
     expect(await screen.findByText('Pack a light jacket.')).toBeInTheDocument();
     expect(sent).toEqual([{ content: 'What should I pack?', conversationId: 'chat-1' }]);
     expect(screen.getAllByRole('link', { name: 'Trip to Kyoto' })).toHaveLength(1);
+  });
+
+  it('renders the timestamp from a freshly streamed assistant reply', async () => {
+    const createdAt = '2026-12-22T10:30:00.000Z';
+
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+      + `event: done\ndata: ${JSON.stringify({
+        messageId: 'reply-timestamp',
+        text: 'Fresh streamed reply',
+        toolsUsed: [],
+        createdAt,
+      })}\n\n`,
+    );
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+
+    await screen.findByText('Kyoto is mild this weekend.');
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Message' }),
+      'Hello{Enter}',
+    );
+
+    expect(await screen.findByText('Fresh streamed reply')).toBeInTheDocument();
+
+    const reply = screen.getByText('Fresh streamed reply').closest('article');
+    expect(reply?.querySelector('time')).toHaveAttribute('datetime', createdAt);
   });
 
   it('moves a chat to the top of the sidebar after its reply finishes', async () => {
