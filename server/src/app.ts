@@ -9,6 +9,8 @@ import { authController as defaultAuthController } from './controller/auth.contr
 import { ChatController } from './controller/chat.controller.js';
 import type { AuthController } from './controller/auth.controller.js';
 import { ToolController } from './controller/tool.controller.js';
+import { createApiRateLimit } from './middleware/apiRateLimit.middleware.js';
+import type { RateLimitStore } from './middleware/apiRateLimit.middleware.js';
 import { errorMiddleware } from './middleware/error.middleware.js';
 import { notFoundMiddleware } from './middleware/notFound.middleware.js';
 import { createRequestId } from './middleware/requestId.middleware.js';
@@ -29,6 +31,7 @@ export function createApp(deps: {
   buildAgent?: typeof buildAgent;
   buildTitleAgent?: typeof buildTitleAgent;
   authController?: AuthController;
+  rateLimitStore?: RateLimitStore;
 } = {}) {
   const app = express();
   const getAgent = lazy(() => (deps.buildAgent ?? buildAgent)());
@@ -37,15 +40,17 @@ export function createApp(deps: {
   app.use(helmet());
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
-  app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
-  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
-  app.use('/api/tools', createToolRouter(new ToolController(tools)));
+  // Registered before the rate limiter, so health checks are never limited.
   app.get('/api/health', (_req, res) => {
     if (mongoose.connection.readyState !== mongoose.STATES.connected) {
       return sendError(res, 503, 'DATABASE_UNAVAILABLE', 'Service is temporarily unavailable');
     }
     return sendSuccess(res, 200, 'Service is healthy', { status: 'ok' });
   });
+  if (deps.rateLimitStore) app.use('/api', createApiRateLimit({ store: deps.rateLimitStore }));
+  app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
+  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
+  app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;

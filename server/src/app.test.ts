@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from './app.js';
+import type { RateLimitStore } from './middleware/apiRateLimit.middleware.js';
 
 describe('HTTP foundation', () => {
   afterEach(vi.restoreAllMocks);
@@ -32,6 +33,28 @@ describe('HTTP foundation', () => {
     expect(response.status).toBe(404);
     expect(response.body.success).toBe(false);
     expect(response.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('rate limits API routes but not the health check', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(mongoose.connection, 'readyState', 'get').mockReturnValue(mongoose.STATES.connected);
+    const keys: string[] = [];
+    const rateLimitStore: RateLimitStore = {
+      increment: async (key) => {
+        keys.push(key);
+        return { count: 101, resetMs: 30_000 };
+      },
+    };
+    const app = createApp({ rateLimitStore });
+
+    await request(app).get('/api/health').expect(200);
+    const response = await request(app).get('/api/tools');
+
+    expect(response.status).toBe(429);
+    expect(response.headers['retry-after']).toBe('30');
+    expect(response.body.error.code).toBe('TOO_MANY_REQUESTS');
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toMatch(/^api:/);
   });
 
   it('rejects malformed JSON with the validation envelope', async () => {

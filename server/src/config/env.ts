@@ -9,6 +9,7 @@ function readConfig() {
   const mongoUri = process.env.MONGO_URI;
   const accessSecret = process.env.JWT_ACCESS_SECRET;
   const refreshSecret = process.env.JWT_REFRESH_SECRET;
+  const redisUrl = process.env.REDIS_URL?.trim() || 'redis://localhost:6379';
   const cohereApiKey = process.env.COHERE_API_KEY;
   const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || undefined;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined;
@@ -30,6 +31,10 @@ function readConfig() {
   }
   if (accessSecret && refreshSecret && accessSecret === refreshSecret) {
     missing.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ');
+  }
+  const parsedRedisUrl = URL.parse(redisUrl);
+  if (!parsedRedisUrl || !['redis:', 'rediss:'].includes(parsedRedisUrl.protocol)) {
+    missing.push('REDIS_URL must be a redis:// or rediss:// URL');
   }
   if (nodeEnv !== 'test' && !cohereApiKey) missing.push('COHERE_API_KEY');
   if (Boolean(googleClientId) !== Boolean(googleClientSecret)) {
@@ -55,6 +60,7 @@ function readConfig() {
     nodeEnv: nodeEnv as NodeEnvironment,
     port,
     mongoUri: mongoUri!,
+    redisUrl,
     jwtAccessSecret: accessSecret!,
     jwtRefreshSecret: refreshSecret!,
     cohereApiKey,
