@@ -1,4 +1,3 @@
-
 import { useRef, useState } from 'react';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
@@ -111,9 +110,9 @@ function AssistantMessage({
   const tools = pending
     ? activeTools
     : (message.toolsUsed ?? []).map((name) => ({
-      name,
-      status: 'finished' as const,
-    }));
+        name,
+        status: 'finished' as const,
+      }));
 
   const thinking =
     pending &&
@@ -148,26 +147,33 @@ function AssistantMessage({
         </div>
       )}
 
-      <p className="flex items-center">
-        {!pending && message.content && (
-          <CopyButton text={message.content} />
-        )}
+      {!pending && message.content && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          {message.createdAt &&
+            !Number.isNaN(Date.parse(message.createdAt)) && (
+              <time
+                dateTime={message.createdAt}
+                className="mr-auto block text-xs text-muted"
+              >
+                {new Date(message.createdAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: true,
+                })}
+              </time>
+            )}
 
-        {!pending &&
-          message.createdAt &&
-          !Number.isNaN(Date.parse(message.createdAt)) && (
-            <time
-              dateTime={message.createdAt}
-              className="mr-auto mt-2  block text-xs text-muted"
-            >
-              {new Date(message.createdAt).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-                hour12: true,
-              })}
-            </time>
+          <CopyButton text={message.content} />
+
+          {message.usage && (
+            <span className="text-xs text-muted">
+              {message.usage.isEstimated ? '~' : ''}
+              {message.usage.inputTokens} in · {message.usage.outputTokens} out
+              {message.usage.isEstimated ? ' (est.)' : ''}
+            </span>
           )}
-      </p>
+        </div>
+      )}
     </article>
   );
 }
