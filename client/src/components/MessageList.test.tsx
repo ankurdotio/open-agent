@@ -6,13 +6,13 @@ import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 
 const assistantMessage = (content: string): Message => ({
-  id: 'assistant-1',
+  id: '507f1f77bcf86cd799439011',
   role: 'assistant',
   content,
 });
 
 const userMessage = (content: string): Message => ({
-  id: 'user-1',
+  id: '507f1f77bcf86cd799439012',
   role: 'user',
   content,
 });
@@ -175,7 +175,7 @@ describe('MessageList Markdown rendering', () => {
       screen.getByRole('button', { name: 'Branch from this message' }),
     );
 
-    expect(onBranch).toHaveBeenCalledWith('user-1');
+    expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439012');
   });
 
   it('branches from an assistant message', async () => {
@@ -188,7 +188,7 @@ describe('MessageList Markdown rendering', () => {
       screen.getByRole('button', { name: 'Branch from this message' }),
     );
 
-    expect(onBranch).toHaveBeenCalledWith('assistant-1');
+    expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
   });
 
   it('hides branch buttons while a response is generating', () => {

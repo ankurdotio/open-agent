@@ -23,6 +23,10 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
+function isPersistedMessageId(id: string) {
+  return /^[a-f\d]{24}$/i.test(id);
+}
+
 export function MessageList({ messages, busy, activeTools, onSuggestion, onBranch }: Props) {
   if (messages.length === 0) {
     return (
@@ -48,7 +52,7 @@ export function MessageList({ messages, busy, activeTools, onSuggestion, onBranc
           <div className="whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
             {message.content}
           </div>
-          {!busy && (
+          {!busy && isPersistedMessageId(message.id) && (
             <IconButton
               label="Branch from this message"
               onClick={() => onBranch(message.id)}
@@ -111,7 +115,7 @@ function AssistantMessage({
       {!pending && message.content && (
         <div className="flex items-center gap-1">
           <CopyButton text={message.content} />
-          {!busy && (
+          {!busy && isPersistedMessageId(message.id) && (
             <IconButton
               label="Branch from this message"
               onClick={() => onBranch(message.id)}
