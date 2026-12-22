@@ -1,7 +1,6 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
 
-
 const CHARACTER_COUNT_CONVENTION =
   'characters includes spaces, tabs, and newlines; empty text returns 0 for all counts.';
 
@@ -18,16 +17,18 @@ export function calculateTextStats(text: string) {
     };
   }
 
-  const words = normalized
-    .trim().split(/\s+/)
-    .filter(Boolean).length;
-
+  const trimmed = normalized.trim();
+  const words = trimmed ? trimmed.split(/\s+/).length : 0;
   const characters = normalized.length;
   const lines = normalized.split('\n').length;
-  const sentences = normalized
-    .split(/[.!?]+/)
-    .map((part) => part.trim())
-    .filter(Boolean).length;
+
+  const sentences = trimmed
+    ? trimmed
+        .replace(/(\d)\.(\d)/g, '$1<DECIMAL>$2')
+        .split(/[.!?]+["'”’)\]]*\s*/)
+        .map((part) => part.trim())
+        .filter(Boolean).length
+    : 0;
 
   return {
     words,

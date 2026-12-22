@@ -33,16 +33,26 @@ describe('textStats', () => {
     expect(result.characters).toBe(input.length);
   });
 
-  it('tests the tool through invoke', async () => {
-  const result = await textStats.invoke({
-    text: 'Hello world.\nHow are you?',
+  it('does not split decimals into multiple sentences', () => {
+    const result = calculateTextStats('Pi is 3.14.');
+    expect(result.sentences).toBe(1);
   });
 
-  expect(JSON.parse(result)).toMatchObject({
-    words: 5,
-    characters: 25,
-    lines: 2,
-    sentences: 2,
+  it('handles closing quotes at the end of sentences', () => {
+    const result = calculateTextStats('She said, "Hello world." Then she left.');
+    expect(result.sentences).toBe(2);
   });
-});
+
+  it('tests the tool through invoke', async () => {
+    const result = await textStats.invoke({
+      text: 'Hello world.\nHow are you?',
+    });
+
+    expect(JSON.parse(result)).toMatchObject({
+      words: 5,
+      characters: 25,
+      lines: 2,
+      sentences: 2,
+    });
+  });
 });
