@@ -7,6 +7,8 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
 import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
+import { Icon } from '../components/Icon.tsx';
+import { IconButton } from '../components/IconButton.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
@@ -46,6 +48,7 @@ export function ChatPage() {
   const currentChatId = useRef(chatId);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
   const disabledTools = chatId
     ? chats.find((chat) => chat.id === chatId)?.disabledTools ?? []
@@ -53,7 +56,13 @@ export function ChatPage() {
 
   function resetAutoScroll() {
     isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
+  }
+
+  function jumpToLatest() {
+    isNearBottomRef.current = true;
+    bottom.current?.scrollIntoView({ behavior: 'smooth' });
   }
 
   useEffect(() => {
@@ -286,24 +295,37 @@ export function ChatPage() {
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
-        <section
-          ref={scrollContainerRef}
-          className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
-          onScroll={(event) => {
-            const container = event.currentTarget;
-            const { scrollHeight, scrollTop, clientHeight } = container;
-            const distance = scrollHeight - scrollTop - clientHeight;
-            if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
-              isNearBottomRef.current = false;
-            } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
-              isNearBottomRef.current = true;
-            }
-            lastScrollTopRef.current = scrollTop;
-          }}
-        >
-          <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
-          <div ref={bottom} />
-        </section>
+        <div className="relative min-h-0 flex-1">
+          <section
+            ref={scrollContainerRef}
+            className="h-full overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
+            onScroll={(event) => {
+              const container = event.currentTarget;
+              const { scrollHeight, scrollTop, clientHeight } = container;
+              const distance = scrollHeight - scrollTop - clientHeight;
+              if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
+                isNearBottomRef.current = false;
+                setShowJumpToLatest(true);
+              } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
+                isNearBottomRef.current = true;
+                setShowJumpToLatest(false);
+              }
+              lastScrollTopRef.current = scrollTop;
+            }}
+          >
+            <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+            <div ref={bottom} />
+          </section>
+          {showJumpToLatest && (
+            <IconButton
+              label="Jump to latest"
+              onClick={jumpToLatest}
+              className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 border border-border bg-background shadow-md"
+            >
+              <Icon name="arrow-down" />
+            </IconButton>
+          )}
+        </div>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
           {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
           <div className="mx-auto mb-2 max-w-3xl">
