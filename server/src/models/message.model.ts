@@ -1,13 +1,29 @@
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
 
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  isEstimated?: boolean;
+}
+
 interface MessageFields {
   chatId: Types.ObjectId;
   userId: Types.ObjectId;
   role: 'user' | 'assistant';
   content: string;
   toolsUsed: string[];
+  usage?: TokenUsage;
 }
+
+const tokenUsageSchema = new Schema<TokenUsage>(
+  {
+    inputTokens: { type: Number, required: true },
+    outputTokens: { type: Number, required: true },
+    isEstimated: { type: Boolean, required: false },
+  },
+  { _id: false },
+);
 
 const messageSchema = new Schema<MessageFields>(
   {
@@ -16,6 +32,7 @@ const messageSchema = new Schema<MessageFields>(
     role: { type: String, enum: ['user', 'assistant'], required: true },
     content: { type: String, required: true },
     toolsUsed: { type: [String], default: [] },
+    usage: { type: tokenUsageSchema, required: false },
   },
   {
     timestamps: true,
