@@ -98,6 +98,8 @@ export class ChatController {
       role: message.role,
       content: message.content,
     }));
+    if (!isOpen(res)) return;
+
     // Generate the conversation title after the first successful assistant reply.
     let titleTask: Promise<string | undefined> | undefined;
 
@@ -113,11 +115,16 @@ export class ChatController {
       if (!res.writableEnded) abortController.abort();
     };
     res.on('close', onClose);
+    if (!isOpen(res)) {
+      res.off('close', onClose);
+      return;
+    }
     const stopPing = startSsePing(res);
     writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
 
     try {
       for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+        if (abortController.signal.aborted) break;
         if (event.type === 'done') {
           const assistantMessage = await this.messages.create({
             chatId,

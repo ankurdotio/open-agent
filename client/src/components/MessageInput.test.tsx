@@ -250,4 +250,44 @@ describe('MessageInput', () => {
       external.remove();
     }
   });
+
+  it('replaces Send with Stop generating while streaming, does not submit, and returns focus to textarea', () => {
+    const onStop = vi.fn();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const { rerender } = render(
+      <MessageInput
+        value="Draft"
+        busy={true}
+        streaming={true}
+        onChange={() => undefined}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const stopButton = screen.getByRole('button', { name: 'Stop generating' });
+    expect(stopButton).toHaveAttribute('type', 'button');
+    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument();
+
+    fireEvent.click(stopButton);
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+
+    rerender(
+      <MessageInput
+        value="Draft"
+        busy={false}
+        streaming={false}
+        onChange={() => undefined}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const sendButton = screen.getByRole('button', { name: 'Send message' });
+    expect(sendButton).toHaveAttribute('type', 'submit');
+    expect(sendButton).not.toBe(stopButton);
+    expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument();
+  });
 });
