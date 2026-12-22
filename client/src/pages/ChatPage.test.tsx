@@ -3,6 +3,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  FakeSpeechRecognition,
+  installFakeSpeechRecognition,
+  removeSpeechRecognition,
+} from '../test/fakeSpeechRecognition.ts';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { ChatPage, isNearBottom } from './ChatPage.tsx';
 
@@ -11,6 +16,7 @@ vi.mock('../auth/AuthContext.tsx', () => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -52,7 +58,10 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
 });
 
 describe('chat workspace', () => {
-  const chats = [{ id: 'chat-1', title: 'Trip to Kyoto' }, { id: 'chat-2', title: 'Team time zones' }];
+  const chats = [
+    { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+    { id: 'chat-2', title: 'Team time zones', updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() },
+  ];
 
   function renderChat(path: string) {
     return render(
@@ -86,6 +95,106 @@ describe('chat workspace', () => {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
+  it('sends selected tools with the first message of a new chat', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/tools') return Response.json({
+        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+      });
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toEqual({ content: 'Hello', disabledTools: ['calculator'] });
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+          + 'event: done\ndata: {"messageId":"reply-1","text":"Hi","toolsUsed":[]}\n\n',
+        );
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await user.click(screen.getByRole('button', { name: 'Chat tools' }));
+    const calculator = await screen.findByRole('checkbox', { name: /calculator/ });
+    expect(calculator).toBeChecked();
+    await user.click(calculator);
+    expect(calculator).not.toBeChecked();
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+    expect(await screen.findByText('Hi')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('saves tool changes for the selected chat and reports failed saves', async () => {
+    let failSave = false;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/tools') return Response.json({
+        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+      });
+      if (url === '/api/conversation/chat-1/tools' && init?.method === 'PATCH') {
+        if (failSave) return Response.json({
+          success: false, message: 'Unable to save tools', error: { code: 'FAILED', details: [] },
+        }, { status: 500 });
+        expect(JSON.parse(String(init.body))).toEqual({ disabledTools: ['calculator'] });
+        return Response.json({
+          success: true, data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
+        });
+      }
+      if (url === '/api/conversation/chat-1') return Response.json({
+        success: true, data: { conversation: { ...chats[0], disabledTools: [] } },
+      });
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') return Response.json({
+        success: true, data: { messages: [] },
+      });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await user.click(screen.getByRole('button', { name: 'Chat tools' }));
+    const calculator = await screen.findByRole('checkbox', { name: /calculator/ });
+    await user.click(calculator);
+    await waitFor(() => expect(calculator).not.toBeChecked());
+    failSave = true;
+    await user.click(calculator);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to save tools');
+    expect(calculator).not.toBeChecked();
+  });
+
+  it('waits for tool settings to save before sending a message', async () => {
+    let finishSave!: (response: Response) => void;
+    const saveResponse = new Promise<Response>((resolve) => { finishSave = resolve; });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/tools') return Response.json({
+        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+      });
+      if (url === '/api/conversation/chat-1/tools' && init?.method === 'PATCH') return saveResponse;
+      if (url === '/api/conversation/chat-1') return Response.json({
+        success: true, data: { conversation: { ...chats[0], disabledTools: [] } },
+      });
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') return Response.json({
+        success: true, data: { messages: [] },
+      });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await user.click(screen.getByRole('button', { name: 'Chat tools' }));
+    await user.click(await screen.findByRole('checkbox', { name: /calculator/ }));
+    expect(await screen.findByText('Saving tools…')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+
+    await act(async () => {
+      finishSave(Response.json({
+        success: true, data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
+      }));
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+  });
+
   it('filters the sidebar chats by title', async () => {
     const user = userEvent.setup();
     renderChat('/chats');
@@ -106,7 +215,7 @@ describe('chat workspace', () => {
         expect(JSON.parse(String(init.body))).toEqual({ title: 'Spring in Kyoto' });
         return Response.json({
           success: true,
-          data: { conversation: { id: 'chat-1', title: 'Spring in Kyoto' } },
+          data: { conversation: { id: 'chat-1', title: 'Spring in Kyoto', updatedAt: new Date().toISOString() } },
         });
       }
       if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
@@ -439,6 +548,94 @@ describe('chat workspace', () => {
     expect(sidebarTitles()).toEqual(['Team time zones', 'Trip to Kyoto']);
   });
 
+  it('uses the server updatedAt when sending across a local day boundary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 22, 0, 5));
+    const beforeMidnight = new Date(2026, 11, 21, 23, 55).toISOString();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+          + 'event: done\ndata: {"messageId":"reply-1","text":"Still yesterday.","toolsUsed":[]}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: {
+            conversations: [
+              { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: beforeMidnight },
+              { id: 'chat-2', title: 'Team time zones', updatedAt: beforeMidnight },
+            ],
+          },
+        });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      if (url === '/api/conversation/chat-1') {
+        return Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: beforeMidnight } },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What time is it?{Enter}');
+
+    await screen.findByText('Still yesterday.');
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Today' })).not.toBeInTheDocument();
+      const yesterdaySection = screen.getByRole('heading', { name: 'Yesterday' }).closest('section');
+      expect(within(yesterdaySection as HTMLElement).getByRole('link', { name: 'Trip to Kyoto' })).toBeInTheDocument();
+    });
+  });
+
+  it('uses the server updatedAt when creating a chat across a local day boundary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 22, 0, 5));
+    const beforeMidnight = new Date(2026, 11, 21, 23, 55).toISOString();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+          + 'event: done\ndata: {"messageId":"reply-1","text":"Started yesterday.","toolsUsed":[]}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: {
+            conversations: [{ id: 'chat-1', title: 'Trip to Kyoto', updatedAt: beforeMidnight }],
+          },
+        });
+      }
+      if (url === '/api/conversation/chat-new') {
+        return Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-new', title: 'New chat', updatedAt: beforeMidnight } },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+    await screen.findByText('Started yesterday.');
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Today' })).not.toBeInTheDocument();
+      const yesterdaySection = screen.getByRole('heading', { name: 'Yesterday' }).closest('section');
+      expect(within(yesterdaySection as HTMLElement).getByRole('link', { name: 'New chat' })).toBeInTheDocument();
+    });
+  });
+
   it('removes the unfinished reply when the stream reports an error', async () => {
     stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
@@ -565,6 +762,57 @@ describe('chat workspace', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
+  it('shows exact and estimated token usage for loaded messages', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/conversation')
+          return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: {
+              messages: [
+                { id: 'u1', role: 'user', content: 'Hi' },
+                {
+                  id: 'a1',
+                  role: 'assistant',
+                  content: 'Exact usage reply',
+                  usage: { inputTokens: 10, outputTokens: 5 },
+                },
+                {
+                  id: 'a2',
+                  role: 'assistant',
+                  content: 'Estimated usage reply',
+                  usage: { inputTokens: 8, outputTokens: 4, isEstimated: true },
+                },
+              ],
+            },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+
+    renderChat('/chats/chat-1');
+    expect(await screen.findByText('Exact usage reply')).toBeInTheDocument();
+    expect(await screen.findByText(/10 in.*5 out/)).toBeInTheDocument();
+   expect(await screen.findByText(/8 in.*4 out/)).toBeInTheDocument();
+  });
+
+  it('shows token usage received from the done SSE event', async () => {
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n' +
+        'event: done\ndata: {"messageId":"reply-3","text":"Streamed reply","toolsUsed":[],"usage":{"inputTokens":12,"outputTokens":6,"isEstimated":true}}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+    expect(await screen.findByText('Streamed reply')).toBeInTheDocument();
+    expect(await screen.findByText(/12 in.*6 out/)).toBeInTheDocument();
+    });
   function setScrollMetrics(
     element: HTMLElement,
     metrics: { scrollHeight: number; clientHeight: number; scrollTop: number },
@@ -826,6 +1074,255 @@ describe('chat workspace', () => {
     await user.click(screen.getByRole('link', { name: 'Team time zones' }));
     expect(await screen.findByText('Tokyo is 3 hours ahead.')).toBeInTheDocument();
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+  });
+
+  describe('voice input', () => {
+    afterEach(() => {
+      removeSpeechRecognition();
+      Reflect.deleteProperty(navigator, 'brave');
+    });
+
+    it('hides the mic button when SpeechRecognition is missing', async () => {
+      removeSpeechRecognition();
+      renderChat('/chats');
+      await screen.findByRole('textbox', { name: 'Message' });
+      expect(screen.queryByRole('button', { name: /voice input/i })).not.toBeInTheDocument();
+    });
+
+    it.each(['SpeechRecognition', 'webkitSpeechRecognition'] as const)(
+      'hides the mic button in Brave when %s is present',
+      async (apiName) => {
+        installFakeSpeechRecognition(apiName);
+        Object.defineProperty(navigator, 'brave', { configurable: true, value: {} });
+        renderChat('/chats');
+        await screen.findByRole('textbox', { name: 'Message' });
+        expect(screen.queryByRole('button', { name: /voice input/i })).not.toBeInTheDocument();
+      },
+    );
+
+    it('renders with webkitSpeechRecognition, appends dictation without auto-sending, and stops gracefully', async () => {
+      installFakeSpeechRecognition('webkitSpeechRecognition');
+      const user = userEvent.setup();
+      renderChat('/chats');
+
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Hello');
+
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+      expect(input).toHaveAttribute('readonly');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'Stop voice input' }));
+      expect(screen.getByRole('status')).toHaveTextContent('Processing…');
+      expect(rec.stop).toHaveBeenCalledOnce();
+      expect(rec.abort).not.toHaveBeenCalled();
+
+      act(() => {
+        rec.emitResult([{ isFinal: true, transcript: 'from my mic' }], 0);
+        rec.emitEnd();
+      });
+
+      expect(input).toHaveValue('Hello from my mic');
+      expect(input).not.toHaveAttribute('readonly');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+      expect(fetch).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+    });
+
+    it('shows voice errors in the alert banner and keeps them after end', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      renderChat('/chats');
+
+      await user.click(await screen.findByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+
+      act(() => {
+        rec.emitError('network');
+        rec.emitEnd();
+      });
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Speech recognition lost its connection. Check your network and try again.',
+      );
+      expect(screen.getByRole('button', { name: 'Start voice input' })).toBeEnabled();
+    });
+
+    it('aborts active dictation on chat switch, on unmount, and on form submit', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      const { unmount } = renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      // Abort on chat switch
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const switchRec = FakeSpeechRecognition.latest();
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      expect(switchRec.abort).toHaveBeenCalledOnce();
+
+      // Abort on form submit (e.g. programmatic submit)
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          return new Response(
+            'event: done\ndata: {"messageId":"reply-3","text":"Done","toolsUsed":[]}\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          );
+        }
+        return Response.json({ success: true, data: { messages: [] } });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const input = screen.getByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Draft');
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const submitRec = FakeSpeechRecognition.latest();
+      act(() => {
+        input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(submitRec.abort).toHaveBeenCalledOnce();
+      expect(await screen.findByText('Done')).toBeInTheDocument();
+
+      // Abort on unmount
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const unmountRec = FakeSpeechRecognition.latest();
+      unmount();
+      expect(unmountRec.abort).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('supports clicking mic, stopping with Enter, restoring focus with caret at end, and submitting with Enter', async () => {
+      installFakeSpeechRecognition();
+      const { sent } = stubConversation(
+        'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+        + 'event: done\ndata: {"messageId":"reply-4","text":"Got it.","toolsUsed":[]}\n\n',
+      );
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      const input = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+      expect(input).toHaveFocus();
+
+      // First Enter stops gracefully without submitting.
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('status')).toHaveTextContent('Processing…');
+      expect(rec.stop).toHaveBeenCalledOnce();
+      expect(rec.abort).not.toHaveBeenCalled();
+      expect(sent).toHaveLength(0);
+
+      // Second Enter while processing does nothing.
+      await user.keyboard('{Enter}');
+      expect(rec.stop).toHaveBeenCalledOnce();
+      expect(sent).toHaveLength(0);
+
+      // Recognizer finishes and appends text -> focus is in textarea with caret at end.
+      act(() => {
+        rec.emitResult([{ isFinal: true, transcript: 'Hello by voice' }], 0);
+        rec.emitEnd();
+      });
+      expect(input).toHaveValue('Hello by voice');
+      expect(input).toHaveFocus();
+      expect(input.selectionStart).toBe('Hello by voice'.length);
+      expect(input.selectionEnd).toBe('Hello by voice'.length);
+
+      // Next Enter submits the message.
+      await user.keyboard('{Enter}');
+      expect(await screen.findByText('Got it.')).toBeInTheDocument();
+      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1' }]);
+    });
+
+    it('does not pull focus back from the sidebar when a chat switch aborts dictation', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+
+      const otherChatLink = screen.getByRole('link', { name: 'Team time zones' });
+      await user.click(otherChatLink);
+
+      expect(rec.abort).toHaveBeenCalledOnce();
+      expect(otherChatLink).toHaveFocus();
+      expect(screen.getByRole('textbox', { name: 'Message' })).not.toHaveFocus();
+    });
+
+    it('discards pending interim on send and chat switch', async () => {
+      installFakeSpeechRecognition();
+      const sent: unknown[] = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          sent.push(JSON.parse(String(init.body)));
+          return new Response(
+            'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+            + 'event: done\ndata: {"messageId":"reply-5","text":"Okay","toolsUsed":[]}\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          );
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1') {
+          return Response.json({ success: true, data: { conversation: chats[0] } });
+        }
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+          });
+        }
+        return Response.json({ success: true, data: { messages: [] } });
+      }));
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      const input = screen.getByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Keep');
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec1 = FakeSpeechRecognition.latest();
+      act(() => {
+        rec1.emitResult([{ isFinal: false, transcript: 'discard on send' }], 0);
+        input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(rec1.abort).toHaveBeenCalledOnce();
+      expect(await screen.findByText('Okay')).toBeInTheDocument();
+      expect(sent).toEqual([{ content: 'Keep', conversationId: 'chat-1' }]);
+      expect(input).toHaveValue('');
+
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec2 = FakeSpeechRecognition.latest();
+      act(() => {
+        rec2.emitResult([{ isFinal: false, transcript: 'discard on switch' }], 0);
+      });
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      expect(rec2.abort).toHaveBeenCalledOnce();
+      expect(input).toHaveValue('');
+    });
+
+    it('aborts active dictation when clicking New chat while already on /chats without losing the draft', async () => {
+      installFakeSpeechRecognition();
+      const user = userEvent.setup();
+      renderChat('/chats');
+
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Keep draft');
+      await user.click(screen.getByRole('button', { name: 'Start voice input' }));
+      const rec = FakeSpeechRecognition.latest();
+      act(() => {
+        rec.emitResult([{ isFinal: false, transcript: 'discard on new chat' }], 0);
+      });
+
+      const newChatButton = screen.getByRole('button', { name: 'New chat' });
+      await user.click(newChatButton);
+
+      expect(rec.abort).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Start voice input' })).toBeInTheDocument();
+      expect(input).toHaveValue('Keep draft');
+      expect(input).not.toHaveAttribute('readonly');
+      expect(newChatButton).toHaveFocus();
+    });
   });
 });
 
