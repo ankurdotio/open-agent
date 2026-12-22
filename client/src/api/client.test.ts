@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { request, setAccessToken, setUnauthorizedHandler } from './client.ts';
+import { ApiError, request, requestStream, setAccessToken, setUnauthorizedHandler } from './client.ts';
 
 const success = <T>(data: T, status = 200) =>
   new Response(JSON.stringify({ success: true, message: 'ok', data }), {
@@ -83,5 +83,140 @@ describe('API client refresh handling', () => {
 
     const nextRequestHeaders = fetchMock.mock.calls[3]?.[1]?.headers as Headers;
     expect(nextRequestHeaders.get('Authorization')).toBeNull();
+  });
+});
+
+describe('API client non-JSON error handling', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    setAccessToken(null);
+    setUnauthorizedHandler(() => undefined);
+  });
+
+  it('throws ApiError with status for HTML 502 in request()', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response('<html>Bad Gateway</html>', {
+        status: 502,
+        statusText: 'Bad Gateway',
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    ));
+
+    await expect(request('/chats')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      message: 'Bad Gateway',
+    });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  });
+
+  it('throws ApiError with fallback message for empty 500 in request()', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response(null, { status: 500 }),
+    ));
+
+    await expect(request('/chats')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 500,
+      message: 'Request failed',
+    });
+  });
+
+  it('throws ApiError for invalid JSON on 200 OK in request()', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response('not-json', {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      }),
+    ));
+
+    const error = await request('/chats').catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 200,
+      message: 'Invalid server response',
+    });
+  });
+
+  it('preserves message and details for JSON error envelopes in request()', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        success: false,
+        message: 'Validation failed',
+        error: { code: 'BAD_REQUEST', details: [{ field: 'content', message: 'Required' }] },
+      }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    ));
+
+    await expect(request('/chats')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      message: 'Validation failed',
+      errors: [{ field: 'content', message: 'Required' }],
+    });
+  });
+
+  it('throws ApiError for HTML 502 on initial requestStream() response', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response('<html>Bad Gateway</html>', {
+        status: 502,
+        statusText: 'Bad Gateway',
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    ));
+
+    await expect(requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }))
+      .rejects.toMatchObject({
+        name: 'ApiError',
+        status: 502,
+        message: 'Bad Gateway',
+      });
+  });
+
+  it('throws ApiError for empty 500 on initial requestStream() response', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response(null, { status: 500 }),
+    ));
+
+    await expect(requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }))
+      .rejects.toMatchObject({
+        name: 'ApiError',
+        status: 500,
+        message: 'Request failed',
+      });
+  });
+
+  it('throws ApiError for HTML 502 on retried requestStream() response after 401', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(failure(401))
+      .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+      .mockResolvedValueOnce(new Response('<html>Bad Gateway</html>', {
+        status: 502,
+        statusText: 'Bad Gateway',
+        headers: { 'Content-Type': 'text/html' },
+      })));
+
+    await expect(requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }))
+      .rejects.toMatchObject({
+        name: 'ApiError',
+        status: 502,
+        message: 'Bad Gateway',
+      });
+  });
+
+  it('throws ApiError for empty 500 on retried requestStream() response after 401', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(failure(401))
+      .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+      .mockResolvedValueOnce(new Response(null, { status: 500 })));
+
+    await expect(requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }))
+      .rejects.toMatchObject({
+        name: 'ApiError',
+        status: 500,
+        message: 'Request failed',
+      });
   });
 });

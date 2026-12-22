@@ -30,6 +30,23 @@ export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
 }
 
+async function readJsonPayload<T>(response: Response): Promise<ApiEnvelope<T> | null> {
+  try {
+    return await response.json() as ApiEnvelope<T>;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+async function throwApiError(response: Response): Promise<never> {
+  const payload = await readJsonPayload<unknown>(response);
+  if (payload && !payload.success) {
+    throw new ApiError(payload.message, response.status, payload.error.details);
+  }
+  throw new ApiError(response.statusText || 'Request failed', response.status);
+}
+
 async function refreshAccessToken(): Promise<string | null> {
   if (!refreshRequest) {
     refreshRequest = fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
@@ -75,11 +92,10 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
-  const payload = await response.json() as ApiEnvelope<T>;
-  if (!response.ok || !payload.success) {
-    if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
-    throw new ApiError(response.statusText || 'Request failed', response.status);
-  }
+  if (!response.ok) await throwApiError(response);
+  const payload = await readJsonPayload<T>(response);
+  if (!payload) throw new ApiError('Invalid server response', response.status);
+  if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
   return payload.data;
 }
 
@@ -105,21 +121,13 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
       accessToken = null;
       onUnauthorized();
     }
-    if (!retried.ok) {
-      const payload = await retried.json() as ApiEnvelope<unknown>;
-      if (!payload.success) throw new ApiError(payload.message, retried.status, payload.error.details);
-      throw new ApiError(retried.statusText || 'Request failed', retried.status);
-    }
+    if (!retried.ok) await throwApiError(retried);
     return retried;
   }
   if (response.status === 401) {
     accessToken = null;
     onUnauthorized();
   }
-  if (!response.ok) {
-    const payload = await response.json() as ApiEnvelope<unknown>;
-    if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
-    throw new ApiError(response.statusText || 'Request failed', response.status);
-  }
+  if (!response.ok) await throwApiError(response);
   return response;
 }
