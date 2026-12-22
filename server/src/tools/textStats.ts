@@ -19,8 +19,7 @@ export function calculateTextStats(text: string) {
   }
 
   const words = normalized
-    .trim()
-    .split(/\s+/)
+    .trim().split(/\s+/)
     .filter(Boolean).length;
 
   const characters = normalized.length;
