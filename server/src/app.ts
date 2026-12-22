@@ -17,6 +17,8 @@ import { createChatRouter } from './routes/chat.routes.js';
 import { createToolRouter } from './routes/tool.routes.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
 import { tools } from './agent/toolRegistry.js';
+import { SharedChatController } from './controller/sharedChat.controller.js';
+import { createSharedChatRouter } from './routes/sharedChat.routes.js';
 
 /** Builds a value on first use, so the server starts before any LLM is needed. */
 function lazy<T>(create: () => T): () => T {
@@ -40,6 +42,7 @@ export function createApp(deps: {
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
+  app.use('/api/shared', createSharedChatRouter(new SharedChatController()));
   app.get('/api/health', (_req, res) => {
     if (mongoose.connection.readyState !== mongoose.STATES.connected) {
       return sendError(res, 503, 'DATABASE_UNAVAILABLE', 'Service is temporarily unavailable');
