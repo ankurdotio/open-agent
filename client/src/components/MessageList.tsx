@@ -126,65 +126,51 @@ function ToolStepsPanel({ steps }: { steps: DisplayStep[] }) {
   const running = steps.some((step) => step.status === 'started');
   const noun = steps.length === 1 ? 'tool' : 'tools';
   return (
-    <div
-      className={`mb-4 overflow-hidden rounded-card border transition-colors duration-200 ${
-        open
-          ? 'border-hover bg-surface'
-          : 'border-transparent bg-transparent hover:border-hover hover:bg-surface/60'
-      }`}
-    >
+    <div className="mb-4">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="group flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm font-medium text-muted transition-colors hover:text-text"
+        className={`-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-hover/50 ${
+          open ? 'text-text' : 'text-muted hover:text-text'
+        }`}
       >
-        <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft">
-          {running ? <Spinner /> : <Icon name="check" className="size-3.5 text-accent" />}
-        </span>
+        {running ? <Spinner /> : <Icon name="check" className="size-4 text-accent" />}
         <span>{running ? `Using ${steps.length} ${noun}` : `Used ${steps.length} ${noun}`}</span>
-        <span
-          aria-hidden="true"
-          className="ml-auto flex items-center gap-1 text-xs font-medium text-muted transition-colors group-hover:text-text"
-        >
-          {open ? 'Hide' : 'Show'}
-          <Icon
-            name="chevron-down"
-            className={`size-4 transition-transform duration-300 ease-out ${open ? 'rotate-180' : ''}`}
-          />
-        </span>
+        <Icon
+          name="chevron-down"
+          className={`ml-auto size-4 text-muted transition-transform duration-300 ease-out ${open ? 'rotate-180' : ''}`}
+        />
       </button>
       {open && (
-        <ol id={panelId} className="tool-steps-panel space-y-1 border-t border-hover px-2 pb-2 pt-2">
-          {steps.map((step, index) => (
-            <li
-              key={step.key}
-              className="flex items-start gap-3 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover/50"
-            >
-              <span
-                aria-hidden={step.status === 'started' ? undefined : true}
-                className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-field text-[11px] font-medium text-muted"
-              >
-                {step.status === 'started' ? (
+        <ol
+          id={panelId}
+          className="tool-steps-panel ml-2 mt-1 space-y-2.5 border-l border-hover pb-1 pl-4 pr-1"
+        >
+          {steps.map((step) => (
+            <li key={step.key} className="relative">
+              {step.status === 'started' ? (
+                <span className="absolute -left-6 top-1 flex size-4 items-center justify-center bg-background">
                   <Spinner label={`${toolLabel(step.name)} running`} />
-                ) : (
-                  index + 1
-                )}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-text">{toolLabel(step.name)}</span>
-                  {step.status === 'started' && (
-                    <span className="text-[11px] font-medium text-accent">Running</span>
-                  )}
                 </span>
-                {step.input && (
-                  <code className="mt-1 inline-block max-w-full break-words rounded-md bg-field px-2 py-0.5 font-mono text-[11px] leading-5 text-muted">
-                    {step.input}
-                  </code>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-5 top-2 size-2 rounded-full bg-accent ring-4 ring-background"
+                />
+              )}
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-sm font-medium leading-6 text-text">{toolLabel(step.name)}</span>
+                {step.status === 'started' && (
+                  <span className="text-[11px] font-medium text-accent">Running</span>
                 )}
-              </span>
+              </div>
+              {step.input && (
+                <p className="mt-0.5 break-words font-mono text-[11px] leading-5 text-muted">
+                  {step.input}
+                </p>
+              )}
             </li>
           ))}
         </ol>
