@@ -126,36 +126,68 @@ function ToolStepsPanel({ steps }: { steps: DisplayStep[] }) {
   const running = steps.some((step) => step.status === 'started');
   const noun = steps.length === 1 ? 'tool' : 'tools';
   return (
-    <div className="mb-4">
+    <div
+      className={`mb-4 overflow-hidden rounded-card border transition-colors duration-200 ${
+        open
+          ? 'border-hover bg-surface'
+          : 'border-transparent bg-transparent hover:border-hover hover:bg-surface/60'
+      }`}
+    >
       <button
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2 rounded-card px-3 py-2 text-left text-sm font-medium text-muted transition-colors hover:bg-hover"
+        className="group flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm font-medium text-muted transition-colors hover:text-text"
       >
-        {running ? <Spinner /> : <Icon name="check" className="size-4 text-accent" />}
+        <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft">
+          {running ? <Spinner /> : <Icon name="check" className="size-3.5 text-accent" />}
+        </span>
         <span>{running ? `Using ${steps.length} ${noun}` : `Used ${steps.length} ${noun}`}</span>
-        <Icon name="chevron-down" className={`ml-auto size-4 transition-transform duration-300 ease-out ${open ? 'rotate-180' : ''}`} />
+        <span
+          aria-hidden="true"
+          className="ml-auto flex items-center gap-1 text-xs font-medium text-muted transition-colors group-hover:text-text"
+        >
+          {open ? 'Hide' : 'Show'}
+          <Icon
+            name="chevron-down"
+            className={`size-4 transition-transform duration-300 ease-out ${open ? 'rotate-180' : ''}`}
+          />
+        </span>
       </button>
       {open && (
-        <ul id={panelId} className="tool-steps-panel space-y-2 px-3 pb-3 pt-1">
-          {steps.map((step) => (
-            <li key={step.key} className="flex items-start gap-2 text-sm">
-              {step.status === 'started' ? (
-                <span className="mt-0.5"><Spinner label={`${toolLabel(step.name)} running`} /></span>
-              ) : (
-                <span aria-hidden="true" className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-accent">
-                  <Icon name="check" className="size-3.5" />
+        <ol id={panelId} className="tool-steps-panel space-y-1 border-t border-hover px-2 pb-2 pt-2">
+          {steps.map((step, index) => (
+            <li
+              key={step.key}
+              className="flex items-start gap-3 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover/50"
+            >
+              <span
+                aria-hidden={step.status === 'started' ? undefined : true}
+                className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-field text-[11px] font-medium text-muted"
+              >
+                {step.status === 'started' ? (
+                  <Spinner label={`${toolLabel(step.name)} running`} />
+                ) : (
+                  index + 1
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-text">{toolLabel(step.name)}</span>
+                  {step.status === 'started' && (
+                    <span className="text-[11px] font-medium text-accent">Running</span>
+                  )}
                 </span>
-              )}
-              <span className="min-w-0">
-                <span className="font-medium text-text">{toolLabel(step.name)}</span>
-                {step.input && <span className="block break-words text-xs text-muted">{step.input}</span>}
+                {step.input && (
+                  <code className="mt-1 inline-block max-w-full break-words rounded-md bg-field px-2 py-0.5 font-mono text-[11px] leading-5 text-muted">
+                    {step.input}
+                  </code>
+                )}
               </span>
             </li>
           ))}
-        </ul>
+        </ol>
       )}
     </div>
   );
