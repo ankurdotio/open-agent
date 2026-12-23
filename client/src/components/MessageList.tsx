@@ -4,11 +4,20 @@ import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge } from './ToolBadge.tsx';
 import { AvailableTools } from './AvailableTools.tsx';
+import { endsWithYesNoQuestion } from '../utils/endsWithYesNoQuestion.ts';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
 type ActiveTool = { name: string; status: 'started' | 'finished' };
-type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
+export type FollowUps = { messageId: string; suggestions: string[] };
+type Props = {
+  messages: Message[];
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onSuggestion: (text: string) => void;
+  followUps?: FollowUps | null;
+  onFollowUp?: (text: string) => void;
+};
 
 const suggestions = [
   'What time is it in Tokyo right now?',
@@ -17,7 +26,15 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({ messages, busy, activeTools, onSuggestion, followUps, onFollowUp }: Props) {
+  const latest = messages.at(-1);
+  const latestIsAnswer = latest?.role === 'assistant' && latest.id !== 'assistant-pending';
+  // Offer a quick "Yes" when the latest answer ends with a question like "Would you like me to…?".
+  const offersYes = Boolean(onFollowUp) && latestIsAnswer && endsWithYesNoQuestion(latest.content);
+  const followUpSuggestions = followUps && latest?.id === followUps.messageId ? followUps.suggestions : [];
+  const replies = offersYes
+    ? followUpSuggestions.filter((text) => text.toLowerCase() !== 'yes')
+    : followUpSuggestions;
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -43,13 +60,33 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
           {message.content}
         </article>
       ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
+        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools}
+          onYes={offersYes && message.id === latest?.id ? () => onFollowUp?.('Yes') : undefined} />
+      ))}
+      {onFollowUp && replies.length > 0 && (
+        <FollowUpChips suggestions={replies} disabled={busy} onPick={onFollowUp} />
+      )}
+    </div>
+  );
+}
+
+/** Shows suggested next questions under the latest answer; picking one sends it. */
+function FollowUpChips({ suggestions, disabled, onPick }: { suggestions: string[]; disabled: boolean; onPick: (text: string) => void }) {
+  return (
+    <div role="group" aria-label="Suggested replies" className="-mt-6 flex flex-wrap gap-2">
+      {suggestions.map((text) => (
+        <button key={text} type="button" disabled={disabled} onClick={() => onPick(text)}
+          className="rounded-full bg-surface px-4 py-2 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50">
+          {text}
+        </button>
       ))}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+type AssistantMessageProps = { message: Message; busy: boolean; activeTools: ActiveTool[]; onYes?: () => void };
+
+function AssistantMessage({ message, busy, activeTools, onYes }: AssistantMessageProps) {
   const pending = message.id === 'assistant-pending';
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
@@ -74,6 +111,15 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           >
             {message.content}
           </ReactMarkdown>
+        </div>
+      )}
+      {onYes && (
+        <div className="mt-4 flex justify-end">
+          <button type="button" disabled={busy} onClick={onYes}
+            className="inline-flex items-center gap-2 rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50">
+            <Icon name="reply" className="size-4 text-muted" />
+            Yes
+          </button>
         </div>
       )}
       {!pending && message.content && (

@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { buildAgent } from './agent/agent.js';
+import { buildFollowUpAgent } from './agent/followUpAgent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
@@ -28,6 +29,7 @@ function lazy<T>(create: () => T): () => T {
 export function createApp(deps: {
   buildAgent?: typeof buildAgent;
   buildTitleAgent?: typeof buildTitleAgent;
+  buildFollowUpAgent?: typeof buildFollowUpAgent;
   authController?: AuthController;
 } = {}) {
   const app = express();
@@ -36,12 +38,13 @@ export function createApp(deps: {
   const getAgent = (disabledTools: readonly string[]) =>
     disabledTools.length ? buildReplyAgent(undefined, disabledTools) : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
+  const getFollowUpAgent = lazy(() => (deps.buildFollowUpAgent ?? buildFollowUpAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
-  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
+  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getFollowUpAgent)));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.get('/api/health', (_req, res) => {
     if (mongoose.connection.readyState !== mongoose.STATES.connected) {

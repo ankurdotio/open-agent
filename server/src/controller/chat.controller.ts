@@ -6,6 +6,8 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
+import { generateFollowUps } from '../agent/followUpAgent.js';
+import type { FollowUpAgent } from '../agent/followUpAgent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
@@ -16,8 +18,10 @@ import { startSsePing, writeSseEvent } from '../utils/sse.js';
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[]) => Agent;
 type TitleAgentGetter = () => TitleAgent;
+type FollowUpAgentGetter = () => FollowUpAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
+const FOLLOW_UP_TIMEOUT_MS = 8_000;
 
 function isOpen(res: Response): boolean {
   return !res.destroyed && !res.writableEnded;
@@ -28,6 +32,7 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
+    private readonly getFollowUpAgent: FollowUpAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
   ) {}
@@ -100,6 +105,8 @@ export class ChatController {
     }));
     // Generate the conversation title after the first successful assistant reply.
     let titleTask: Promise<string | undefined> | undefined;
+    // Suggest follow-up questions after the answer is sent; they never delay or break the reply.
+    let suggestionsTask: Promise<void> | undefined;
 
     res.status(200).set({
       'Content-Type': 'text/event-stream',
@@ -130,12 +137,18 @@ export class ChatController {
           if (chat.title === DEFAULT_CHAT_TITLE) {
             titleTask = this.nameConversation(chatId, event.text);
           }
+          const messageId = assistantMessage._id.toString();
           writeSseEvent(res, {
             type: 'done',
-            messageId: assistantMessage._id.toString(),
+            messageId,
             text: event.text,
             toolsUsed: event.toolsUsed,
             ...(event.usage ? { usage: event.usage } : {}),
+          });
+          suggestionsTask = this.suggestFollowUps(content, event.text, abortController.signal).then((suggestions) => {
+            if (suggestions && isOpen(res)) {
+              writeSseEvent(res, { type: 'suggestions', conversationId: chatId, messageId, suggestions });
+            }
           });
           break;
         }
@@ -152,6 +165,7 @@ export class ChatController {
     } finally {
       const title = await titleTask;
       if (title && isOpen(res)) writeSseEvent(res, { type: 'title', conversationId: chatId, title });
+      await suggestionsTask;
       stopPing();
       res.off('close', onClose);
       if (isOpen(res)) res.end();
@@ -163,6 +177,17 @@ export class ChatController {
     const chat = await this.chats.findByIdForUser(conversationId, userId);
     if (!chat) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     return chat;
+  }
+
+  /** Returns follow-up questions for a finished answer, or undefined on failure or timeout; never rejects. */
+  private async suggestFollowUps(question: string, answer: string, signal: AbortSignal): Promise<string[] | undefined> {
+    try {
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(FOLLOW_UP_TIMEOUT_MS)]);
+      return await generateFollowUps(this.getFollowUpAgent(), question, answer, timeout);
+    } catch (error) {
+      if (!signal.aborted) console.warn('Follow-up suggestions failed; sending none.', error);
+      return undefined;
+    }
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */

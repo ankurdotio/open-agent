@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIMessage } from '@langchain/core/messages';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { buildAgent } from './agent/agent.js';
+import { buildFollowUpAgent } from './agent/followUpAgent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { createApp } from './app.js';
 import { ChatModel } from './models/chat.model.js';
@@ -13,11 +14,15 @@ import { ScriptedModel } from './test/scriptedModel.js';
 
 let mongo: MongoMemoryServer;
 
+/** A follow-up agent with no scripted replies, so tests never reach a real model and send no suggestions. */
+const noFollowUps = () => buildFollowUpAgent(new ScriptedModel([]));
+
 /** Creates an app whose reply and title agents return scripted messages. */
 function scriptedApp(replies: AIMessage[], titles: AIMessage[] = []) {
   return createApp({
     buildAgent: (_model, disabledTools) => buildAgent(new ScriptedModel(replies), disabledTools),
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
+    buildFollowUpAgent: noFollowUps,
   });
 }
 
@@ -40,6 +45,11 @@ describe('conversation API', () => {
     await mongoose.connect(mongo.getUri());
   });
 
+  beforeEach(() => {
+    // Most tests use a follow-up agent that fails on purpose; keep its warning out of the test output.
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
   afterEach(async () => {
     vi.restoreAllMocks();
     await Promise.all([ChatModel.deleteMany({}), MessageModel.deleteMany({}), UserModel.deleteMany({})]);
@@ -58,6 +68,7 @@ describe('conversation API', () => {
         return buildAgent(new ScriptedModel(Array.from({ length: 4 }, () => new AIMessage('Hello'))), disabledTools);
       },
       buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Greeting'), new AIMessage('Another')])),
+      buildFollowUpAgent: noFollowUps,
     });
     const token = await register(app, 'tool-settings@example.com');
     const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
@@ -109,6 +120,7 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('The answer is 42.')])),
       buildTitleAgent: () => buildTitleAgent(titleModel),
+      buildFollowUpAgent: noFollowUps,
     });
     const token = await register(app, 'stream@example.com');
     const response = await request(app)
@@ -154,6 +166,7 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: () => buildAgent(replyModel),
       buildTitleAgent: () => buildTitleAgent(titleModel),
+      buildFollowUpAgent: noFollowUps,
     });
 
     const token = await register(app, 'retry-title@example.com');
@@ -189,6 +202,51 @@ describe('conversation API', () => {
         }),
       ]),
     );
+  });
+
+  it('sends follow-up suggestions with the conversation and message ids after the done event', async () => {
+    const followUpModel = new ScriptedModel([new AIMessage('1. Why 42?\n2. Who asked first?\n3. Is it a joke?\n4. One more?')]);
+    const followUpSpy = vi.spyOn(followUpModel, '_generate');
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('The answer is 42.')])),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Answer')])),
+      buildFollowUpAgent: () => buildFollowUpAgent(followUpModel),
+    });
+    const token = await register(app, 'follow-up@example.com');
+    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the answer?' });
+    const chatId = conversationIdFrom(response.text);
+    const assistant = await MessageModel.findOne({ chatId, role: 'assistant' }).lean();
+    const messageId = String(assistant?._id);
+
+    expect(response.text).toContain(
+      `event: suggestions\ndata: {"conversationId":"${chatId}","messageId":"${messageId}",`
+      + '"suggestions":["Why 42?","Who asked first?","Is it a joke?"]}',
+    );
+    expect(response.text.indexOf('event: done')).toBeLessThan(response.text.indexOf('event: suggestions'));
+    expect(followUpSpy.mock.calls[0][0].at(-1)?.content).toBe('User: What is the answer?\nAssistant: The answer is 42.');
+    expect(Object.keys(assistant ?? {})).not.toContain('suggestions');
+  });
+
+  it('still finishes the reply without suggestions when the follow-up agent gives bad output or fails', async () => {
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('First.'), new AIMessage('Second.')])),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Title')])),
+      buildFollowUpAgent: () => buildFollowUpAgent(new ScriptedModel([new AIMessage('Sure, happy to help!')])),
+    });
+    const token = await register(app, 'follow-up-fail@example.com');
+    const badOutput = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello' });
+    const failure = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Again', conversationId: conversationIdFrom(badOutput.text) });
+
+    for (const response of [badOutput, failure]) {
+      expect(response.status).toBe(200);
+      expect(response.text).toContain('event: done');
+      expect(response.text).not.toContain('event: suggestions');
+      expect(response.text).not.toContain('event: error');
+    }
+    expect(console.warn).toHaveBeenCalledTimes(2);
   });
 
   it('continues an existing conversation without creating or renaming one', async () => {
@@ -288,6 +346,7 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('Here is your answer.')])),
       buildTitleAgent: () => buildTitleAgent(titleModel),
+      buildFollowUpAgent: noFollowUps,
     });
 
     const token = await register(app, 'delayed-title@example.com');
