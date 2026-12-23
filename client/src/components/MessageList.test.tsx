@@ -187,6 +187,7 @@ describe('MessageList tool steps', () => {
     expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
     expect(screen.getByText('Get current weather')).toBeInTheDocument();
     expect(screen.getByText('place: Pune')).toBeInTheDocument();
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toHaveClass('tool-steps-panel');
   });
 
   it('toggles the tool steps panel with the keyboard', async () => {

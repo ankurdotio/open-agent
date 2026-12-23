@@ -136,10 +136,10 @@ function ToolStepsPanel({ steps }: { steps: DisplayStep[] }) {
       >
         {running ? <Spinner /> : <Icon name="check" className="size-4 text-accent" />}
         <span>{running ? `Using ${steps.length} ${noun}` : `Used ${steps.length} ${noun}`}</span>
-        <Icon name="chevron-down" className={`ml-auto size-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <Icon name="chevron-down" className={`ml-auto size-4 transition-transform duration-300 ease-out ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <ul id={panelId} className="space-y-2 px-3 pb-3 pt-1">
+        <ul id={panelId} className="tool-steps-panel space-y-2 px-3 pb-3 pt-1">
           {steps.map((step) => (
             <li key={step.key} className="flex items-start gap-2 text-sm">
               {step.status === 'started' ? (
