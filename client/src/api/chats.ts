@@ -51,3 +51,20 @@ export function streamMessage(content: string, conversationId?: string, disabled
     }),
   });
 }
+
+/** Sends bounded in-memory history for a temporary reply. */
+export function streamTemporaryMessage(messages: Pick<Message, 'role' | 'content'>[], signal?: AbortSignal): Promise<Response> {
+  const recent: Pick<Message, 'role' | 'content'>[] = [];
+  let length = 0;
+  for (const message of messages.slice(-20).reverse()) {
+    const content = message.content.slice(0, 4000);
+    if (!content.trim() || length + content.length > 24_000) break;
+    recent.unshift({ role: message.role, content });
+    length += content.length;
+  }
+  return requestStream('/conversation/temporary', {
+    method: 'POST',
+    body: JSON.stringify({ messages: recent }),
+    signal,
+  });
+}

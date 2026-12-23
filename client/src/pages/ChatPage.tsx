@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
+import { getChat, listChats, listMessages, renameChat, streamMessage, streamTemporaryMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -37,6 +37,10 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
+  const [temporary, setTemporary] = useState(false);
+  const temporaryMode = useRef(false);
+  temporaryMode.current = temporary;
+  const temporaryRequest = useRef<AbortController | null>(null);
   const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
@@ -58,8 +62,19 @@ export function ChatPage() {
 
   useEffect(() => {
     currentChatId.current = chatId;
-    if (chatId) setNewChatDisabledTools([]);
+    if (chatId) {
+      if (temporaryMode.current) setPrompt('');
+      setNewChatDisabledTools([]);
+      setTemporary(false);
+      if (temporaryRequest.current) {
+        temporaryRequest.current.abort();
+        temporaryRequest.current = null;
+        setBusy(false);
+      }
+    }
   }, [chatId]);
+
+  useEffect(() => () => { temporaryRequest.current?.abort(); }, []);
 
   useEffect(() => {
     listChats().then(setChats)
@@ -119,6 +134,14 @@ export function ChatPage() {
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
     abortVoice();
+    if (temporary) setPrompt('');
+    if (temporaryRequest.current) {
+      temporaryRequest.current.abort();
+      temporaryRequest.current = null;
+      setBusy(false);
+    }
+    setTemporary(false);
+    setMessages([]);
     setError('');
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
@@ -160,6 +183,12 @@ export function ChatPage() {
     event.preventDefault();
     const content = prompt.trim();
     if (!content || busy || savingTools) return;
+    if (temporary && content.length > 4000) {
+      setError('Message must be at most 4000 characters.');
+      return;
+    }
+    const temporaryController = temporary ? new AbortController() : null;
+    if (temporaryController) temporaryRequest.current = temporaryController;
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
     let responseChatId = chatId;
@@ -174,13 +203,17 @@ export function ChatPage() {
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
-      const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
+      const response = temporaryController
+        ? await streamTemporaryMessage([...messages, { role: 'user', content }], temporaryController.signal)
+        : await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
+        if (temporaryController?.signal.aborted) break;
         applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools);
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
       }
     } catch (reason) {
+      if (temporaryController?.signal.aborted) return;
       const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
         || (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
@@ -188,7 +221,10 @@ export function ChatPage() {
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
     } finally {
-      setBusy(false);
+      if (!temporaryController || temporaryRequest.current === temporaryController) {
+        temporaryRequest.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -285,7 +321,8 @@ export function ChatPage() {
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
+        <AppHeader title={temporary ? 'Temporary chat' : title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar}
+          messages={temporary ? [] : messages} busy={busy} />
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -306,10 +343,20 @@ export function ChatPage() {
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
           {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
-          <div className="mx-auto mb-2 max-w-3xl">
+          {!chatId && <div className="mx-auto mb-2 max-w-3xl">
+            {!messages.length && <button type="button" aria-pressed={temporary} disabled={busy}
+              onClick={() => { setTemporary(!temporary); setError(''); }}
+              className="rounded-full bg-surface px-4 py-2 text-sm text-text hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent">
+              Temporary chat {temporary ? 'on' : 'off'}
+            </button>}
+          </div>}
+          {temporary && <p role="status" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-muted">
+            Temporary chat, not saved. Messages are discarded when you leave or reload.
+          </p>}
+          {!temporary && <div className="mx-auto mb-2 max-w-3xl">
             <ChatToolsMenu key={chatId ?? 'new'} disabledTools={disabledTools} busy={busy}
               onLoad={loadChatTools} onChange={changeChatTools} />
-          </div>
+          </div>}
           <MessageInput value={prompt} busy={busy || savingTools} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>

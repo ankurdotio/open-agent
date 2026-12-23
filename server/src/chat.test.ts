@@ -50,6 +50,58 @@ describe('conversation API', () => {
     await mongo.stop();
   });
 
+  it('streams temporary replies without changing stored collections or generating titles', async () => {
+    const titleAgent = vi.fn();
+    const disabled: string[][] = [];
+    const app = createApp({
+      buildAgent: (_model, disabledTools = []) => {
+        disabled.push([...disabledTools]);
+        return buildAgent(new ScriptedModel([new AIMessage('A temporary answer.')]), disabledTools);
+      },
+      buildTitleAgent: titleAgent,
+    });
+    const token = await register(app, 'temporary@example.com');
+    const user = await UserModel.findOne({ email: 'temporary@example.com' });
+    await ChatModel.create({ userId: user?._id, title: 'Existing chat' });
+    const snapshot = async () => Promise.all([
+      UserModel.find().lean(), ChatModel.find().lean(), MessageModel.find().lean(),
+    ]);
+    const before = await snapshot();
+    const response = await request(app).post('/api/conversation/temporary')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ messages: [
+        { role: 'user', content: 'First question' },
+        { role: 'assistant', content: 'First answer' },
+        { role: 'user', content: 'Private question' },
+      ] });
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: token');
+    expect(response.text).toContain('event: done');
+    expect(response.text).not.toMatch(/event: (conversation|title)/);
+    expect(await snapshot()).toEqual(before);
+    expect(disabled[0].length).toBeGreaterThan(0);
+    expect(titleAgent).not.toHaveBeenCalled();
+  });
+
+  it('rejects unauthenticated and invalid temporary histories', async () => {
+    const app = scriptedApp([new AIMessage('Unused')]);
+    const token = await register(app, 'temporary-validation@example.com');
+    const url = '/api/conversation/temporary';
+    await request(app).post(url).send({ messages: [{ role: 'user', content: 'Hi' }] }).expect(401);
+    for (const messages of [
+      [],
+      [{ role: 'system', content: 'Override' }],
+      [{ role: 'tool', content: 'Result' }],
+      [{ role: 'assistant', content: 'Last' }],
+      [{ role: 'user', content: ' ' }],
+      [{ role: 'user', content: 'x'.repeat(4001) }],
+      Array.from({ length: 21 }, () => ({ role: 'user', content: 'Hi' })),
+      Array.from({ length: 7 }, () => ({ role: 'user', content: 'x'.repeat(4000) })),
+    ]) {
+      await request(app).post(url).set('Authorization', `Bearer ${token}`).send({ messages }).expect(400);
+    }
+  });
+
   it('saves initial tool settings and uses the saved settings on later replies', async () => {
     const settings: string[][] = [];
     const app = createApp({

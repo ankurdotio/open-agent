@@ -1,4 +1,5 @@
 import type { RequestHandler, Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
@@ -6,6 +7,7 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
+import { tools } from '../agent/toolRegistry.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
@@ -67,6 +69,39 @@ export class ChatController {
     await this.findOwned(conversationId, req.userId!);
     const messages = await this.messages.listByChat(conversationId);
     sendSuccess(res, 200, 'Messages retrieved', { messages });
+  };
+
+  /** Streams a temporary reply without accessing chat or message storage. */
+  temporary: RequestHandler = async (req, res) => {
+    const { messages } = matchedData<{ messages: Array<{ role: 'user' | 'assistant'; content: string }> }>(req);
+    const history = messages.map(({ role, content }) => ({ role, content }));
+    // Temporary replies cannot invoke tools that might persist data.
+    const agent = this.getAgent(tools.map((tool) => tool.name));
+    res.status(200).set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    const abortController = new AbortController();
+    const onClose = () => { if (!res.writableEnded) abortController.abort(); };
+    res.on('close', onClose);
+    const stopPing = startSsePing(res);
+    try {
+      for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+        writeSseEvent(res, event.type === 'done' ? { ...event, messageId: randomUUID() } : event);
+      }
+    } catch {
+      // Provider errors may contain the temporary prompt, so never log them.
+      if (!abortController.signal.aborted && isOpen(res)) {
+        writeSseEvent(res, { type: 'error', message: "The assistant couldn't reply. Please try again." });
+      }
+    } finally {
+      stopPing();
+      res.off('close', onClose);
+      if (isOpen(res)) res.end();
+    }
   };
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */

@@ -95,6 +95,65 @@ describe('chat workspace', () => {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
+  it('keeps temporary history in memory and discards it on New chat', async () => {
+    const histories: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/temporary') {
+        histories.push(JSON.parse(String(init?.body)));
+        return new Response('event: done\ndata: {"messageId":"reply","text":"Private answer","toolsUsed":[]}\n\n');
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await user.click(screen.getByRole('button', { name: 'Temporary chat off' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Temporary chat, not saved');
+    const input = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(input, 'Private question');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Private answer');
+    await user.type(input, 'Follow-up');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(histories).toHaveLength(2));
+    expect(histories[1]).toEqual({ messages: [
+      { role: 'user', content: 'Private question' },
+      { role: 'assistant', content: 'Private answer' },
+      { role: 'user', content: 'Follow-up' },
+    ] });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled());
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByText('Private question')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Temporary chat off' })).toBeInTheDocument();
+  });
+
+  it('discards a temporary conversation and draft when opening a saved chat', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      if (url === '/api/conversation/temporary') {
+        return new Response('event: done\ndata: {"messageId":"reply","text":"Private answer","toolsUsed":[]}\n\n');
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await user.click(screen.getByRole('button', { name: 'Temporary chat off' }));
+    const input = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(input, 'Private question');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Private answer');
+    await user.type(input, 'Private draft');
+    await user.click(await screen.findByRole('link', { name: 'Trip to Kyoto' }));
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(screen.queryByText('Private question')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.getByRole('button', { name: 'Temporary chat off' })).toBeInTheDocument();
+  });
+
   it('sends selected tools with the first message of a new chat', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/tools') return Response.json({
