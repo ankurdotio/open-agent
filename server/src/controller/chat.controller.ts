@@ -1,3 +1,4 @@
+
 import type { RequestHandler, Response } from 'express';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
@@ -47,17 +48,41 @@ export class ChatController {
 
   /** Renames a conversation owned by the signed-in user. */
   rename: RequestHandler = async (req, res) => {
-    const { conversationId, title } = matchedData<{ conversationId: string; title: string }>(req);
-    const conversation = await this.chats.updateTitleForUser(conversationId, req.userId!, title);
-    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    const { conversationId, title } = matchedData<{
+      conversationId: string;
+      title: string;
+    }>(req);
+
+    const conversation = await this.chats.updateTitleForUser(
+      conversationId,
+      req.userId!,
+      title,
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
   /** Replaces the tool settings for a conversation owned by the caller. */
   updateTools: RequestHandler = async (req, res) => {
-    const { conversationId, disabledTools } = matchedData<{ conversationId: string; disabledTools: string[] }>(req);
-    const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
-    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    const { conversationId, disabledTools } = matchedData<{
+      conversationId: string;
+      disabledTools: string[];
+    }>(req);
+
+    const conversation = await this.chats.updateToolsForUser(
+      conversationId,
+      req.userId!,
+      disabledTools,
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
   };
 
@@ -76,18 +101,34 @@ export class ChatController {
       conversationId?: string;
       disabledTools?: string[];
     }>(req);
+
     const userId = req.userId!;
+
     if (conversationId && initialTools !== undefined) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Update existing chat tools using the tools endpoint');
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Update existing chat tools using the tools endpoint',
+      );
     }
-    const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
+
+    const existing = conversationId
+      ? await this.findOwned(conversationId, userId)
+      : undefined;
+
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
+
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools);
     const chat = existing ?? await this.chats.create(userId, disabledTools);
     const chatId = chat._id.toString();
 
-    await this.messages.create({ chatId, userId, role: 'user', content });
+    await this.messages.create({
+      chatId,
+      userId,
+      role: 'user',
+      content,
+    });
 
     // Update chat activity as soon as the user's message is saved.
     await this.chats.touch(chatId);
@@ -98,6 +139,7 @@ export class ChatController {
       role: message.role,
       content: message.content,
     }));
+
     // Generate the conversation title after the first successful assistant reply.
     let titleTask: Promise<string | undefined> | undefined;
 
@@ -107,17 +149,31 @@ export class ChatController {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
+
     res.flushHeaders();
+
     const abortController = new AbortController();
+
     const onClose = () => {
       if (!res.writableEnded) abortController.abort();
     };
+
     res.on('close', onClose);
+
     const stopPing = startSsePing(res);
-    writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
+
+    writeSseEvent(res, {
+      type: 'conversation',
+      conversationId: chatId,
+      title: chat.title,
+    });
 
     try {
-      for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+      for await (const event of streamAgentReply(
+        agent,
+        history,
+        abortController.signal,
+      )) {
         if (event.type === 'done') {
           const assistantMessage = await this.messages.create({
             chatId,
@@ -127,23 +183,29 @@ export class ChatController {
             toolsUsed: event.toolsUsed,
             ...(event.usage ? { usage: event.usage } : {}),
           });
+
           if (chat.title === DEFAULT_CHAT_TITLE) {
             titleTask = this.nameConversation(chatId, event.text);
           }
+
           writeSseEvent(res, {
             type: 'done',
             messageId: assistantMessage._id.toString(),
+            createdAt: assistantMessage.createdAt,
             text: event.text,
             toolsUsed: event.toolsUsed,
             ...(event.usage ? { usage: event.usage } : {}),
           });
+
           break;
         }
+
         writeSseEvent(res, event);
       }
     } catch (error) {
       if (!abortController.signal.aborted && isOpen(res)) {
         console.error(error);
+
         writeSseEvent(res, {
           type: 'error',
           message: "The assistant couldn't reply. Please try again.",
@@ -151,9 +213,18 @@ export class ChatController {
       }
     } finally {
       const title = await titleTask;
-      if (title && isOpen(res)) writeSseEvent(res, { type: 'title', conversationId: chatId, title });
+
+      if (title && isOpen(res)) {
+        writeSseEvent(res, {
+          type: 'title',
+          conversationId: chatId,
+          title,
+        });
+      }
+
       stopPing();
       res.off('close', onClose);
+
       if (isOpen(res)) res.end();
     }
   };
@@ -161,36 +232,53 @@ export class ChatController {
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
     const chat = await this.chats.findByIdForUser(conversationId, userId);
-    if (!chat) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+
+    if (!chat) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
     return chat;
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */
-  private async nameConversation(chatId: string, assistantReply: string): Promise<string | undefined> {
+  private async nameConversation(
+    chatId: string,
+    assistantReply: string,
+  ): Promise<string | undefined> {
     let title: string;
     let firstMessage: string;
 
     try {
       const message = await this.messages.findFirstUserMessage(chatId);
 
-      if (!message) {
-        return undefined;
-      }
+      if (!message) return undefined;
 
       firstMessage = message.content;
     } catch (error) {
       console.error('Failed to retrieve the first user message.', error);
       return undefined;
     }
+
     const context = `User: ${firstMessage}\nAssistant: ${assistantReply}`;
+
     try {
-      title = await generateTitle(this.getTitleAgent(), context, AbortSignal.timeout(TITLE_TIMEOUT_MS));
+      title = await generateTitle(
+        this.getTitleAgent(),
+        context,
+        AbortSignal.timeout(TITLE_TIMEOUT_MS),
+      );
     } catch (error) {
       console.error('Title generation failed; using the first message instead.', error);
       title = fallbackTitle(firstMessage);
     }
+
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(
+        chatId,
+        DEFAULT_CHAT_TITLE,
+        title,
+      );
+
       return updatedChat?.title;
     } catch (error) {
       console.error(error);

@@ -4,7 +4,7 @@ import type { AgentReplyEvent } from '../agent/streamAgentReply.js';
 type SseEvent =
   | AgentReplyEvent
   | { type: 'conversation'; conversationId: string; title: string }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[] }
+  | { type: 'done'; messageId: string; text: string; toolsUsed: string[], createdAt: Date; }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 

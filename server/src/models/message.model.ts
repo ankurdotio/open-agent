@@ -13,6 +13,7 @@ interface MessageFields {
   role: 'user' | 'assistant';
   content: string;
   toolsUsed: string[];
+  createdAt: Date;
   usage?: TokenUsage;
 }
 

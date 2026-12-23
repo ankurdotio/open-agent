@@ -4,7 +4,7 @@ export type StreamEvent =
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; usage?: TokenUsage }
+  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; createdAt: string; usage?: TokenUsage; }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 
@@ -21,14 +21,19 @@ function parseEvent(block: string): StreamEvent | null {
   return { ...payload, type: name || payload.type } as StreamEvent;
 }
 
-export async function* readSseStream(stream: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
+export async function* readSseStream(
+  stream: ReadableStream<Uint8Array>,
+): AsyncGenerator<StreamEvent> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   try {
     while (true) {
       const { value, done } = await reader.read();
-      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, '\n');
+      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(
+        /\r\n/g,
+        '\n',
+      );
       let boundary = buffer.indexOf('\n\n');
       while (boundary >= 0) {
         const event = parseEvent(buffer.slice(0, boundary));

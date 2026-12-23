@@ -1,16 +1,24 @@
 import { request, requestStream } from './client.ts';
 
-export type Chat = { id: string; title: string; updatedAt?: string; disabledTools?: string[] };
+export type Chat = {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  disabledTools?: string[];
+};
+
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
   isEstimated?: boolean;
 };
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   toolsUsed?: string[];
+  createdAt?: string;
   usage?: TokenUsage;
 };
 
