@@ -1193,7 +1193,7 @@ describe('chat workspace', () => {
       expect(rec.abort).toHaveBeenCalledOnce();
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Start voice input' })).toBeInTheDocument();
-      expect(input).toHaveValue('Keep draft');
+      expect(input).toHaveValue('');
       expect(input).not.toHaveAttribute('readonly');
       expect(newChatButton).toHaveFocus();
     });
