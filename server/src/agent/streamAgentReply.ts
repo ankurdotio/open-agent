@@ -6,7 +6,7 @@ type Agent = ReturnType<typeof buildAgent>;
 export type AgentReplyEvent =
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; text: string; toolsUsed: string[]; usage?: TokenUsage };
+  | { type: 'done'; text: string; toolsUsed: string[]; memoryUpdated?: boolean; usage?: TokenUsage };
 
 /** Reads the plain text from string or multi-part message content. */
 export function extractText(content: unknown): string {
@@ -43,9 +43,11 @@ export async function* streamAgentReply(
   let turnHasActivity = false;
   let turnHasUsage = false;
   let allTurnsHaveUsage = true;
+  let memoryUpdated = false;
 
   for await (const [message] of stream) {
     if (message instanceof ToolMessage) {
+      if (message.name === 'save_memory' && String(message.content).startsWith('Saved to memory:')) memoryUpdated = true;
       if (turnHasActivity) {
         if (!turnHasUsage) allTurnsHaveUsage = false;
         turnHasActivity = false;
@@ -108,5 +110,5 @@ export async function* streamAgentReply(
     };
   }
 
-  yield { type: 'done', text, toolsUsed, ...(usage ? { usage } : {}) };
+  yield { type: 'done', text, toolsUsed, ...(memoryUpdated ? { memoryUpdated: true } : {}), ...(usage ? { usage } : {}) };
 }
