@@ -12,6 +12,7 @@ export type Message = {
   content: string;
   toolsUsed?: string[];
   usage?: TokenUsage;
+  memoryUpdated?: boolean;
 };
 
 export async function listChats(): Promise<Chat[]> {

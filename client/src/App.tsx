@@ -4,6 +4,7 @@ import { ChatPage } from './pages/ChatPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { RegisterPage } from './pages/RegisterPage.tsx';
 import NotFoundPage from './pages/NotFoundPage.tsx';
+import { MemoryPage } from './pages/MemoryPage.tsx';
 
 function ProtectedChat() {
   const { user, loading } = useAuth();
@@ -19,9 +20,16 @@ export default function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/chats" element={<ProtectedChat />} />
         <Route path="/chats/:chatId" element={<ProtectedChat />} />
+        <Route path="/memory" element={<ProtectedMemory />} />
         <Route path="/" element={<Navigate to="/chats" replace />} />
         <Route path='*' element={<NotFoundPage/>}/>
       </Routes>
     </BrowserRouter>
   );
+}
+
+function ProtectedMemory() {
+  const { user, loading } = useAuth();
+  if (loading) return <main className="grid min-h-screen place-items-center text-muted">Loading…</main>;
+  return user ? <MemoryPage /> : <Navigate to="/login" replace />;
 }

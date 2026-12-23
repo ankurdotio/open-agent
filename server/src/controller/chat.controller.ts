@@ -2,10 +2,12 @@ import type { RequestHandler, Response } from 'express';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
+import { memoryDAO } from '../DAO/memory.dao.js';
+import type { MemoryDAO } from '../DAO/memory.dao.js';
 import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
-import type { buildAgent } from '../agent/agent.js';
+import type { buildAgent, BuildAgentMemoryOptions } from '../agent/agent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
@@ -14,7 +16,7 @@ import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
 
 type Agent = ReturnType<typeof buildAgent>;
-type AgentGetter = (disabledTools: readonly string[]) => Agent;
+type AgentGetter = (disabledTools: readonly string[], memoryOptions?: BuildAgentMemoryOptions) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
@@ -30,6 +32,7 @@ export class ChatController {
     private readonly getTitleAgent: TitleAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
+    private readonly memories: MemoryDAO = memoryDAO,
   ) {}
 
   /** Lists the signed-in user's recent conversations. */
@@ -55,7 +58,10 @@ export class ChatController {
 
   /** Replaces the tool settings for a conversation owned by the caller. */
   updateTools: RequestHandler = async (req, res) => {
-    const { conversationId, disabledTools } = matchedData<{ conversationId: string; disabledTools: string[] }>(req);
+    const { conversationId, disabledTools } = matchedData<{
+      conversationId: string;
+      disabledTools: string[];
+    }>(req);
     const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
     if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
@@ -71,7 +77,11 @@ export class ChatController {
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
-    const { content, conversationId, disabledTools: initialTools } = matchedData<{
+    const {
+      content,
+      conversationId,
+      disabledTools: initialTools,
+    } = matchedData<{
       content: string;
       conversationId?: string;
       disabledTools?: string[];
@@ -82,9 +92,22 @@ export class ChatController {
     }
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
+
+    const memoryEnabled = (await this.memories.getSettings(userId))?.memoryEnabled ?? true;
+    const savedMemories = memoryEnabled
+      ? (await this.memories.listMemories(userId)).slice(0, 10).map((memory) => memory.content)
+      : [];
+
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
-    const agent = this.getAgent(disabledTools);
-    const chat = existing ?? await this.chats.create(userId, disabledTools);
+    const agent = this.getAgent(disabledTools, {
+      context: {
+        userId,
+        memoryEnabled,
+        explicitlyRequested: /\b(?:remember|save|keep in mind|don't forget)\b/i.test(content),
+      },
+      savedMemories,
+    });
+    const chat = existing ?? (await this.chats.create(userId, disabledTools));
     const chatId = chat._id.toString();
 
     await this.messages.create({ chatId, userId, role: 'user', content });
@@ -125,6 +148,7 @@ export class ChatController {
             role: 'assistant',
             content: event.text,
             toolsUsed: event.toolsUsed,
+            ...(event.memoryUpdated ? { memoryUpdated: true } : {}),
             ...(event.usage ? { usage: event.usage } : {}),
           });
           if (chat.title === DEFAULT_CHAT_TITLE) {
@@ -135,6 +159,7 @@ export class ChatController {
             messageId: assistantMessage._id.toString(),
             text: event.text,
             toolsUsed: event.toolsUsed,
+            ...(event.memoryUpdated ? { memoryUpdated: true } : {}),
             ...(event.usage ? { usage: event.usage } : {}),
           });
           break;
@@ -190,7 +215,7 @@ export class ChatController {
       title = fallbackTitle(firstMessage);
     }
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
       return updatedChat?.title;
     } catch (error) {
       console.error(error);

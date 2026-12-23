@@ -7,6 +7,8 @@ interface UserFields {
   passwordHash?: string;
   refreshTokenHash: string | null;
   googleId?: string;
+  memoryEnabled: boolean;
+  memoryCount: number;
 }
 
 export const userSchema = new Schema<UserFields>(
@@ -16,6 +18,8 @@ export const userSchema = new Schema<UserFields>(
     passwordHash: { type: String, select: false },
     refreshTokenHash: { type: String, default: null, select: false },
     googleId: { type: String, unique: true, sparse: true, select: false },
+    memoryEnabled: { type: Boolean, default: true },
+    memoryCount: { type: Number, default: 0, min: 0, select: false },
   },
   {
     timestamps: true,
