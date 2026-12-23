@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge } from './ToolBadge.tsx';
-
+import { AvailableTools } from './AvailableTools.tsx';
+import ReactMarkdown from 'react-markdown';
+import rehypeHighlight from 'rehype-highlight';
+import type { ReactNode } from 'react';
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
 
@@ -18,7 +21,7 @@ const suggestions = [
 export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
   if (messages.length === 0) {
     return (
-      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center">
+      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
         <h1 className="font-display text-4xl leading-tight sm:text-5xl">What would you like to explore?</h1>
         <p className="mt-4 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
@@ -29,6 +32,7 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
             </button>
           ))}
         </div>
+        <AvailableTools />
       </div>
     );
   }
@@ -59,12 +63,37 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
     <article>
       {(tools.length > 0 || thinking) && (
         <div className="mb-4 flex flex-wrap gap-2">
-          {tools.map((tool) => <ToolBadge key={tool.name} {...tool} />)}
+          {tools.map((tool) => (
+            <ToolBadge key={tool.name} {...tool} />
+          ))}
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
-      {message.content && <div className="whitespace-pre-wrap leading-8">{message.content}</div>}
-      {!pending && message.content && <CopyButton text={message.content} />}
+      {message.content && (
+        <div className="markdown-content leading-8">
+          <ReactMarkdown
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+              img: () => null,
+            }}
+          >
+            {message.content}
+          </ReactMarkdown>
+        </div>
+      )}
+      {!pending && message.content && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <CopyButton text={message.content} />
+          {message.usage && (
+            <span className="text-xs text-muted">
+              {message.usage.isEstimated ? '~' : ''}
+              {message.usage.inputTokens} in · {message.usage.outputTokens} out
+              {message.usage.isEstimated ? ' (est.)' : ''}
+            </span>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -97,5 +126,37 @@ export function CopyButton({
         {showLabel && <span>{copied ? 'Copied' : label}</span>}
       </span>
     </IconButton>
+  );
+}
+
+function MarkdownCodeBlock({ children }: { children: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const codeRef = useRef<HTMLPreElement>(null);
+
+  async function copy() {
+    try {
+      const code = codeRef.current?.textContent ?? '';
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be blocked by the browser.
+    }
+  }
+
+  return (
+    <div className="relative my-4">
+      <IconButton
+        label={copied ? 'Copied' : 'Copy code'}
+        onClick={() => void copy()}
+        className="absolute right-2 top-2 size-8"
+      >
+        <Icon name={copied ? 'check' : 'copy'} />
+      </IconButton>
+
+      <pre ref={codeRef}>
+        {children}
+      </pre>
+    </div>
   );
 }
