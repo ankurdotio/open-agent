@@ -125,6 +125,7 @@ export class ChatController {
             role: 'assistant',
             content: event.text,
             toolsUsed: event.toolsUsed,
+            toolSteps: event.toolSteps,
             ...(event.usage ? { usage: event.usage } : {}),
           });
           if (chat.title === DEFAULT_CHAT_TITLE) {
@@ -135,6 +136,7 @@ export class ChatController {
             messageId: assistantMessage._id.toString(),
             text: event.text,
             toolsUsed: event.toolsUsed,
+            toolSteps: event.toolSteps,
             ...(event.usage ? { usage: event.usage } : {}),
           });
           break;

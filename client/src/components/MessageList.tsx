@@ -1,14 +1,14 @@
-import { useRef, useState } from 'react';
-import type { Message } from '../api/chats.ts';
+import { useId, useRef, useState } from 'react';
+import type { ActiveTool, Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
-import { StatusChip, ToolBadge } from './ToolBadge.tsx';
+import { StatusChip, ToolBadge, toolLabel } from './ToolBadge.tsx';
 import { AvailableTools } from './AvailableTools.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
-type ActiveTool = { name: string; status: 'started' | 'finished' };
 type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
+type DisplayStep = { key: string; name: string; status: 'started' | 'finished'; input: string };
 
 const suggestions = [
   'What time is it in Tokyo right now?',
@@ -51,16 +51,38 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
 
 function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
   const pending = message.id === 'assistant-pending';
-  const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
-  const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
+  const liveSteps: DisplayStep[] = pending
+    ? activeTools.map((tool) => ({
+      key: tool.id,
+      name: tool.name,
+      status: tool.status,
+      input: tool.input ?? '',
+    }))
+    : [];
+  const savedSteps: DisplayStep[] = !pending
+    ? (message.toolSteps ?? []).map((step, index) => ({
+      key: `${step.name}-${index}`,
+      name: step.name,
+      status: 'finished',
+      input: step.input,
+    }))
+    : [];
+  const legacyTools = !pending && savedSteps.length === 0 ? message.toolsUsed ?? [] : [];
+  const thinking = pending && busy && !message.content && !liveSteps.some((tool) => tool.status === 'started');
   return (
     <article>
-      {(tools.length > 0 || thinking) && (
+      {liveSteps.length > 0 && <ToolStepsPanel steps={liveSteps} />}
+      {savedSteps.length > 0 && <ToolStepsPanel steps={savedSteps} />}
+      {legacyTools.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
-          {tools.map((tool) => (
-            <ToolBadge key={tool.name} {...tool} />
+          {legacyTools.map((name) => (
+            <ToolBadge key={name} name={name} />
           ))}
-          {thinking && <StatusChip active>Thinking…</StatusChip>}
+        </div>
+      )}
+      {thinking && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          <StatusChip active>Thinking…</StatusChip>
         </div>
       )}
       {message.content && (
@@ -89,6 +111,53 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
         </div>
       )}
     </article>
+  );
+}
+
+function Spinner({ label }: { label?: string }) {
+  const className = 'inline-block size-3.5 shrink-0 rounded-full border-2 border-current border-t-transparent text-accent motion-safe:animate-spin';
+  if (label) return <span role="status" aria-label={label} className={className} />;
+  return <span aria-hidden="true" className={className} />;
+}
+
+function ToolStepsPanel({ steps }: { steps: DisplayStep[] }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const running = steps.some((step) => step.status === 'started');
+  const noun = steps.length === 1 ? 'tool' : 'tools';
+  return (
+    <div className="mb-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center gap-2 rounded-card px-3 py-2 text-left text-sm font-medium text-muted transition-colors hover:bg-hover"
+      >
+        {running ? <Spinner /> : <Icon name="check" className="size-4 text-accent" />}
+        <span>{running ? `Using ${steps.length} ${noun}` : `Used ${steps.length} ${noun}`}</span>
+        <Icon name="chevron-down" className={`ml-auto size-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <ul id={panelId} className="space-y-2 px-3 pb-3 pt-1">
+          {steps.map((step) => (
+            <li key={step.key} className="flex items-start gap-2 text-sm">
+              {step.status === 'started' ? (
+                <span className="mt-0.5"><Spinner label={`${toolLabel(step.name)} running`} /></span>
+              ) : (
+                <span aria-hidden="true" className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-accent">
+                  <Icon name="check" className="size-3.5" />
+                </span>
+              )}
+              <span className="min-w-0">
+                <span className="font-medium text-text">{toolLabel(step.name)}</span>
+                {step.input && <span className="block break-words text-xs text-muted">{step.input}</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

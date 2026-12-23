@@ -395,10 +395,20 @@ describe('conversation API', () => {
       .send({ content: 'Calculate 18% of 2499.' });
     const assistant = await MessageModel.findOne({ chatId: conversationIdFrom(response.text), role: 'assistant' });
 
-    expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"started"}');
-    expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"finished"}');
+    expect(response.text).toContain(
+      'event: tool\ndata: {"id":"tool-call","name":"calculator","status":"started"}',
+    );
+    expect(response.text).toContain(
+      'event: tool\ndata: {"id":"tool-call","name":"calculator","status":"finished","input":"expression: 18 * 2499 / 100"}',
+    );
     expect(response.text).toContain('"toolsUsed":["calculator"]');
+    expect(response.text).toContain(
+      '"toolSteps":[{"name":"calculator","input":"expression: 18 * 2499 / 100"}]',
+    );
     expect(assistant?.toolsUsed).toEqual(['calculator']);
+    expect(assistant?.toolSteps.map((step) => ({ name: step.name, input: step.input }))).toEqual([
+      { name: 'calculator', input: 'expression: 18 * 2499 / 100' },
+    ]);
   });
 
   it('rejects an empty message or an invalid conversation id before beginning the SSE stream', async () => {

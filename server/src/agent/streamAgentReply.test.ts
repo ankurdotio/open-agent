@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { AIMessage } from '@langchain/core/messages';
+import { AIMessage, AIMessageChunk, ToolMessage } from '@langchain/core/messages';
 import { buildAgent } from './agent.js';
 import { streamAgentReply } from './streamAgentReply.js';
 import { ScriptedModel } from '../test/scriptedModel.js';
+
+type Agent = Parameters<typeof streamAgentReply>[0];
 
 async function collect(
   generator: AsyncGenerator<Awaited<ReturnType<typeof streamAgentReply>> extends AsyncGenerator<infer T> ? T : never>,
@@ -10,6 +12,17 @@ async function collect(
   const events = [];
   for await (const event of generator) events.push(event);
   return events;
+}
+
+function fakeAgent(turns: Array<Array<AIMessage | AIMessageChunk | ToolMessage>>): Agent {
+  const agent = {
+    async *stream() {
+      for (const turn of turns) {
+        for (const message of turn) yield [message, { langgraph_node: 'model' }] as const;
+      }
+    },
+  };
+  return agent as unknown as Agent;
 }
 
 describe('streamAgentReply', () => {
@@ -23,6 +36,7 @@ describe('streamAgentReply', () => {
         type: 'done',
         text: 'Hello there.',
         toolsUsed: [],
+        toolSteps: [],
       }),
     );
   });
@@ -46,13 +60,25 @@ describe('streamAgentReply', () => {
     );
     const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Calculate 18% of 2499' }]));
 
-    expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'started' });
-    expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'finished' });
+    expect(events).toContainEqual({
+      type: 'tool',
+      id: 'calculator-call',
+      name: 'calculator',
+      status: 'started',
+    });
+    expect(events).toContainEqual({
+      type: 'tool',
+      id: 'calculator-call',
+      name: 'calculator',
+      status: 'finished',
+      input: 'expression: 18 * 2499 / 100',
+    });
     expect(events.at(-1)).toEqual(
       expect.objectContaining({
         type: 'done',
         text: 'The result is 449.82.',
         toolsUsed: ['calculator'],
+        toolSteps: [{ name: 'calculator', input: 'expression: 18 * 2499 / 100' }],
       }),
     );
   });
@@ -66,36 +92,191 @@ describe('streamAgentReply', () => {
     await expect(generator.next()).rejects.toThrow();
   });
 
- it('omits usage when a multi-turn reply is missing usage metadata on one turn', async () => {
-   const agent = buildAgent(
-     new ScriptedModel([
-       new AIMessage({
-         content: 'Checking that calculation.',
-         tool_calls: [
-           {
-             name: 'calculator',
-             args: { expression: '18 * 2499 / 100' },
-             id: 'calculator-call',
-             type: 'tool_call',
-           },
-         ],
-         usage_metadata: {
-           input_tokens: 40,
-           output_tokens: 15,
-           total_tokens: 55,
-         },
-       }),
-       new AIMessage('The result is 449.82.'),
-     ]),
-   );
-   const events = await collect(
-     streamAgentReply(agent, [{ role: 'user', content: 'Calculate 18% of 2499' }]),
-   );
+  it('omits usage when a multi-turn reply is missing usage metadata on one turn', async () => {
+    const agent = buildAgent(
+      new ScriptedModel([
+        new AIMessage({
+          content: 'Checking that calculation.',
+          tool_calls: [
+            {
+              name: 'calculator',
+              args: { expression: '18 * 2499 / 100' },
+              id: 'calculator-call',
+              type: 'tool_call',
+            },
+          ],
+          usage_metadata: {
+            input_tokens: 40,
+            output_tokens: 15,
+            total_tokens: 55,
+          },
+        }),
+        new AIMessage('The result is 449.82.'),
+      ]),
+    );
+    const events = await collect(
+      streamAgentReply(agent, [{ role: 'user', content: 'Calculate 18% of 2499' }]),
+    );
 
-   expect(events.at(-1)).toEqual({
-     type: 'done',
-     text: 'The result is 449.82.',
-     toolsUsed: ['calculator'],
-   });
- });
+    expect(events.at(-1)).toEqual({
+      type: 'done',
+      text: 'The result is 449.82.',
+      toolsUsed: ['calculator'],
+      toolSteps: [{ name: 'calculator', input: 'expression: 18 * 2499 / 100' }],
+    });
+  });
+
+  it('aggregates streamed tool arguments by call id and emits one start and finish per call', async () => {
+    const agent = fakeAgent([
+      [
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { name: 'calculator', args: '{"expres', id: 'call-1', index: 0, type: 'tool_call_chunk' },
+          ],
+        }),
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { args: 'sion":"2 + 2"}', index: 0, type: 'tool_call_chunk' },
+          ],
+        }),
+        new ToolMessage({ content: '4', name: 'calculator', tool_call_id: 'call-1' }),
+        new AIMessage('The answer is 4.'),
+      ],
+    ]);
+
+    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'What is 2 + 2?' }]));
+
+    expect(events.filter((event) => event.type === 'tool')).toEqual([
+      { type: 'tool', id: 'call-1', name: 'calculator', status: 'started' },
+      { type: 'tool', id: 'call-1', name: 'calculator', status: 'finished', input: 'expression: 2 + 2' },
+    ]);
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        text: 'The answer is 4.',
+        toolsUsed: ['calculator'],
+        toolSteps: [{ name: 'calculator', input: 'expression: 2 + 2' }],
+      }),
+    );
+  });
+
+  it('correlates interleaved streamed calls by call id and preserves their finish order', async () => {
+    const agent = fakeAgent([
+      [
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { name: 'calculator', args: '{"expression":"1 +', id: 'call-a', index: 0, type: 'tool_call_chunk' },
+            { name: 'get_current_weather', args: '{"place":"Pu', id: 'call-b', index: 1, type: 'tool_call_chunk' },
+          ],
+        }),
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { args: ' 1"}', index: 0, type: 'tool_call_chunk' },
+            { args: 'ne"}', index: 1, type: 'tool_call_chunk' },
+          ],
+        }),
+        new ToolMessage({ content: '2', name: 'calculator', tool_call_id: 'call-a' }),
+        new ToolMessage({ content: 'Pune is sunny', name: 'get_current_weather', tool_call_id: 'call-b' }),
+        new AIMessage('It is sunny and 1 + 1 = 2.'),
+      ],
+    ]);
+
+    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Check both' }]));
+
+    expect(events.filter((event) => event.type === 'tool')).toEqual([
+      { type: 'tool', id: 'call-a', name: 'calculator', status: 'started' },
+      { type: 'tool', id: 'call-b', name: 'get_current_weather', status: 'started' },
+      { type: 'tool', id: 'call-a', name: 'calculator', status: 'finished', input: 'expression: 1 + 1' },
+      { type: 'tool', id: 'call-b', name: 'get_current_weather', status: 'finished', input: 'place: Pune' },
+    ]);
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        toolSteps: [
+          { name: 'calculator', input: 'expression: 1 + 1' },
+          { name: 'get_current_weather', input: 'place: Pune' },
+        ],
+      }),
+    );
+  });
+
+  it('keeps the started id stable when a tool message carries a different call id', async () => {
+    const agent = fakeAgent([
+      [
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { name: 'calculator', args: '{"expression":"6 * 7"}', index: 0, type: 'tool_call_chunk' },
+          ],
+        }),
+        new ToolMessage({ content: '42', name: 'calculator', tool_call_id: 'provider-id' }),
+        new AIMessage('42'),
+      ],
+    ]);
+
+    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: '6 * 7?' }]));
+    const toolEvents = events.filter((event) => event.type === 'tool');
+
+    expect(toolEvents).toEqual([
+      { type: 'tool', id: 'calculator-0', name: 'calculator', status: 'started' },
+      { type: 'tool', id: 'calculator-0', name: 'calculator', status: 'finished', input: 'expression: 6 * 7' },
+    ]);
+  });
+
+  it('never exposes fields outside the tool allowlist or outputs', async () => {
+    const agent = fakeAgent([
+      [
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'calculator',
+              args: {
+                expression: '1 + 1',
+                apiKey: 'sk-secret-value-1234567890',
+                nested: { token: 'hidden-nested-secret' },
+              },
+              id: 'call-safe',
+              type: 'tool_call',
+            },
+            {
+              name: 'unknown_tool',
+              args: { query: 'hidden-unknown-secret' },
+              id: 'call-unknown',
+              type: 'tool_call',
+            },
+          ],
+        }),
+        new ToolMessage({ content: 'raw-tool-output-secret', name: 'calculator', tool_call_id: 'call-safe' }),
+        new ToolMessage({ content: 'raw-unknown-output-secret', name: 'unknown_tool', tool_call_id: 'call-unknown' }),
+        new AIMessage('Done.'),
+      ],
+    ]);
+
+    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Check safety' }]));
+    const serialized = JSON.stringify(events);
+
+    expect(events).toContainEqual({
+      type: 'tool',
+      id: 'call-safe',
+      name: 'calculator',
+      status: 'finished',
+      input: 'expression: 1 + 1',
+    });
+    expect(events).toContainEqual({
+      type: 'tool',
+      id: 'call-unknown',
+      name: 'unknown_tool',
+      status: 'finished',
+      input: '',
+    });
+    expect(serialized).not.toContain('sk-secret');
+    expect(serialized).not.toContain('hidden-nested-secret');
+    expect(serialized).not.toContain('hidden-unknown-secret');
+    expect(serialized).not.toContain('raw-tool-output-secret');
+    expect(serialized).not.toContain('raw-unknown-output-secret');
+  });
 });

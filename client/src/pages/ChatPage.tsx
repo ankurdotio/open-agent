@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
+import {
+  getChat,
+  listChats,
+  listMessages,
+  renameChat,
+  streamMessage,
+  updateChatTools,
+  type ActiveTool,
+  type Chat,
+  type Message,
+} from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -10,8 +20,6 @@ import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
-
-type ActiveTool = { name: string; status: 'started' | 'finished' };
 
 const SCROLL_UP_TOLERANCE = 4;
 const RESUME_AUTOSCROLL_THRESHOLD = 24;
@@ -245,8 +253,17 @@ export function ChatPage() {
     } else if (event.type === 'tool') {
       if (!responseIsVisible) return;
       setActiveTools((current) => {
-        const existing = current.filter((tool) => tool.name !== event.name);
-        return [...existing, { name: event.name, status: event.status }];
+        const existing = current.find((tool) => tool.id === event.id);
+        const input = event.input ?? existing?.input;
+        const updated: ActiveTool = {
+          id: event.id,
+          name: event.name,
+          status: event.status,
+          ...(input !== undefined ? { input } : {}),
+        };
+        return existing
+          ? current.map((tool) => (tool.id === event.id ? updated : tool))
+          : [...current, updated];
       });
     } else if (event.type === 'done') {
       if (!responseIsVisible) return;
@@ -256,6 +273,7 @@ export function ChatPage() {
           role: 'assistant',
           content: event.text,
           toolsUsed: event.toolsUsed,
+          toolSteps: event.toolSteps ?? [],
           ...(event.usage ? { usage: event.usage } : {}),
         };
         if (current.some((message) => message.id === event.messageId)) {
