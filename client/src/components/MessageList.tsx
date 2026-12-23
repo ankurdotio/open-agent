@@ -14,6 +14,7 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
+
 export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
   if (messages.length === 0) {
     return (
@@ -34,10 +35,15 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
   return (
     <div className="mx-auto max-w-3xl space-y-10">
       {messages.map((message) => message.role === 'user' ? (
-        <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
-          {message.content}
+         <article key={message.id}>
+            <div
+              className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text"
+            >
+              {message.content}
+            </div>
+           <div className='flex justify-end max-h-0.5'><CopyButton text={message.content} /></div>
         </article>
+        
       ) : (
         <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
       ))}
@@ -63,7 +69,17 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
   );
 }
 
-function CopyButton({ text }: { text: string }) {
+export function CopyButton({
+  text,
+  label = 'Copy message',
+  showLabel = false,
+  className = '-ml-2.5 mt-2 size-9',
+}: {
+  text: string;
+  label?: string;
+  showLabel?: boolean;
+  className?: string;
+}) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
@@ -75,8 +91,11 @@ function CopyButton({ text }: { text: string }) {
     }
   }
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 mt-2 size-9">
-      <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
+    <IconButton label={copied ? 'Copied' : label} onClick={() => void copy()} className={className}>
+      <span className={showLabel ? 'flex items-center gap-2' : undefined}>
+        <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
+        {showLabel && <span>{copied ? 'Copied' : label}</span>}
+      </span>
     </IconButton>
   );
 }

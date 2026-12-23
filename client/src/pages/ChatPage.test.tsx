@@ -338,4 +338,140 @@ describe('chat workspace', () => {
     await expect(navigator.clipboard.readText()).resolves.toBe('Kyoto is mild this weekend.');
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
+
+  it('copies a user message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: { conversations: chats }
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'Hi.'
+              }
+            ]
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup()
+    renderChat('/chats/chat-1');
+    await screen.findByText("Hi.");
+    await user.click(screen.getByRole('button', {name:'Copy message'}));
+    await expect(navigator.clipboard.readText()).resolves.toBe('Hi.');
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  })
+
+  it('copies whole conversation', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: { conversations: chats }
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'Hi.'
+              },
+              {
+                id: 'assistant-1',
+                role: 'assistant',
+                content: "Hello!, what's up?"
+              }
+            ]
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup()
+    renderChat('/chats/chat-1');
+    await screen.findByText("Hi.");
+    await screen.findByText("Hello!, what's up?");
+    await user.click(screen.getByRole('button', {name:'Copy conversation'}));
+    await expect(navigator.clipboard.readText()).resolves.toBe("user: Hi.\n\nassistant: Hello!, what's up?");
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  })
+
+  it('copies conversation after switching chats', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: { conversations: chats }
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'Hi.'
+              },
+              {
+                id: 'assistant-1',
+                role: 'assistant',
+                content: "Hello!, what's up?"
+              }
+            ]
+          }
+        });
+      }
+
+      if (url === '/api/conversation/chat-2/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'who deserve cricket world cup?'
+              },
+              {
+                id: 'assistant-1',
+                role: 'assistant',
+                content: "Rohit Sharma."
+              }
+            ]
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup()
+    renderChat('/chats/chat-1');
+    await screen.findByText('Hi.');
+    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+    await screen.findByText("who deserve cricket world cup?");
+    await screen.findByText("Rohit Sharma.");
+    await user.click(screen.getByRole('button', {name:'Copy conversation'}));
+    await expect(navigator.clipboard.readText()).resolves.toBe("user: who deserve cricket world cup?\n\nassistant: Rohit Sharma.");
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  })
 });
