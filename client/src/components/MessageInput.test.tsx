@@ -250,4 +250,24 @@ describe('MessageInput', () => {
       external.remove();
     }
   });
+
+  it('shows offline banner, disables send, and blocks Enter submit while offline', () => {
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const { rerender } = render(
+      <MessageInput value="Draft message" busy={false} offline={true} onChange={() => undefined} onSubmit={onSubmit} />,
+    );
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent("You're offline. You can keep typing and send when you're back.");
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Enter', isComposing: false });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    rerender(
+      <MessageInput value="Draft message" busy={false} offline={false} onChange={() => undefined} onSubmit={onSubmit} />,
+    );
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  });
 });

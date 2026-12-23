@@ -13,6 +13,7 @@ type VoiceControl = {
 type Props = {
   value: string;
   busy: boolean;
+  offline?: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   voice?: VoiceControl;
   onChange: (value: string) => void;
@@ -27,7 +28,7 @@ const LISTENING_BARS = [
   { height: 'h-2.5', delay: '600ms' },
 ] as const;
 
-export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit }: Props) {
+export function MessageInput({ value, busy, offline = false, inputRef, voice, onChange, onSubmit }: Props) {
   const voiceStatus = voice?.status ?? 'idle';
   const isListening = voiceStatus === 'listening';
   const isProcessing = voiceStatus === 'processing';
@@ -70,7 +71,7 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
       event.preventDefault();
       if (voiceStatus === 'listening') {
         voice?.stop();
-      } else if (voiceStatus === 'processing') {
+      } else if (voiceStatus === 'processing' || busy || offline) {
         return;
       } else {
         event.currentTarget.form?.requestSubmit();
@@ -89,6 +90,11 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
 
   return (
     <>
+      {offline && (
+        <p role="status" aria-live="polite" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-muted">
+          You&apos;re offline. You can keep typing and send when you&apos;re back.
+        </p>
+      )}
       {isVoiceActive && (
         <p role="status" aria-live="polite" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-muted">
           {isListening ? 'Listening…' : 'Processing…'}
@@ -135,7 +141,7 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
               )}
             </button>
           )}
-          <button type="submit" aria-label="Send message" disabled={busy || isVoiceActive || !value.trim()}
+          <button type="submit" aria-label="Send message" disabled={busy || offline || isVoiceActive || !value.trim()}
             className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40">
             <Icon name="arrow-up" />
           </button>
