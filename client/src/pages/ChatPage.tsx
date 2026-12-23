@@ -112,7 +112,7 @@ export function ChatPage() {
 
   useEffect(() => {
     if (isNearBottomRef.current) {
-      bottom.current?.scrollIntoView({ behavior: 'auto' });
+      bottom.current?.scrollIntoView?.({ behavior: 'auto' });
     }
   }, [messages]);
 
