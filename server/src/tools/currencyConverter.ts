@@ -62,7 +62,8 @@ export default tool(
   },
   {
     name: 'currency_converter',
-    description: 'Converts an amount between currencies using exchange rates.',
+    description:
+      'Converts a monetary amount between currencies using an exchange rate. Use when the user asks to convert an amount from one currency to another.',
     schema: currencySchema,
   },
 );
