@@ -29,13 +29,10 @@ export const sendMessageValidators = [
 export const renameConversationValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   body('title').isString().bail().trim().isLength({ min: 1, max: 80 }).withMessage('Title must be 1–80 characters'),
-<<<<<<< HEAD
-=======
 ];
 
 /** Validates the conversation id and its replacement disabled-tool list. */
 export const conversationToolsValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   disabledToolsValidator(),
->>>>>>> 4a46ec5f3b90c7fc2ed356ed818d886f154c2aed
 ];

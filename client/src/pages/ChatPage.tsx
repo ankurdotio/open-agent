@@ -35,11 +35,8 @@ export function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
-<<<<<<< HEAD
-=======
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
->>>>>>> 4a46ec5f3b90c7fc2ed356ed818d886f154c2aed
   const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
@@ -216,11 +213,7 @@ export function ChatPage() {
       .catch(() => {});
   }
 
-<<<<<<< HEAD
-  function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string) {
-=======
   function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string, initialTools: string[] = []) {
->>>>>>> 4a46ec5f3b90c7fc2ed356ed818d886f154c2aed
     const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
@@ -239,11 +232,7 @@ export function ChatPage() {
         refreshChat(sentChatId);
         return;
       }
-<<<<<<< HEAD
-      setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString() }, ...current]);
-=======
       setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString(), disabledTools: initialTools }, ...current]);
->>>>>>> 4a46ec5f3b90c7fc2ed356ed818d886f154c2aed
       refreshChat(event.conversationId);
       if (!responseIsVisible) return;
       // A new conversation already shows its first message and streaming reply, so don't reload them.
@@ -317,15 +306,11 @@ export function ChatPage() {
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
           {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
-<<<<<<< HEAD
-          <MessageInput value={prompt} busy={busy} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
-=======
           <div className="mx-auto mb-2 max-w-3xl">
             <ChatToolsMenu key={chatId ?? 'new'} disabledTools={disabledTools} busy={busy}
               onLoad={loadChatTools} onChange={changeChatTools} />
           </div>
           <MessageInput value={prompt} busy={busy || savingTools} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
->>>>>>> 4a46ec5f3b90c7fc2ed356ed818d886f154c2aed
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
       </main>
