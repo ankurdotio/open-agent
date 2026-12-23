@@ -46,6 +46,7 @@ function chatApp() {
     sendMessage: spyHandler(),
     list: spyHandler(),
     rename: spyHandler(),
+    updateTools: spyHandler(),
     listMessages: spyHandler(),
     get: spyHandler(),
   };

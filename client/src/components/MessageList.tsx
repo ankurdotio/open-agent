@@ -93,7 +93,9 @@ function AssistantMessage({
     <article>
       {(tools.length > 0 || thinking) && (
         <div className="mb-4 flex flex-wrap gap-2">
-          {tools.map((tool) => <ToolBadge key={tool.name} {...tool} />)}
+          {tools.map((tool) => (
+            <ToolBadge key={tool.name} {...tool} />
+          ))}
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
@@ -102,9 +104,7 @@ function AssistantMessage({
           <ReactMarkdown
             rehypePlugins={[rehypeHighlight]}
             components={{
-              pre: ({ children }) => (
-                <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
-              ),
+              pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
               img: () => null,
             }}
           >
@@ -113,7 +113,7 @@ function AssistantMessage({
         </div>
       )}
       {!pending && message.content && (
-        <div className="flex items-center gap-1">
+        <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
           {!busy && isPersistedMessageId(message.id) && (
             <IconButton
@@ -123,6 +123,13 @@ function AssistantMessage({
             >
               <Icon name="git-branch" />
             </IconButton>
+          )}
+          {message.usage && (
+            <span className="text-xs text-muted">
+              {message.usage.isEstimated ? '~' : ''}
+              {message.usage.inputTokens} in · {message.usage.outputTokens} out
+              {message.usage.isEstimated ? ' (est.)' : ''}
+            </span>
           )}
         </div>
       )}
@@ -142,7 +149,7 @@ function CopyButton({ text }: { text: string }) {
     }
   }
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 mt-2 size-9">
+    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 size-9">
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
   );
