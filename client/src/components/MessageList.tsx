@@ -132,21 +132,21 @@ function ToolStepsPanel({ steps }: { steps: DisplayStep[] }) {
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className={`-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors hover:bg-hover/50 ${
-          open ? 'text-text' : 'text-muted hover:text-text'
+        className={`-ml-2 inline-flex items-center gap-1.5 rounded-full px-2 py-1.5 text-left text-sm font-medium transition-colors duration-200 hover:bg-hover/60 hover:text-text ${
+          open ? 'text-text' : 'text-muted'
         }`}
       >
-        {running ? <Spinner /> : <Icon name="check" className="size-4 text-accent" />}
+        {running ? <Spinner /> : <Icon name="sparkles" className="size-3.5 text-accent" />}
         <span>{running ? `Using ${steps.length} ${noun}` : `Used ${steps.length} ${noun}`}</span>
         <Icon
           name="chevron-down"
-          className={`ml-auto size-4 text-muted transition-transform duration-300 ease-out ${open ? 'rotate-180' : ''}`}
+          className={`size-3.5 text-muted transition-transform duration-300 ease-out ${open ? 'rotate-180' : ''}`}
         />
       </button>
       {open && (
         <ol
           id={panelId}
-          className="tool-steps-panel ml-2 mt-1 space-y-2.5 border-l border-hover pb-1 pl-4 pr-1"
+          className="tool-steps-panel ml-[7px] mt-1 space-y-2.5 border-l border-hover pb-1 pl-4 pr-1"
         >
           {steps.map((step) => (
             <li key={step.key} className="relative">
