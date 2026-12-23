@@ -191,9 +191,9 @@ export class ChatController {
           writeSseEvent(res, {
             type: 'done',
             messageId: assistantMessage._id.toString(),
+            createdAt: assistantMessage.createdAt,
             text: event.text,
             toolsUsed: event.toolsUsed,
-            createdAt: assistantMessage.createdAt,
             ...(event.usage ? { usage: event.usage } : {}),
           });
 

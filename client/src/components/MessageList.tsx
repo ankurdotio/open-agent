@@ -149,20 +149,6 @@ function AssistantMessage({
 
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          {message.createdAt &&
-            !Number.isNaN(Date.parse(message.createdAt)) && (
-              <time
-                dateTime={message.createdAt}
-                className="mr-auto block text-xs text-muted"
-              >
-                {new Date(message.createdAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: true,
-                })}
-              </time>
-            )}
-
           <CopyButton text={message.content} />
 
           {message.usage && (
@@ -174,6 +160,20 @@ function AssistantMessage({
           )}
         </div>
       )}
+
+      {message.createdAt &&
+        !Number.isNaN(Date.parse(message.createdAt)) && (
+          <time
+            dateTime={message.createdAt}
+            className="mr-auto block text-xs text-muted"
+          >
+            {new Date(message.createdAt).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: true,
+            })}
+          </time>
+        )}
     </article>
   );
 }

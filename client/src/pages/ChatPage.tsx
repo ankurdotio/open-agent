@@ -43,7 +43,6 @@ export function ChatPage() {
     onChange: setPrompt,
     onError: setError,
   });
-
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
@@ -85,6 +84,7 @@ export function ChatPage() {
       resetAutoScroll();
       setMessages([]);
     } else if (startedChatId.current === chatId) {
+      // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
       resetAutoScroll();
@@ -146,6 +146,7 @@ export function ChatPage() {
     }
   }, [messages]);
 
+  // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
     abortVoice();
     setError('');
@@ -310,6 +311,9 @@ export function ChatPage() {
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
+        // The server has saved the message, so move this chat to the top now instead of waiting
+        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
+        // even when another chat is selected, so the sidebar always matches the server's order.
         const sentChatId = event.conversationId;
 
         setChats((current) => {
@@ -341,6 +345,7 @@ export function ChatPage() {
 
       if (!responseIsVisible) return;
 
+      // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
 
       navigate(`/chats/${event.conversationId}`, {
@@ -377,8 +382,8 @@ export function ChatPage() {
           id: event.messageId,
           role: 'assistant',
           content: event.text,
-          toolsUsed: event.toolsUsed,
           createdAt: event.createdAt,
+          toolsUsed: event.toolsUsed,
           ...(event.usage ? { usage: event.usage } : {}),
         };
 
