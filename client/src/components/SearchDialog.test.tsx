@@ -36,6 +36,36 @@ describe('SearchDialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('focuses the search input when opened', () => {
+    render(<SearchDialog open onClose={onClose} onSelect={onSelect} />);
+
+    expect(screen.getByRole('searchbox')).toHaveFocus();
+  });
+
+  it('keeps focus inside the dialog when Tab is pressed on the last element', () => {
+    render(<SearchDialog open onClose={onClose} onSelect={onSelect} />);
+
+    const searchInput = screen.getByRole('searchbox');
+    const closeButton = screen.getByRole('button', { name: 'Esc' });
+
+    closeButton.focus();
+    fireEvent.keyDown(closeButton, { key: 'Tab' });
+
+    expect(searchInput).toHaveFocus();
+  });
+
+  it('keeps focus inside the dialog when Shift+Tab is pressed on the first element', () => {
+    render(<SearchDialog open onClose={onClose} onSelect={onSelect} />);
+
+    const searchInput = screen.getByRole('searchbox');
+    const closeButton = screen.getByRole('button', { name: 'Esc' });
+
+    searchInput.focus();
+    fireEvent.keyDown(searchInput, { key: 'Tab', shiftKey: true });
+
+    expect(closeButton).toHaveFocus();
+  });
+
   it('shows the minimum query length instruction', () => {
     render(<SearchDialog open onClose={onClose} onSelect={onSelect} />);
 
@@ -45,32 +75,34 @@ describe('SearchDialog', () => {
   });
 
 
-it('debounces the search request', async () => {
-  vi.useFakeTimers();
-  vi.mocked(searchMessages).mockResolvedValue(results);
 
-  render(<SearchDialog open onClose={onClose} onSelect={onSelect} />);
+  it('debounces the search request', async () => {
+    vi.useFakeTimers();
+    vi.mocked(searchMessages).mockResolvedValue(results);
 
-  fireEvent.change(screen.getByRole('searchbox'), {
-    target: { value: 'react' },
+    render(<SearchDialog open onClose={onClose} onSelect={onSelect} />);
+
+    fireEvent.change(screen.getByRole('searchbox'), {
+      target: { value: 'react' },
+    });
+
+    expect(searchMessages).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(299);
+    });
+
+    expect(searchMessages).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+
+    expect(searchMessages).toHaveBeenCalledWith('react');
+    expect(screen.getByText('React Discussion')).toBeInTheDocument();
+    expect(screen.getByText(results[0].snippet)).toBeInTheDocument();
   });
 
-  expect(searchMessages).not.toHaveBeenCalled();
-
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(299);
-  });
-
-  expect(searchMessages).not.toHaveBeenCalled();
-
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(1);
-  });
-
-  expect(searchMessages).toHaveBeenCalledWith('react');
-  expect(screen.getByText('React Discussion')).toBeInTheDocument();
-  expect(screen.getByText(results[0].snippet)).toBeInTheDocument();
-});
 
 
   it('displays an empty state when no results match', async () => {
@@ -117,4 +149,35 @@ it('debounces the search request', async () => {
 
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it('restores focus to the previously focused element when closed', () => {
+    const { rerender } = render(
+      <>
+        <button type="button">Open search</button>
+        <SearchDialog open={false} onClose={onClose} onSelect={onSelect} />
+      </>,
+    );
+
+    const trigger = screen.getByRole('button', { name: 'Open search' });
+    trigger.focus();
+
+    rerender(
+      <>
+        <button type="button">Open search</button>
+        <SearchDialog open onClose={onClose} onSelect={onSelect} />
+      </>,
+    );
+
+    expect(screen.getByRole('searchbox')).toHaveFocus();
+
+    rerender(
+      <>
+        <button type="button">Open search</button>
+        <SearchDialog open={false} onClose={onClose} onSelect={onSelect} />
+      </>,
+    );
+
+    expect(trigger).toHaveFocus();
+  });
+
 });

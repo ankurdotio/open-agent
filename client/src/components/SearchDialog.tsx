@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client.ts';
 import { searchMessages, type MessageSearchResult } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
@@ -11,10 +11,32 @@ type Props = {
 };
 
 export function SearchDialog({ open, onClose, onSelect }: Props) {
+  const dialogRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MessageSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    inputRef.current?.focus();
+
+    return () => {
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+
+      previousFocusRef.current = null;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -88,16 +110,44 @@ export function SearchDialog({ open, onClose, onSelect }: Props) {
       }}
     >
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="search-dialog-title"
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return;
+
+          const focusableElements =
+            dialogRef.current?.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+            );
+
+          if (!focusableElements?.length) {
+            event.preventDefault();
+            return;
+          }
+
+          const firstElement = focusableElements[0];
+          const lastElement = focusableElements[focusableElements.length - 1];
+
+          if (event.shiftKey && document.activeElement === firstElement) {
+            event.preventDefault();
+            lastElement.focus();
+          } else if (!event.shiftKey && document.activeElement === lastElement) {
+            event.preventDefault();
+            firstElement.focus();
+          } else if (!dialogRef.current?.contains(document.activeElement)) {
+            event.preventDefault();
+            firstElement.focus();
+          }
+        }}
         className="w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-background shadow-2xl"
       >
         <div className="flex items-center gap-3 border-b border-border px-4">
           <Icon name="search" />
           <h2 id="search-dialog-title" className="sr-only">Search messages</h2>
           <input
-            autoFocus
+            ref={inputRef}
             type="search"
             value={query}
             onChange={(event) => handleChange(event.target.value)}
