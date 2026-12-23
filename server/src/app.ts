@@ -31,7 +31,10 @@ export function createApp(deps: {
   authController?: AuthController;
 } = {}) {
   const app = express();
-  const getAgent = lazy(() => (deps.buildAgent ?? buildAgent)());
+  const buildReplyAgent = deps.buildAgent ?? buildAgent;
+  const defaultAgent = lazy(() => buildReplyAgent());
+  const getAgent = (disabledTools: readonly string[]) =>
+    disabledTools.length ? buildReplyAgent(undefined, disabledTools) : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
