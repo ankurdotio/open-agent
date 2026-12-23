@@ -83,8 +83,8 @@ export class ChatController {
       role: message.role,
       content: message.content,
     }));
-    // The title agent runs alongside the reply, so the title is usually ready when the reply ends.
-    const titleTask = chat.title === DEFAULT_CHAT_TITLE ? this.nameConversation(chatId, content) : undefined;
+    // Generate the conversation title after the first successful assistant reply.
+    let titleTask: Promise<string | undefined> | undefined;
 
     res.status(200).set({
       'Content-Type': 'text/event-stream',
@@ -110,12 +110,17 @@ export class ChatController {
             role: 'assistant',
             content: event.text,
             toolsUsed: event.toolsUsed,
+            ...(event.usage ? { usage: event.usage } : {}),
           });
+          if (chat.title === DEFAULT_CHAT_TITLE) {
+            titleTask = this.nameConversation(chatId, event.text);
+          }
           writeSseEvent(res, {
             type: 'done',
             messageId: assistantMessage._id.toString(),
             text: event.text,
             toolsUsed: event.toolsUsed,
+            ...(event.usage ? { usage: event.usage } : {}),
           });
           break;
         }
@@ -146,17 +151,32 @@ export class ChatController {
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */
-  private async nameConversation(chatId: string, firstMessage: string): Promise<string | undefined> {
+  private async nameConversation(chatId: string, assistantReply: string): Promise<string | undefined> {
     let title: string;
+    let firstMessage: string;
+
     try {
-      title = await generateTitle(this.getTitleAgent(), firstMessage, AbortSignal.timeout(TITLE_TIMEOUT_MS));
+      const message = await this.messages.findFirstUserMessage(chatId);
+
+      if (!message) {
+        return undefined;
+      }
+
+      firstMessage = message.content;
+    } catch (error) {
+      console.error('Failed to retrieve the first user message.', error);
+      return undefined;
+    }
+    const context = `User: ${firstMessage}\nAssistant: ${assistantReply}`;
+    try {
+      title = await generateTitle(this.getTitleAgent(), context, AbortSignal.timeout(TITLE_TIMEOUT_MS));
     } catch (error) {
       console.error('Title generation failed; using the first message instead.', error);
       title = fallbackTitle(firstMessage);
     }
     try {
-      await this.chats.updateTitle(chatId, title);
-      return title;
+      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      return updatedChat?.title;
     } catch (error) {
       console.error(error);
       return undefined;
