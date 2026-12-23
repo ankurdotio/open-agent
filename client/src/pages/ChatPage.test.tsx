@@ -286,7 +286,7 @@ describe('chat workspace', () => {
       expect.objectContaining({ method: 'POST' }),
     );
   });
-npm test -- src/chat.test.ts
+
   it('stays on the selected chat when the first conversation event arrives late', async () => {
     let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
