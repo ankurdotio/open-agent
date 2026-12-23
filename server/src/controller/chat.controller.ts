@@ -14,7 +14,7 @@ import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
 
 type Agent = ReturnType<typeof buildAgent>;
-type AgentGetter = () => Agent;
+type AgentGetter = (disabledTools: readonly string[]) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
@@ -59,6 +59,17 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
+  /** Replaces the tool settings for a conversation owned by the caller. */
+  updateTools: RequestHandler = async (req, res) => {
+    const { conversationId, disabledTools } = matchedData<{
+      conversationId: string;
+      disabledTools: string[];
+    }>(req);
+    const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
+    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    sendSuccess(res, 200, 'Conversation tools updated', { conversation });
+  };
+
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
@@ -69,19 +80,27 @@ export class ChatController {
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
-    const { content, conversationId } = matchedData<{
+    const {
+      content,
+      conversationId,
+      disabledTools: initialTools,
+    } = matchedData<{
       content: string;
       conversationId?: string;
+      disabledTools?: string[];
     }>(req);
     const userId = req.userId!;
 
-    // Build the agent first so a configuration error never leaves an empty conversation behind.
-    const agent = this.getAgent();
+    if (conversationId && initialTools !== undefined) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Update existing chat tools using the tools endpoint');
+    }
 
-    const chat = conversationId
-      ? await this.findOwned(conversationId, userId)
-      : await this.chats.create(userId);
+    const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
+    const disabledTools = existing?.disabledTools ?? initialTools ?? [];
 
+    // Build the agent before creating a chat so configuration errors leave no empty conversation.
+    const agent = this.getAgent(disabledTools);
+    const chat = existing ?? (await this.chats.create(userId, disabledTools));
     const chatId = chat._id.toString();
 
     // Acquire the in-process generation guard synchronously.
@@ -187,7 +206,7 @@ export class ChatController {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
     const userId = req.userId!;
 
-    await this.findOwned(conversationId, userId);
+    const chat = await this.findOwned(conversationId, userId);
 
     // Acquire the in-process generation guard synchronously.
     if (activeGenerationChats.has(conversationId)) {
@@ -216,7 +235,7 @@ export class ChatController {
       }
 
       const [userMessage, assistantMessage] = latestPair;
-      const agent = this.getAgent();
+      const agent = this.getAgent(chat.disabledTools);
 
       // Keep the latest user prompt in history, but exclude its old assistant answer.
       const history = recentMessages.slice(0, -1).map((message) => ({
