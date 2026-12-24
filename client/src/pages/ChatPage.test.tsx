@@ -223,11 +223,8 @@ describe('chat workspace', () => {
             `event: conversation\ndata: {"conversationId":"chat-new-${bodies.length}","title":"New chat"}\n\n${reply}`,
           );
         }
-        if (url.startsWith('/api/conversation/chat-new-') && !url.endsWith('/messages')) {
-          const style = url.endsWith('1') ? 'detailed' : 'default';
-          return ok({ conversation: { id: url.split('/').at(-1), title: 'New chat', style } });
-        }
-        return undefined;
+        // The refresh of a new chat never finishes here, so the style shown is the one the page kept.
+        return url.startsWith('/api/conversation/chat-new-') ? new Promise<Response>(() => {}) : undefined;
       });
       const user = userEvent.setup();
       renderChat('/chats');

@@ -40,11 +40,12 @@ describe('ResponseStylePicker', () => {
     const picker = screen.getByRole('combobox', { name: 'Response style' });
     await userEvent.tab();
     expect(picker).toHaveFocus();
+    picker.blur(); // Browsers drop focus when the picker is disabled; jsdom does not.
+    expect(document.body).toHaveFocus();
 
     rerender(<ResponseStylePicker style="friendly" disabled={false} saving onChange={vi.fn()} />);
     expect(picker).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('Saving style…');
-    picker.blur(); // Browsers drop focus from a disabled control; jsdom does not.
 
     rerender(<ResponseStylePicker style="friendly" disabled={false} saving={false} onChange={vi.fn()} />);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
