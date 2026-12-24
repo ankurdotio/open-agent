@@ -4,7 +4,16 @@ export type StreamEvent =
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; usage?: TokenUsage }
+  | { type: 'memory-proposal'; content: string }
+  | {
+      type: 'done';
+      messageId: string;
+      text: string;
+      toolsUsed: string[];
+      memoryProposal?: string;
+      memoryUpdated?: boolean;
+      usage?: TokenUsage;
+    }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 

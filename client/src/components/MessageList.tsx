@@ -9,17 +9,15 @@ import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
 import { Skeleton } from './Skeleton.tsx';
 
-type ActiveTool = {
-  name: string;
-  status: 'started' | 'finished'
-};
-
+type ActiveTool = { name: string; status: 'started' | 'finished' };
 type Props = {
   messages: Message[];
   loading?: boolean;
   busy: boolean;
   activeTools: ActiveTool[];
-  onSuggestion: (text: string) => void
+  onSuggestion: (text: string) => void;
+  onConfirmMemory: (messageId: string, content: string) => void;
+  onCancelMemory: (messageId: string) => void;
 };
 
 const suggestions = [
@@ -29,7 +27,15 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, loading = false, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({
+  messages,
+  loading = false,
+  busy,
+  activeTools,
+  onSuggestion,
+  onConfirmMemory,
+  onCancelMemory,
+}: Props) {
   if (loading) {
     return (
       <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
@@ -40,7 +46,7 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
       </div>
     );
   }
-  
+
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -48,8 +54,12 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
         <p className="mt-4 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
           {suggestions.map((text) => (
-            <button key={text} type="button" onClick={() => onSuggestion(text)}
-              className="rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover">
+            <button
+              key={text}
+              type="button"
+              onClick={() => onSuggestion(text)}
+              className="rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover"
+            >
               {text}
             </button>
           ))}
@@ -60,21 +70,46 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
   }
   return (
     <div className="mx-auto max-w-3xl space-y-10">
-      {messages.map((message) => message.role === 'user' ? (
-        <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
-          {message.content}
-        </article>
-      ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
-      ))}
+      {messages.map((message) =>
+        message.role === 'user' ? (
+          <article
+            key={message.id}
+            className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text"
+          >
+            {message.content}
+          </article>
+        ) : (
+          <AssistantMessage
+            key={message.id}
+            message={message}
+            busy={busy}
+            activeTools={activeTools}
+            onConfirmMemory={onConfirmMemory}
+            onCancelMemory={onCancelMemory}
+          />
+        ),
+      )}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+function AssistantMessage({
+  message,
+  busy,
+  activeTools,
+  onConfirmMemory,
+  onCancelMemory,
+}: {
+  message: Message;
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onConfirmMemory: Props['onConfirmMemory'];
+  onCancelMemory: Props['onCancelMemory'];
+}) {
   const pending = message.id === 'assistant-pending';
-  const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
+  const tools = (
+    pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }))
+  ).filter((tool) => tool.name !== 'save_memory');
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
   return (
     <article>
@@ -98,6 +133,36 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
             {message.content}
           </ReactMarkdown>
         </div>
+      )}
+      {message.memoryUpdated && <p className="mt-1 text-xs text-muted">Memory updated</p>}
+      {message.memoryProposal && !message.memoryUpdated && (
+        <section className="mt-4 rounded-card bg-surface p-4" aria-label="Memory save confirmation">
+          <p className="text-sm font-medium">Save this memory?</p>
+          <p className="mt-2 break-words text-sm text-muted">{message.memoryProposal}</p>
+          {message.memoryProposalError && (
+            <p className="mt-2 text-sm text-danger" role="alert">
+              {message.memoryProposalError}
+            </p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              disabled={pending || message.memoryProposalSaving}
+              onClick={() => onConfirmMemory(message.id, message.memoryProposal!)}
+              className="rounded-full bg-accent px-4 py-2 text-sm text-accent-text disabled:opacity-50"
+            >
+              {message.memoryProposalSaving ? 'Saving…' : 'Confirm save'}
+            </button>
+            <button
+              type="button"
+              disabled={pending || message.memoryProposalSaving}
+              onClick={() => onCancelMemory(message.id)}
+              className="rounded-full px-4 py-2 text-sm text-muted hover:bg-hover disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
       )}
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -127,7 +192,11 @@ function CopyButton({ text }: { text: string }) {
     }
   }
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 size-9">
+    <IconButton
+      label={copied ? 'Copied' : 'Copy message'}
+      onClick={() => void copy()}
+      className="-ml-2.5 size-9"
+    >
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
   );
@@ -158,9 +227,7 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
         <Icon name={copied ? 'check' : 'copy'} />
       </IconButton>
 
-      <pre ref={codeRef}>
-        {children}
-      </pre>
+      <pre ref={codeRef}>{children}</pre>
     </div>
   );
 }

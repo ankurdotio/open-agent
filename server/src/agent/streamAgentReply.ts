@@ -1,12 +1,20 @@
 import { AIMessage, AIMessageChunk, ToolMessage } from '@langchain/core/messages';
 import type { buildAgent } from './agent.js';
 import type { TokenUsage } from '../models/message.model.js';
+import { MEMORY_PROPOSAL_PREFIX } from '../tools/saveMemory.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 export type AgentReplyEvent =
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; text: string; toolsUsed: string[]; usage?: TokenUsage };
+  | { type: 'memory-proposal'; content: string }
+  | {
+      type: 'done';
+      text: string;
+      toolsUsed: string[];
+      memoryProposal?: string;
+      usage?: TokenUsage;
+    };
 
 /** Reads the plain text from string or multi-part message content. */
 export function extractText(content: unknown): string {
@@ -43,6 +51,7 @@ export async function* streamAgentReply(
   let turnHasActivity = false;
   let turnHasUsage = false;
   let allTurnsHaveUsage = true;
+  let memoryProposal: string | undefined;
 
   for await (const [message] of stream) {
     if (message instanceof ToolMessage) {
@@ -51,7 +60,14 @@ export async function* streamAgentReply(
         turnHasActivity = false;
         turnHasUsage = false;
       }
-
+      if (message.name === 'save_memory') {
+        const toolResult = String(message.content);
+        if (toolResult.startsWith(MEMORY_PROPOSAL_PREFIX)) {
+          memoryProposal = toolResult.slice(MEMORY_PROPOSAL_PREFIX.length);
+          yield { type: 'memory-proposal', content: memoryProposal };
+        }
+        continue;
+      }
       if (!message.name) continue;
       if (!toolsUsed.includes(message.name)) toolsUsed.push(message.name);
       yield { type: 'tool', name: message.name, status: 'finished' };
@@ -76,6 +92,7 @@ export async function* streamAgentReply(
         if (startedIds.has(id)) continue;
         startedIds.add(id);
         finalParts.length = 0;
+        if (call.name === 'save_memory') continue;
         yield { type: 'tool', name: call.name, status: 'started' };
       }
 
@@ -108,5 +125,11 @@ export async function* streamAgentReply(
     };
   }
 
-  yield { type: 'done', text, toolsUsed, ...(usage ? { usage } : {}) };
+  yield {
+    type: 'done',
+    text,
+    toolsUsed,
+    ...(memoryProposal ? { memoryProposal } : {}),
+    ...(usage ? { usage } : {}),
+  };
 }
