@@ -96,4 +96,35 @@ describe('MessageList read aloud', () => {
     expect(synthesis.cancel).toHaveBeenCalledTimes(1);
     expect(stopButtons()).toHaveLength(0);
   });
+
+    it('shows no button on user or streaming messages', () => {
+    render(
+      <MessageList busy activeTools={[]} onSuggestion={vi.fn()}
+        messages={[
+          { id: 'user-1', role: 'user', content: 'Hi' },
+          { id: 'assistant-pending', role: 'assistant', content: 'Typing' },
+        ]} />,
+    );
+
+    expect(readButtons()).toHaveLength(0);
+  });
+
+  it('cancels speech when a new message is sent', async () => {
+    const { rerender } = await readFirst();
+    synthesis.cancel.mockClear();
+
+    rerender(<MessageList chatId="chat-1" messages={messages} busy activeTools={[]} onSuggestion={vi.fn()} />);
+
+    expect(synthesis.cancel).toHaveBeenCalledTimes(1);
+    expect(stopButtons()).toHaveLength(0);
+  });
+
+  it('cancels speech when the list unmounts', async () => {
+    const { unmount } = await readFirst();
+    synthesis.cancel.mockClear();
+
+    unmount();
+
+    expect(synthesis.cancel).toHaveBeenCalledTimes(1);
+  });
 });
