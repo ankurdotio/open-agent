@@ -1,4 +1,5 @@
 import { MessageModel, type TokenUsage } from '../models/message.model.js';
+import { Types } from 'mongoose';
 
 /** Provides persistence for a chat's messages. */
 export class MessageDAO {
@@ -25,20 +26,57 @@ export class MessageDAO {
     return messages.reverse();
   }
 
-  /** Searches messages belonging to a user. */
+  /** Searches messages and joins their owner-scoped conversations in one aggregation. */
   async searchByUser(userId: string, query: string) {
-    return MessageModel.find(
+    return MessageModel.aggregate([
       {
-        userId,
-        $text: { $search: query },
+        $match: {
+          userId: new Types.ObjectId(userId),
+          $text: { $search: query },
+        },
       },
       {
-        score: { $meta: 'textScore' },
+        $set: {
+          score: { $meta: 'textScore' },
+        },
       },
-    )
-      .sort({ score: { $meta: 'textScore' } })
-      .limit(20)
-      .exec();
+      {
+        $sort: { score: -1 },
+      },
+      {
+        $lookup: {
+          from: 'chats',
+          let: { chatId: '$chatId', messageUserId: '$userId' },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $and: [{ $eq: ['$_id', '$$chatId'] }, { $eq: ['$userId', '$$messageUserId'] }],
+                },
+              },
+            },
+            {
+              $project: { _id: 0, title: 1 },
+            },
+          ],
+          as: 'chat',
+        },
+      },
+      {
+        $unwind: '$chat',
+      },
+      {
+        $project: {
+          _id: 1,
+          chatId: 1,
+          content: 1,
+          chatTitle: '$chat.title',
+        },
+      },
+      {
+        $limit: 20,
+      },
+    ]).exec();
   }
 
   /** Retrieves the earliest user message in a chat. */

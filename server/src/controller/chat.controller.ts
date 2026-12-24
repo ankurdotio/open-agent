@@ -76,33 +76,18 @@ export class ChatController {
 
     const messages = await this.messages.searchByUser(userId, q);
 
-    const chatIds = [...new Set(messages.map((message) => message.chatId.toString()))];
-
-    const chats = await Promise.all(chatIds.map((chatId) => this.chats.findByIdForUser(chatId, userId)));
-
-    const chatTitles = new Map(
-      chats.filter((chat) => chat !== null).map((chat) => [chat._id.toString(), chat.title]),
-    );
-
-    const results = messages.flatMap((message) => {
-      const chatId = message.chatId.toString();
-      const chatTitle = chatTitles.get(chatId);
-
-      if (!chatTitle) return [];
-
+    const results = messages.map((message) => {
       const content = message.content;
       const matchIndex = content.toLowerCase().indexOf(q.toLowerCase());
 
       const start = matchIndex >= 0 ? Math.max(0, matchIndex - 60) : 0;
 
-      return [
-        {
-          chatId,
-          chatTitle,
-          messageId: message._id.toString(),
-          snippet: content.slice(start, start + 120),
-        },
-      ];
+      return {
+        chatId: message.chatId.toString(),
+        chatTitle: message.chatTitle,
+        messageId: message._id.toString(),
+        snippet: content.slice(start, start + 120),
+      };
     });
 
     sendSuccess(res, 200, 'Messages search completed', { results });
