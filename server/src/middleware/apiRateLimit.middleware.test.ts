@@ -84,3 +84,46 @@ describe('API rate limit', () => {
     expect(JSON.stringify(line)).not.toContain('Redis is offline');
   });
 });
+
+describe('outage fallback and log throttling', () => {
+  afterEach(vi.restoreAllMocks);
+
+  it('applies a bounded fallback quota and logs the store error only once', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const store: RateLimitStore = { increment: () => Promise.reject(new Error('Redis is offline')) };
+    const app = appWith(store);
+
+    await request(app).get('/ping').expect(200);
+    await request(app).get('/ping').expect(200);
+    await request(app).get('/ping').expect(429);
+
+    const warnings = log.mock.calls.filter((call) => String(call[0]).includes('rate_limit_store_error'));
+    expect(warnings).toHaveLength(1);
+  });
+});
+
+describe('Redis store bounds', () => {
+  function stalledClient() {
+    const chain = {
+      incr: () => chain,
+      pExpire: () => chain,
+      pTTL: () => chain,
+      exec: () => new Promise(() => undefined),
+    };
+    return { multi: () => chain } as never;
+  }
+
+  it('abandons a stalled command at the deadline', async () => {
+    const { RedisRateLimitStore, RateLimitStoreTimeoutError } = await import('./apiRateLimit.middleware.js');
+    const store = new RedisRateLimitStore(stalledClient(), { deadlineMs: 20 });
+    await expect(store.increment('api:1.2.3.4', 1000)).rejects.toBeInstanceOf(RateLimitStoreTimeoutError);
+  });
+
+  it('rejects commands beyond the in-flight queue limit', async () => {
+    const { RedisRateLimitStore, RateLimitQueueFullError } = await import('./apiRateLimit.middleware.js');
+    const store = new RedisRateLimitStore(stalledClient(), { deadlineMs: 50, maxInFlight: 1 });
+    const first = store.increment('api:1.2.3.4', 1000).catch((e: unknown) => e);
+    await expect(store.increment('api:1.2.3.4', 1000)).rejects.toBeInstanceOf(RateLimitQueueFullError);
+    await first;
+  });
+});
