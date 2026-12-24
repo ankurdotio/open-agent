@@ -186,4 +186,63 @@ describe('ChatController sendMessage abort handling', () => {
     expect(createMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', content: 'Hello' }));
     expect(res.chunks.join('')).not.toContain('event: done');
   });
+
+  it('does not start title generation if the client disconnects while saving the completed assistant message', async () => {
+    const userId = new mongoose.Types.ObjectId().toString();
+    const chatId = new mongoose.Types.ObjectId();
+    const res = new FakeResponse();
+
+    const createMessage = vi.fn().mockImplementation(async (input: { role: 'user' | 'assistant'; content: string }) => {
+      if (input.role === 'assistant') {
+        res.disconnect();
+      }
+      return {
+        _id: new mongoose.Types.ObjectId(),
+        chatId,
+        userId: new mongoose.Types.ObjectId(userId),
+        role: input.role,
+        content: input.content,
+      };
+    });
+
+    const updateTitleIfCurrent = vi.fn();
+    const chats = {
+      create: vi.fn().mockResolvedValue({ _id: chatId, title: DEFAULT_CHAT_TITLE }),
+      touch: vi.fn().mockResolvedValue(undefined),
+      updateTitleIfCurrent,
+    } as unknown as ChatDAO;
+
+    const findFirstUserMessage = vi.fn().mockResolvedValue({ content: 'Hello' });
+    const messages = {
+      create: createMessage,
+      findRecentForChat: vi.fn().mockResolvedValue([{ role: 'user', content: 'Hello' }]),
+      findFirstUserMessage,
+    } as unknown as MessageDAO;
+
+    const fakeAgent = {
+      stream: vi.fn(async () =>
+        (async function* () {
+          yield [new AIMessageChunk('Completed answer')];
+        })(),
+      ),
+    } as unknown as Agent;
+
+    const titleInvoke = vi.fn();
+    const titleAgent = { invoke: titleInvoke } as unknown as TitleAgent;
+
+    const controller = new ChatController(
+      () => fakeAgent,
+      () => titleAgent,
+      chats,
+      messages,
+    );
+
+    const req = await makeRequest('Hello', userId);
+    await controller.sendMessage(req, res as unknown as Response, vi.fn());
+
+    expect(createMessage).toHaveBeenCalledTimes(2);
+    expect(findFirstUserMessage).not.toHaveBeenCalled();
+    expect(titleInvoke).not.toHaveBeenCalled();
+    expect(updateTitleIfCurrent).not.toHaveBeenCalled();
+  });
 });
