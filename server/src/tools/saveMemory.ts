@@ -26,6 +26,10 @@ export function createSaveMemoryTool(context: SaveMemoryContext) {
 
       const result = await memoryDAO.saveMemoryWithLimit(context.userId, content);
 
+      if (result.status === 'disabled') {
+        return 'Memory is currently turned off in your settings.';
+      }
+
       if (result.status === 'duplicate') {
         return 'This fact is already saved in memory.';
       }
@@ -46,7 +50,9 @@ export function createSaveMemoryTool(context: SaveMemoryContext) {
           .trim()
           .min(1, 'Memory cannot be empty.')
           .max(200, 'Memory must be 200 characters or fewer.')
-          .describe('A single concise fact or preference to remember about the user. Example: "I prefer TypeScript."'),
+          .describe(
+            'A single concise fact or preference to remember about the user. Example: "I prefer TypeScript."',
+          ),
       }),
     },
   );
