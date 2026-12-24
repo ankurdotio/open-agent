@@ -50,6 +50,7 @@ export function ChatPage() {
   const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const startedChatId = useRef<string | null>(null);
+  const savedStyleCount = useRef(0);
   const currentChatId = useRef(chatId);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
@@ -184,6 +185,7 @@ export function ChatPage() {
     setPendingStyle({ chatId, style: next });
     try {
       const updatedChat = await updateChatStyle(chatId, next);
+      savedStyleCount.current += 1;
       setChats((current) =>
         current.map((chat) => chat.id === chatId ? { ...chat, style: updatedChat.style } : chat));
     } catch (reason) {
@@ -197,7 +199,8 @@ export function ChatPage() {
 
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
-    setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
+    // A rename never changes the style, so keep the one shown here: it may be newer than this response.
+    setChats((current) => current.map((chat) => chat.id === id ? { ...updatedChat, style: chat.style } : chat));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -253,8 +256,16 @@ export function ChatPage() {
   }
 
   function refreshChat(chatId: string) {
+    const countBefore = savedStyleCount.current;
     getChat(chatId)
-      .then((updatedChat) => setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat)))
+      .then((updatedChat) => {
+        // A style saved while this request was loading is newer than the one in its response.
+        const keepStyle = savedStyleCount.current !== countBefore;
+        setChats((current) => current.map((chat) => {
+          if (chat.id !== chatId) return chat;
+          return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
+        }));
+      })
       .catch(() => {});
   }
 
