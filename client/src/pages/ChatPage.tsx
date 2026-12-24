@@ -182,7 +182,6 @@ export function ChatPage() {
       setNewChatStyle(next);
       return;
     }
-    if (pendingStyle) return;
     setError('');
     setPendingStyles((current) => ({ ...current, [chatId]: next }));
     try {
@@ -373,7 +372,7 @@ export function ChatPage() {
           <div className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center gap-2">
             <ChatToolsMenu key={chatId ?? 'new'} disabledTools={disabledTools} busy={busy}
               onLoad={loadChatTools} onChange={changeChatTools} />
-            <ResponseStylePicker style={style} disabled={busy || chatIsMissing}
+            <ResponseStylePicker style={style} disabled={busy || chatIsMissing} saving={Boolean(pendingStyle)}
               onChange={(next) => void changeStyle(next)} />
           </div>
           <MessageInput value={prompt} busy={busy || savingTools || Boolean(pendingStyle)} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />

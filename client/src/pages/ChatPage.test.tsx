@@ -296,14 +296,16 @@ describe('chat workspace', () => {
       await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
       await user.selectOptions(stylePicker(), 'Detailed');
       expect(stylePicker()).toHaveDisplayValue('Detailed');
-      await user.selectOptions(stylePicker(), 'Friendly');
-      expect(stylePicker()).toHaveDisplayValue('Detailed');
+      expect(stylePicker()).toBeDisabled();
+      expect(screen.getByText('Saving style…')).toBeInTheDocument();
       await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
       expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
       expect(fetchMock).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
 
       await act(async () => finishSave(ok({ conversation: { ...styledChats[0], style: 'detailed' } })));
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+      expect(screen.queryByText('Saving style…')).not.toBeInTheDocument();
+      expect(stylePicker()).toBeEnabled();
       expect(stylePicker()).toHaveDisplayValue('Detailed');
       expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/style'))).toHaveLength(1);
     });
