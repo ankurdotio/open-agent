@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
+import {
+  getChat,
+  listChats,
+  listMessages,
+  renameChat,
+  streamMessage,
+  updateChatTools,
+  type Chat,
+  type Message,
+} from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -28,6 +37,8 @@ export function ChatPage() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [chats, setChats] = useState<Chat[]>([]);
+  const [chatsStatus, setChatsStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [settledChatId, setSettledChatId] = useState<string>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -47,9 +58,10 @@ export function ChatPage() {
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
+  const messagesLoading = chatId !== undefined && settledChatId !== chatId;
   const activeTitle = chats.find((chat) => chat.id === chatId)?.title;
   const disabledTools = chatId
-    ? chats.find((chat) => chat.id === chatId)?.disabledTools ?? []
+    ? (chats.find((chat) => chat.id === chatId)?.disabledTools ?? [])
     : newChatDisabledTools;
 
   function resetAutoScroll() {
@@ -63,8 +75,15 @@ export function ChatPage() {
   }, [chatId]);
 
   useEffect(() => {
-    listChats().then(setChats)
-      .catch((reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.'));
+    listChats()
+      .then((loadedChats) => {
+        setChats(loadedChats);
+        setChatsStatus('loaded');
+      })
+      .catch((reason: unknown) => {
+        setChatsStatus('failed');
+        setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.');
+      });
   }, []);
 
   useEffect(() => {
@@ -74,17 +93,20 @@ export function ChatPage() {
 
     if (!chatId) {
       resetAutoScroll();
+      setSettledChatId(undefined);
       setMessages([]);
     } else if (startedChatId.current === chatId) {
       // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
       resetAutoScroll();
+      setSettledChatId(undefined);
       setMessages([]);
       listMessages(chatId)
         .then((loadedMessages) => {
           if (!ignore) {
             resetAutoScroll();
+            setSettledChatId(chatId);
             setMessages((current) => {
               const streamedAssistantById = new Map(
                 current
@@ -92,17 +114,21 @@ export function ChatPage() {
                   .map((message) => [message.id, message]),
               );
               const loadedIds = new Set(loadedMessages.map((message) => message.id));
-              const latestLoadedMessages = loadedMessages.map((message) =>
-                streamedAssistantById.get(message.id) ?? message);
-              const streamedAssistantMessages = [...streamedAssistantById.values()]
-                .filter((message) => !loadedIds.has(message.id));
+              const latestLoadedMessages = loadedMessages.map(
+                (message) => streamedAssistantById.get(message.id) ?? message,
+              );
+              const streamedAssistantMessages = [...streamedAssistantById.values()].filter(
+                (message) => !loadedIds.has(message.id),
+              );
               const pendingMessages = current.filter((message) => message.id === 'assistant-pending');
               return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
             });
           }
         })
         .catch((reason: unknown) => {
-          if (!ignore) setError(reason instanceof ApiError ? reason.message : 'Unable to load messages.');
+          if (ignore) return;
+          setSettledChatId(chatId);
+          setError(reason instanceof ApiError ? reason.message : 'Unable to load messages.');
         });
     }
 
@@ -139,7 +165,7 @@ export function ChatPage() {
     setChats((current) => {
       const existing = current.find((item) => item.id === chat.id);
       return existing
-        ? current.map((item) => item.id === chat.id ? { ...item, disabledTools: chat.disabledTools } : item)
+        ? current.map((item) => (item.id === chat.id ? { ...item, disabledTools: chat.disabledTools } : item))
         : [chat, ...current];
     });
   }
@@ -163,7 +189,7 @@ export function ChatPage() {
 
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
-    setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
+    setChats((current) => current.map((chat) => (chat.id === id ? updatedChat : chat)));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -179,7 +205,8 @@ export function ChatPage() {
     setActiveTools([]);
     setBusy(true);
     resetAutoScroll();
-    setMessages((current) => [...current,
+    setMessages((current) => [
+      ...current,
       { id: crypto.randomUUID(), role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
@@ -191,10 +218,13 @@ export function ChatPage() {
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
       }
     } catch (reason) {
-      const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
-        || (responseChatId !== undefined && startedChatId.current === responseChatId);
+      const responseIsVisible =
+        currentChatId.current === (responseChatId ?? submittedChatId) ||
+        (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
-        setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
+        setError(
+          reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.',
+        );
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
     } finally {
@@ -219,13 +249,21 @@ export function ChatPage() {
 
   function refreshChat(chatId: string) {
     getChat(chatId)
-      .then((updatedChat) => setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat)))
+      .then((updatedChat) =>
+        setChats((current) => current.map((chat) => (chat.id === chatId ? updatedChat : chat))),
+      )
       .catch(() => {});
   }
 
-  function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string, initialTools: string[] = []) {
-    const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
-      || (responseChatId !== undefined && startedChatId.current === responseChatId);
+  function applyEvent(
+    event: StreamEvent,
+    submittedChatId?: string,
+    responseChatId?: string,
+    initialTools: string[] = [],
+  ) {
+    const responseIsVisible =
+      currentChatId.current === (responseChatId ?? submittedChatId) ||
+      (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
@@ -236,22 +274,39 @@ export function ChatPage() {
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
           return sentChat
-            ? [{ ...sentChat, updatedAt: new Date().toISOString() }, ...current.filter((chat) => chat.id !== sentChatId)]
+            ? [
+                { ...sentChat, updatedAt: new Date().toISOString() },
+                ...current.filter((chat) => chat.id !== sentChatId),
+              ]
             : current;
         });
         refreshChat(sentChatId);
         return;
       }
-      setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString(), disabledTools: initialTools }, ...current]);
+      setChats((current) => [
+        {
+          id: event.conversationId,
+          title: event.title,
+          updatedAt: new Date().toISOString(),
+          disabledTools: initialTools,
+        },
+        ...current,
+      ]);
       refreshChat(event.conversationId);
       if (!responseIsVisible) return;
       // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
+      setSettledChatId(event.conversationId);
       navigate(`/chats/${event.conversationId}`, { replace: true });
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
-      setMessages((current) => current.map((message) =>
-        message.id === 'assistant-pending' ? { ...message, content: message.content + event.text } : message));
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === 'assistant-pending'
+            ? { ...message, content: message.content + event.text }
+            : message,
+        ),
+      );
     } else if (event.type === 'tool') {
       if (!responseIsVisible) return;
       setActiveTools((current) => {
@@ -279,8 +334,9 @@ export function ChatPage() {
         return [...current, reply];
       });
     } else if (event.type === 'title') {
-      setChats((current) => current.map((chat) =>
-        chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
+      setChats((current) =>
+        current.map((chat) => (chat.id === event.conversationId ? { ...chat, title: event.title } : chat)),
+      );
     } else if (event.type === 'error') {
       if (!responseIsVisible) return;
       setError(event.message);
@@ -291,11 +347,27 @@ export function ChatPage() {
 
   return (
     <div className="flex h-dvh min-h-120 bg-background">
-      <ChatSidebar chats={chats} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
-        onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
-        onCollapse={collapseSidebar} />
+      <ChatSidebar
+        chats={chats}
+        status={chatsStatus}
+        chatId={chatId}
+        userName={user?.name}
+        open={sidebarOpen}
+        collapsed={sidebarCollapsed}
+        onNewChat={newChat}
+        onRenameChat={handleRenameChat}
+        onSignOut={() => void logout()}
+        onClose={() => setSidebarOpen(false)}
+        onCollapse={collapseSidebar}
+      />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
+        <AppHeader
+          title={title}
+          sidebarCollapsed={sidebarCollapsed}
+          onMenuClick={openSidebar}
+          messages={messages}
+          busy={busy}
+        />
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -311,17 +383,47 @@ export function ChatPage() {
             lastScrollTopRef.current = scrollTop;
           }}
         >
-          <MessageList chatId={chatId} messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+          {messagesLoading && chatsStatus !== 'loading' && (
+            <p role="status" className="sr-only">
+              Loading…
+            </p>
+          )}
+          <MessageList
+            chatId={chatId}
+            messages={messages}
+            loading={messagesLoading}
+            busy={busy}
+            activeTools={activeTools}
+            onSuggestion={applySuggestion}
+          />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
-          {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
+          {error && (
+            <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">
+              {error}
+            </p>
+          )}
           <div className="mx-auto mb-2 max-w-3xl">
-            <ChatToolsMenu key={chatId ?? 'new'} disabledTools={disabledTools} busy={busy}
-              onLoad={loadChatTools} onChange={changeChatTools} />
+            <ChatToolsMenu
+              key={chatId ?? 'new'}
+              disabledTools={disabledTools}
+              busy={busy}
+              onLoad={loadChatTools}
+              onChange={changeChatTools}
+            />
           </div>
-          <MessageInput value={prompt} busy={busy || savingTools} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
-          <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
+          <MessageInput
+            value={prompt}
+            busy={busy || savingTools}
+            inputRef={input}
+            voice={voice}
+            onChange={setPrompt}
+            onSubmit={submit}
+          />
+          <p className="mt-3 text-center text-xs text-muted">
+            AI can make mistakes. Check important information.
+          </p>
         </div>
       </main>
     </div>
