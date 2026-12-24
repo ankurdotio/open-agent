@@ -239,6 +239,18 @@ describe('chat workspace', () => {
       await waitFor(() => expect(bodies).toEqual([{ content: 'Hello', style: 'detailed' }, { content: 'Bye' }]));
     });
 
+    it('goes back to Default when New chat is clicked before sending anything', async () => {
+      mockApi(() => undefined);
+      const user = userEvent.setup();
+      renderChat('/chats');
+      await user.selectOptions(stylePicker(), 'Concise');
+      expect(stylePicker()).toHaveDisplayValue('Concise');
+
+      await user.click(screen.getByRole('button', { name: 'New chat' }));
+
+      expect(stylePicker()).toHaveDisplayValue('Default');
+    });
+
     it('shows each chat its own style and saves a change only for the open chat', async () => {
       const fetchMock = mockApi((url, init) => {
         if (url !== '/api/conversation/chat-1/style') return undefined;
