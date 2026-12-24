@@ -29,6 +29,32 @@ describe('huggingface_model_search tool', () => {
     );
   });
 
+  it('searches for text-to-speech models by task', async () => {
+    const fetchMock = mockFetch([{ id: 'facebook/mms-tts-eng', pipeline_tag: 'text-to-speech' }]);
+
+    const result = await huggingFaceModelSearch.invoke({ task: 'text-to-speech' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const params = new URL(fetchMock.mock.calls[0][0]).searchParams;
+    expect(params.get('pipeline_tag')).toBe('text-to-speech');
+    expect(params.has('search')).toBe(false);
+    expect(result).toContain('facebook/mms-tts-eng');
+    expect(result).toContain('(text-to-speech)');
+  });
+
+  it('searches for text-to-speech models by name and task', async () => {
+    const fetchMock = mockFetch([{ id: 'facebook/mms-tts-eng', pipeline_tag: 'text-to-speech' }]);
+
+    const result = await huggingFaceModelSearch.invoke({ search: 'tts', task: 'text-to-speech' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const params = new URL(fetchMock.mock.calls[0][0]).searchParams;
+    expect(params.get('search')).toBe('tts');
+    expect(params.get('pipeline_tag')).toBe('text-to-speech');
+    expect(result).toContain('facebook/mms-tts-eng');
+    expect(result).toContain('(text-to-speech)');
+  });
+
   it('sends the search word to the API', async () => {
     const fetchMock = mockFetch([]);
 
