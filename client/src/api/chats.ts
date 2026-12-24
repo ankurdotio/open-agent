@@ -1,6 +1,13 @@
 import { request, requestStream } from './client.ts';
 
-export type Chat = { id: string; title: string; updatedAt?: string; disabledTools?: string[] };
+export type ResponseStyle = 'default' | 'concise' | 'detailed' | 'friendly';
+export type Chat = {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  disabledTools?: string[];
+  style?: ResponseStyle;
+};
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
@@ -33,6 +40,13 @@ export async function updateChatTools(chatId: string, disabledTools: string[]): 
   })).conversation;
 }
 
+export async function updateChatStyle(chatId: string, style: ResponseStyle): Promise<Chat> {
+  return (await request<{ conversation: Chat }>(`/conversation/${chatId}/style`, {
+    method: 'PATCH',
+    body: JSON.stringify({ style }),
+  })).conversation;
+}
+
 export async function renameChat(chatId: string, title: string): Promise<Chat> {
   return (await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
     method: 'PATCH',
@@ -41,13 +55,19 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
-export function streamMessage(content: string, conversationId?: string, disabledTools?: string[]): Promise<Response> {
+export function streamMessage(
+  content: string,
+  conversationId?: string,
+  disabledTools?: string[],
+  style?: ResponseStyle,
+): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
     body: JSON.stringify({
       content,
       conversationId,
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
+      style: conversationId || style === 'default' ? undefined : style,
     }),
   });
 }
