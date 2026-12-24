@@ -7,6 +7,7 @@ import { chatToMarkdown, chatTitleToFilename } from '../utils/chatMarkdown.ts';
 
 type Props = {
   title: string;
+  loading?: boolean,
   sidebarCollapsed: boolean;
   onMenuClick: () => void;
   messages?: readonly Message[];
@@ -15,6 +16,7 @@ type Props = {
 
 export function AppHeader({
   title,
+  loading = false,
   sidebarCollapsed,
   onMenuClick,
   messages = [],
@@ -61,6 +63,7 @@ export function AppHeader({
       <CopyButton
         text={conversationText}
         label="Copy conversation"
+        disabled={messages.length==0 || loading || busy}
         showLabel
         className="!inline-flex !h-10 !w-auto shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-text"
       />
