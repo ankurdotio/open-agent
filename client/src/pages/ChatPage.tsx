@@ -10,6 +10,7 @@ import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
+import { ReplyAnnouncer } from '../components/ReplyAnnouncer.tsx';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
@@ -32,6 +33,7 @@ export function ChatPage() {
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
@@ -73,12 +75,14 @@ export function ChatPage() {
     setError('');
 
     if (!chatId) {
+      setAnnouncement('');
       resetAutoScroll();
       setMessages([]);
     } else if (startedChatId.current === chatId) {
       // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
+      setAnnouncement('');
       resetAutoScroll();
       setMessages([]);
       listMessages(chatId)
@@ -178,6 +182,7 @@ export function ChatPage() {
     setError('');
     setActiveTools([]);
     setBusy(true);
+    setAnnouncement('QuietChat is replying');
     resetAutoScroll();
     setMessages((current) => [...current,
       { id: crypto.randomUUID(), role: 'user', content },
@@ -194,6 +199,7 @@ export function ChatPage() {
       const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
         || (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
+        setAnnouncement('');
         setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
@@ -254,12 +260,14 @@ export function ChatPage() {
         message.id === 'assistant-pending' ? { ...message, content: message.content + event.text } : message));
     } else if (event.type === 'tool') {
       if (!responseIsVisible) return;
+      if (event.status === 'started') setAnnouncement(`Using ${event.name.replace(/[_-]+/g, ' ')}`);
       setActiveTools((current) => {
         const existing = current.filter((tool) => tool.name !== event.name);
         return [...existing, { name: event.name, status: event.status }];
       });
     } else if (event.type === 'done') {
       if (!responseIsVisible) return;
+      setAnnouncement('Reply ready');
       setMessages((current) => {
         const reply: Message = {
           id: event.messageId,
@@ -283,6 +291,7 @@ export function ChatPage() {
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
     } else if (event.type === 'error') {
       if (!responseIsVisible) return;
+      setAnnouncement('');
       setError(event.message);
       setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       setActiveTools([]);
@@ -295,6 +304,7 @@ export function ChatPage() {
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <ReplyAnnouncer message={announcement} />
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
         <section
           ref={scrollContainerRef}
