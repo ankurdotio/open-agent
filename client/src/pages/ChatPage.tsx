@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
+import {
+  getChat,
+  listChats,
+  listMessages,
+  renameChat,
+  streamEditMessage,
+  streamMessage,
+  updateChatTools,
+  type Chat,
+  type Message,
+} from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -87,7 +97,6 @@ export function ChatPage() {
       setSettledChatId(undefined);
       setMessages([]);
     } else if (startedChatId.current === chatId) {
-      // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
       resetAutoScroll();
@@ -181,13 +190,31 @@ export function ChatPage() {
     setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
   }
 
+  async function consumeStream(
+    response: Response,
+    submittedChatId?: string,
+    initialResponseChatId?: string,
+    initialTools: string[] = [],
+  ) {
+    let responseChatId = initialResponseChatId;
+
+    if (!response.body) throw new Error('The server did not start a response stream.');
+
+    for await (const streamEvent of readSseStream(response.body)) {
+      applyEvent(streamEvent, submittedChatId, responseChatId, initialTools);
+      if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = prompt.trim();
     if (!content || busy || savingTools) return;
+
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
-    let responseChatId = chatId;
+    const responseChatId = chatId;
+
     abortVoice();
     setPrompt('');
     setError('');
@@ -198,19 +225,63 @@ export function ChatPage() {
       { id: crypto.randomUUID(), role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
+
     try {
-      const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
-      if (!response.body) throw new Error('The server did not start a response stream.');
-      for await (const streamEvent of readSseStream(response.body)) {
-        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools);
-        if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
-      }
+      const response = await streamMessage(
+        content,
+        chatId,
+        chatId ? undefined : submittedDisabledTools,
+      );
+      await consumeStream(response, submittedChatId, responseChatId, submittedDisabledTools);
     } catch (reason) {
-      const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
-        || (responseChatId !== undefined && startedChatId.current === responseChatId);
+      const responseIsVisible = currentChatId.current === submittedChatId
+        || (submittedChatId !== undefined && startedChatId.current === submittedChatId);
+
       if (responseIsVisible) {
         setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleEditMessage(messageId: string, content: string) {
+    if (!chatId || busy) return;
+
+    const submittedChatId = chatId;
+    abortVoice();
+    setError('');
+    setActiveTools([]);
+    setBusy(true);
+    resetAutoScroll();
+
+    setMessages((current) => {
+      const editedMessageIndex = current.findIndex((message) => message.id === messageId);
+      if (editedMessageIndex === -1) return current;
+
+      return [
+        ...current.slice(0, editedMessageIndex),
+        { ...current[editedMessageIndex], content },
+        { id: 'assistant-pending', role: 'assistant', content: '' },
+      ];
+    });
+
+    try {
+      const response = await streamEditMessage(submittedChatId, messageId, content);
+      await consumeStream(response, submittedChatId, submittedChatId);
+      refreshChat(submittedChatId);
+    } catch (reason) {
+      const responseIsVisible = currentChatId.current === submittedChatId;
+
+      if (responseIsVisible) {
+        setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
+        setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+        listMessages(submittedChatId)
+          .then((loadedMessages) => {
+            if (currentChatId.current === submittedChatId) setMessages(loadedMessages);
+          })
+          .catch(() => {});
       }
     } finally {
       setBusy(false);
@@ -238,15 +309,17 @@ export function ChatPage() {
       .catch(() => {});
   }
 
-  function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string, initialTools: string[] = []) {
+  function applyEvent(
+    event: StreamEvent,
+    submittedChatId?: string,
+    responseChatId?: string,
+    initialTools: string[] = [],
+  ) {
     const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
-        // The server has saved the message, so move this chat to the top now instead of waiting
-        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
-        // even when another chat is selected, so the sidebar always matches the server's order.
         const sentChatId = event.conversationId;
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
@@ -257,10 +330,18 @@ export function ChatPage() {
         refreshChat(sentChatId);
         return;
       }
-      setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString(), disabledTools: initialTools }, ...current]);
+
+      setChats((current) => [
+        {
+          id: event.conversationId,
+          title: event.title,
+          updatedAt: new Date().toISOString(),
+          disabledTools: initialTools,
+        },
+        ...current,
+      ]);
       refreshChat(event.conversationId);
       if (!responseIsVisible) return;
-      // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
       navigate(`/chats/${event.conversationId}`, { replace: true });
@@ -327,8 +408,17 @@ export function ChatPage() {
             lastScrollTopRef.current = scrollTop;
           }}
         >
-          {messagesLoading && chatsStatus !== 'loading' && <p role="status" className="sr-only">Loading…</p>}
-          <MessageList messages={messages} loading={messagesLoading} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+          {messagesLoading && chatsStatus !== 'loading' && (
+            <p role="status" className="sr-only">Loading…</p>
+          )}
+          <MessageList
+            messages={messages}
+            loading={messagesLoading}
+            busy={busy}
+            activeTools={activeTools}
+            onSuggestion={applySuggestion}
+            onEdit={handleEditMessage}
+          />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">

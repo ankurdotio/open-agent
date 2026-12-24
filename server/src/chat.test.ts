@@ -34,6 +34,24 @@ function conversationIdFrom(stream: string) {
   return /event: conversation\ndata: \{"conversationId":"([a-f0-9]{24})"/.exec(stream)?.[1] ?? '';
 }
 
+/** Creates a message with a predictable timestamp for ordering tests. */
+async function createMessage(
+  chatId: string,
+  userId: mongoose.Types.ObjectId,
+  role: 'user' | 'assistant',
+  content: string,
+  createdAt: Date,
+) {
+  return MessageModel.create({
+    chatId,
+    userId,
+    role,
+    content,
+    createdAt,
+    updatedAt: createdAt,
+  });
+}
+
 describe('conversation API', () => {
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
@@ -42,7 +60,11 @@ describe('conversation API', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await Promise.all([ChatModel.deleteMany({}), MessageModel.deleteMany({}), UserModel.deleteMany({})]);
+    await Promise.all([
+      ChatModel.deleteMany({}),
+      MessageModel.deleteMany({}),
+      UserModel.deleteMany({}),
+    ]);
   });
 
   afterAll(async () => {
@@ -144,11 +166,9 @@ describe('conversation API', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const titleModel = new ScriptedModel([new AIMessage('Docker Networking')]);
-
     const titleSpy = vi.spyOn(titleModel, '_generate');
 
     const replyModel = new ScriptedModel([new AIMessage('Docker containers communicate through networks.')]);
-
     vi.spyOn(replyModel, '_generate').mockRejectedValueOnce(new Error('Simulated assistant failure'));
 
     const app = createApp({
@@ -169,10 +189,14 @@ describe('conversation API', () => {
     expect(titleSpy).not.toHaveBeenCalled();
 
     expect((await ChatModel.findById(chatId))?.title).toBe('New chat');
-    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`).send({
-      content: 'Please try again.',
-      conversationId: chatId,
-    });
+
+    const second = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        content: 'Please try again.',
+        conversationId: chatId,
+      });
 
     expect(second.text).toContain('event: done');
     expect(second.text).toContain('event: title');
@@ -192,19 +216,37 @@ describe('conversation API', () => {
   });
 
   it('continues an existing conversation without creating or renaming one', async () => {
-    const app = scriptedApp([new AIMessage('Hi!'), new AIMessage('Still here.')], [new AIMessage('Friendly Greeting')]);
+    const app = scriptedApp(
+      [new AIMessage('Hi!'), new AIMessage('Still here.')],
+      [new AIMessage('Friendly Greeting')],
+    );
     const token = await register(app, 'continue@example.com');
-    const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello' });
+
     const chatId = conversationIdFrom(first.text);
-    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+
+    const second = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Are you there?', conversationId: chatId });
+
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
 
     expect(second.status).toBe(200);
-    expect(second.text).toContain(`event: conversation\ndata: {"conversationId":"${chatId}","title":"Friendly Greeting"}`);
+    expect(second.text).toContain(
+      `event: conversation\ndata: {"conversationId":"${chatId}","title":"Friendly Greeting"}`,
+    );
     expect(second.text).not.toContain('event: title');
-    expect(messages.map((message) => message.content)).toEqual(['Hello', 'Hi!', 'Are you there?', 'Still here.']);
+    expect(messages.map((message) => message.content)).toEqual([
+      'Hello',
+      'Hi!',
+      'Are you there?',
+      'Still here.',
+    ]);
     expect(await ChatModel.countDocuments()).toBe(1);
   });
 
@@ -213,8 +255,12 @@ describe('conversation API', () => {
     const app = scriptedApp([new AIMessage('Sure.')]);
     const token = await register(app, 'fallback@example.com');
     const content = 'Plan a relaxed three-day weekend itinerary for Kyoto in spring';
-    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content });
+
     const savedChat = await ChatModel.findById(conversationIdFrom(response.text));
 
     expect(response.text).toContain('event: done');
@@ -226,15 +272,33 @@ describe('conversation API', () => {
     const app = scriptedApp([new AIMessage('Hello.')], [new AIMessage('Greeting')]);
     const firstToken = await register(app, 'first@example.com');
     const secondToken = await register(app, 'second@example.com');
-    const created = await request(app).post('/api/conversation').set('Authorization', `Bearer ${firstToken}`)
+
+    const created = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${firstToken}`)
       .send({ content: 'Hi' });
+
     const chatId = conversationIdFrom(created.text);
-    const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${firstToken}`);
-    const get = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${firstToken}`);
-    const messages = await request(app).get(`/api/conversation/${chatId}/messages`)
+
+    const list = await request(app)
+      .get('/api/conversation')
       .set('Authorization', `Bearer ${firstToken}`);
-    const hidden = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${secondToken}`);
-    const hijack = await request(app).post('/api/conversation').set('Authorization', `Bearer ${secondToken}`)
+
+    const get = await request(app)
+      .get(`/api/conversation/${chatId}`)
+      .set('Authorization', `Bearer ${firstToken}`);
+
+    const messages = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${firstToken}`);
+
+    const hidden = await request(app)
+      .get(`/api/conversation/${chatId}`)
+      .set('Authorization', `Bearer ${secondToken}`);
+
+    const hijack = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${secondToken}`)
       .send({ content: 'Let me in', conversationId: chatId });
 
     expect(list.body.data.conversations).toHaveLength(1);
@@ -279,6 +343,7 @@ describe('conversation API', () => {
 
     const titleModel = new ScriptedModel([new AIMessage('Automatic Title')]);
     const originalGenerate = titleModel._generate.bind(titleModel);
+
     const titleSpy = vi.spyOn(titleModel, '_generate').mockImplementation(async (messages, options, runManager) => {
       markTitleStarted();
       await titleGate;
@@ -298,7 +363,6 @@ describe('conversation API', () => {
       .send({ content: 'Explain Docker.' })
       .then((response) => response);
 
-    // Wait until automatic title generation has started.
     await titleStarted;
 
     const chatId = (await ChatModel.findOne({}))!._id.toString();
@@ -310,7 +374,6 @@ describe('conversation API', () => {
 
     expect(rename.status).toBe(200);
 
-    // Allow automatic title generation to finish.
     releaseTitle();
 
     const response = await responsePromise;
@@ -332,6 +395,7 @@ describe('conversation API', () => {
       .patch(`/api/conversation/${chat._id}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ title: '   ' });
+
     const tooLong = await request(app)
       .patch(`/api/conversation/${chat._id}`)
       .set('Authorization', `Bearer ${token}`)
@@ -388,12 +452,18 @@ describe('conversation API', () => {
       ],
       [new AIMessage('Percentage Calculation')],
     );
+
     const token = await register(app, 'tool@example.com');
+
     const response = await request(app)
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Calculate 18% of 2499.' });
-    const assistant = await MessageModel.findOne({ chatId: conversationIdFrom(response.text), role: 'assistant' });
+
+    const assistant = await MessageModel.findOne({
+      chatId: conversationIdFrom(response.text),
+      role: 'assistant',
+    });
 
     expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"started"}');
     expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"finished"}');
@@ -404,19 +474,28 @@ describe('conversation API', () => {
   it('rejects an empty message or an invalid conversation id before beginning the SSE stream', async () => {
     const app = createApp();
     const token = await register(app, 'empty@example.com');
-    const empty = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+
+    const empty = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: '   ' });
-    const badId = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+
+    const badId = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello', conversationId: 'not-an-id' });
 
     expect(empty.status).toBe(400);
     expect(empty.body.error.code).toBe('VALIDATION_ERROR');
     expect(badId.status).toBe(400);
-    expect(badId.body.error.details).toContainEqual({ field: 'conversationId', message: 'Invalid conversation id' });
+    expect(badId.body.error.details).toContainEqual({
+      field: 'conversationId',
+      message: 'Invalid conversation id',
+    });
     expect(await ChatModel.countDocuments()).toBe(0);
   });
 
-    it('updates conversation activity when the assistant reply fails', async () => {
+  it('updates conversation activity when the assistant reply fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const app = scriptedApp([]);
@@ -465,7 +544,9 @@ describe('conversation API', () => {
       ],
       [new AIMessage('Exact Usage Test')],
     );
+
     const token = await register(app, 'usage-exact@example.com');
+
     const response = await request(app)
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
@@ -486,8 +567,13 @@ describe('conversation API', () => {
 
   it('persists and streams estimated token usage when usage_metadata is absent', async () => {
     const replyText = 'Hello without metadata.';
-    const app = scriptedApp([new AIMessage(replyText)], [new AIMessage('Estimated Usage Test')]);
+    const app = scriptedApp(
+      [new AIMessage(replyText)],
+      [new AIMessage('Estimated Usage Test')],
+    );
+
     const token = await register(app, 'usage-estimated@example.com');
+
     const response = await request(app)
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
@@ -503,4 +589,353 @@ describe('conversation API', () => {
     });
     expect(assistant?.usage?.outputTokens).toBe(Math.ceil(replyText.length / 4));
   });
+
+  it('edits the latest user message and streams a replacement assistant reply', async () => {
+    const app = scriptedApp([new AIMessage('This is the revised answer.')]);
+    const token = await register(app, 'edit-success@example.com');
+    const user = await UserModel.findOne({ email: 'edit-success@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Existing conversation',
+    });
+
+    const userMessage = await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'Original question',
+      new Date('2025-01-01T10:00:00.000Z'),
+    );
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'assistant',
+      'Original answer',
+      new Date('2025-01-01T10:01:00.000Z'),
+    );
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${userMessage._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Edited question' });
+
+    const messages = await MessageModel.find({ chatId: chat._id }).sort({ createdAt: 1, _id: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: conversation');
+    expect(response.text).toContain('event: done');
+    expect(response.text).toContain('This is the revised answer.');
+    expect(messages.map((message) => [message.role, message.content])).toEqual([
+      ['user', 'Edited question'],
+      ['assistant', 'This is the revised answer.'],
+    ]);
+  });
+
+  it('rejects editing an older user message without changing conversation messages', async () => {
+    const app = scriptedApp([new AIMessage('Unused reply')]);
+    const token = await register(app, 'edit-older@example.com');
+    const user = await UserModel.findOne({ email: 'edit-older@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Existing conversation',
+    });
+
+    const olderMessage = await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'Older question',
+      new Date('2025-01-01T10:00:00.000Z'),
+    );
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'assistant',
+      'Older answer',
+      new Date('2025-01-01T10:01:00.000Z'),
+    );
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'Latest question',
+      new Date('2025-01-01T10:02:00.000Z'),
+    );
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'assistant',
+      'Latest answer',
+      new Date('2025-01-01T10:03:00.000Z'),
+    );
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${olderMessage._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Attempted edit' });
+
+    const messages = await MessageModel.find({ chatId: chat._id }).sort({ createdAt: 1, _id: 1 });
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('MESSAGE_NOT_EDITABLE');
+    expect(messages.map((message) => message.content)).toEqual([
+      'Older question',
+      'Older answer',
+      'Latest question',
+      'Latest answer',
+    ]);
+  });
+
+  it('does not allow another user to edit a conversation message', async () => {
+    const app = scriptedApp([new AIMessage('Unused reply')]);
+    const ownerToken = await register(app, 'edit-owner@example.com');
+    const otherToken = await register(app, 'edit-other@example.com');
+    const owner = await UserModel.findOne({ email: 'edit-owner@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: owner!._id,
+      title: 'Private conversation',
+    });
+
+    const userMessage = await createMessage(
+      chat._id.toString(),
+      owner!._id,
+      'user',
+      'Original question',
+      new Date('2025-01-01T10:00:00.000Z'),
+    );
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${userMessage._id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ content: 'Unauthorized edit' });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+    expect((await MessageModel.findById(userMessage._id))?.content).toBe('Original question');
+
+    // The owner can still access the conversation after the rejected request.
+    const ownerMessages = await request(app)
+      .get(`/api/conversation/${chat._id}/messages`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+
+    expect(ownerMessages.status).toBe(200);
+    expect(ownerMessages.body.data.messages).toHaveLength(1);
+  });
+
+  it('deletes assistant replies after the edited message but preserves earlier replies', async () => {
+    const app = scriptedApp([new AIMessage('Replacement latest answer')]);
+    const token = await register(app, 'edit-delete-replies@example.com');
+    const user = await UserModel.findOne({ email: 'edit-delete-replies@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Existing conversation',
+    });
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'First question',
+      new Date('2025-01-01T10:00:00.000Z'),
+    );
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'assistant',
+      'First answer',
+      new Date('2025-01-01T10:01:00.000Z'),
+    );
+
+    const latestUserMessage = await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'Latest question',
+      new Date('2025-01-01T10:02:00.000Z'),
+    );
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'assistant',
+      'Old latest answer',
+      new Date('2025-01-01T10:03:00.000Z'),
+    );
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${latestUserMessage._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Edited latest question' });
+
+    const messages = await MessageModel.find({ chatId: chat._id }).sort({ createdAt: 1, _id: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    expect(messages.map((message) => message.content)).toEqual([
+      'First question',
+      'First answer',
+      'Edited latest question',
+      'Replacement latest answer',
+    ]);
+  });
+
+  it('keeps the edited user message when generating its replacement reply fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const app = scriptedApp([]);
+    const token = await register(app, 'edit-failure@example.com');
+    const user = await UserModel.findOne({ email: 'edit-failure@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Existing conversation',
+    });
+
+    const userMessage = await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'Original question',
+      new Date('2025-01-01T10:00:00.000Z'),
+    );
+
+    await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'assistant',
+      'Original answer',
+      new Date('2025-01-01T10:01:00.000Z'),
+    );
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${userMessage._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Edited question that should be kept' });
+
+    const messages = await MessageModel.find({ chatId: chat._id }).sort({ createdAt: 1, _id: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: error');
+    expect(response.text).not.toContain('event: done');
+    expect(messages).toHaveLength(1);
+    expect(messages[0].role).toBe('user');
+    expect(messages[0].content).toBe('Edited question that should be kept');
+  });
+
+  it('rejects editing while another generation holds the conversation lock', async () => {
+    const app = scriptedApp([new AIMessage('Unused reply')]);
+    const token = await register(app, 'edit-concurrent@example.com');
+    const user = await UserModel.findOne({ email: 'edit-concurrent@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Existing conversation',
+      generationId: 'active-generation',
+      generationExpiresAt: new Date(Date.now() + 60_000),
+    });
+
+    const userMessage = await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'Original question',
+      new Date('2025-01-01T10:00:00.000Z'),
+    );
+
+    const response = await request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${userMessage._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Concurrent edit' });
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('GENERATION_IN_PROGRESS');
+    expect((await MessageModel.findById(userMessage._id))?.content).toBe('Original question');
+  });
+
+  it('allows only one of two simultaneous edits to acquire the generation lock', async () => {
+    let markGenerationStarted!: () => void;
+    const generationStarted = new Promise<void>((resolve) => {
+      markGenerationStarted = resolve;
+    });
+
+    let releaseGeneration!: () => void;
+    const generationGate = new Promise<void>((resolve) => {
+      releaseGeneration = resolve;
+    });
+
+    const replyModel = new ScriptedModel([new AIMessage('Replacement answer')]);
+    const originalGenerate = replyModel._generate.bind(replyModel);
+    const generationSpy = vi.spyOn(replyModel, '_generate').mockImplementation(
+      async (messages, options, runManager) => {
+        markGenerationStarted();
+        await generationGate;
+        return originalGenerate(messages, options, runManager);
+      },
+    );
+
+    const app = createApp({
+      buildAgent: () => buildAgent(replyModel),
+    });
+
+    const token = await register(app, 'edit-race@example.com');
+    const user = await UserModel.findOne({ email: 'edit-race@example.com' });
+
+    const chat = await ChatModel.create({
+      userId: user!._id,
+      title: 'Existing conversation',
+    });
+
+    const userMessage = await createMessage(
+      chat._id.toString(),
+      user!._id,
+      'user',
+      'Original question',
+      new Date('2025-01-01T10:00:00.000Z'),
+    );
+
+    // Start the first edit and wait until its model generation begins.
+    const firstResponsePromise = request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${userMessage._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'First competing edit' })
+      .then((response) => response);
+
+    await generationStarted;
+
+    // The first request now holds the lock. The competing request must be rejected.
+    const secondResponse = await request(app)
+      .patch(`/api/conversation/${chat._id}/messages/${userMessage._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Second competing edit' });
+
+    releaseGeneration();
+
+    const firstResponse = await firstResponsePromise;
+    const messages = await MessageModel.find({ chatId: chat._id })
+      .sort({ createdAt: 1, _id: 1 });
+
+    expect(firstResponse.status).toBe(200);
+    expect(firstResponse.text).toContain('event: done');
+    expect(firstResponse.text).toContain('Replacement answer');
+
+    expect(secondResponse.status).toBe(409);
+    expect(secondResponse.body.error.code).toBe('GENERATION_IN_PROGRESS');
+
+    expect(generationSpy).toHaveBeenCalledTimes(1);
+
+    expect(messages.map((message) => [message.role, message.content])).toEqual([
+      ['user', 'First competing edit'],
+      ['assistant', 'Replacement answer'],
+    ]);
+  });
+
 });

@@ -29,6 +29,32 @@ export class MessageDAO {
   async findFirstUserMessage(chatId: string) {
     return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: 1, _id: 1 }).exec();
   }
+
+  /** Retrieves the latest user message in a chat. */
+  async findLatestUserMessage(chatId: string) {
+    return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: -1, _id: -1 }).exec();
+  }
+
+  /** Updates a user's message content. */
+  async updateUserMessage(messageId: string, chatId: string, userId: string, content: string) {
+    return MessageModel.findOneAndUpdate(
+      { _id: messageId, chatId, userId, role: 'user' },
+      { $set: { content } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Deletes assistant replies strictly after the specified user message. */
+  async deleteAssistantRepliesAfter(chatId: string, messageCreatedAt: Date, messageId: string) {
+    return MessageModel.deleteMany({
+      chatId,
+      role: 'assistant',
+      $or: [
+        { createdAt: { $gt: messageCreatedAt } },
+        { createdAt: messageCreatedAt, _id: { $gt: messageId } },
+      ],
+    }).exec();
+  }
 }
 
 /** Shared message persistence adapter. */

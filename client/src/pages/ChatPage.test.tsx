@@ -552,6 +552,139 @@ describe('chat workspace', () => {
     expect(screen.getAllByRole('link', { name: 'Trip to Kyoto' })).toHaveLength(1);
   });
 
+  it('edits the latest user message and displays the replacement assistant reply', async () => {
+    const originalMessages = [
+      { id: 'user-1', role: 'user', content: 'Original question' },
+      { id: 'assistant-1', role: 'assistant', content: 'Original answer' },
+    ];
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: originalMessages },
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages/user-1' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({
+          content: 'Edited question',
+        });
+
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+          + 'event: done\ndata: {"messageId":"assistant-2","text":"Updated answer","toolsUsed":[]}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+
+      if (url === '/api/conversation/chat-1') {
+        return Response.json({
+          success: true,
+          data: { conversation: chats[0] },
+        });
+      }
+
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+
+    expect(await screen.findByText('Original question')).toBeInTheDocument();
+    expect(screen.getByText('Original answer')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Edit latest message' }));
+
+    const editor = screen.getByRole('textbox', { name: 'Edit message' });
+    await user.clear(editor);
+    await user.type(editor, 'Edited question');
+
+    await user.click(screen.getByRole('button', { name: 'Save and resend' }));
+
+    expect(await screen.findByText('Edited question')).toBeInTheDocument();
+    expect(await screen.findByText('Updated answer')).toBeInTheDocument();
+    expect(screen.queryByText('Original answer')).not.toBeInTheDocument();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/conversation/chat-1/messages/user-1',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ content: 'Edited question' }),
+      }),
+    );
+  });
+
+  it('restores the original messages when editing a message fails', async () => {
+    const originalMessages = [
+      { id: 'user-1', role: 'user', content: 'Original question' },
+      { id: 'assistant-1', role: 'assistant', content: 'Original answer' },
+    ];
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: originalMessages },
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages/user-1' && init?.method === 'PATCH') {
+        return Response.json({
+          success: false,
+          message: 'A response is already being generated for this chat.',
+          error: {
+            code: 'GENERATION_IN_PROGRESS',
+            details: [],
+          },
+        }, { status: 409 });
+      }
+
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+
+    expect(await screen.findByText('Original question')).toBeInTheDocument();
+    expect(screen.getByText('Original answer')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Edit latest message' }));
+
+    const editor = screen.getByRole('textbox', { name: 'Edit message' });
+    await user.clear(editor);
+    await user.type(editor, 'Edited question');
+
+    await user.click(screen.getByRole('button', { name: 'Save and resend' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A response is already being generated for this chat.',
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Original question')).toBeInTheDocument();
+      expect(screen.getByText('Original answer')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText('Edited question')).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/conversation/chat-1/messages/user-1',
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+  });
+
   it('moves a chat to the top of the sidebar after its reply finishes', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/api/conversation' && init?.method === 'POST') {

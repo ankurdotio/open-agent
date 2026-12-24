@@ -51,3 +51,15 @@ export function streamMessage(content: string, conversationId?: string, disabled
     }),
   });
 }
+
+/** Edits the latest user message and streams its replacement assistant reply. */
+export function streamEditMessage(
+  conversationId: string,
+  messageId: string,
+  content: string,
+): Promise<Response> {
+  return requestStream(`/conversation/${conversationId}/messages/${messageId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ content }),
+  });
+}

@@ -43,6 +43,7 @@ function authApp() {
 function chatApp() {
   const controller = {
     sendMessage: spyHandler(),
+    editMessage: spyHandler(),
     list: spyHandler(),
     rename: spyHandler(),
     updateTools: spyHandler(),
@@ -137,6 +138,66 @@ describe('chat route validation', () => {
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('VALIDATION_ERROR');
     expect(controller.sendMessage.received).toHaveLength(0);
+  });
+
+  it.each([
+    ['content is an array', { content: ['hello'] }],
+    ['content is an object', { content: { text: 'hello' } }],
+    ['content is empty', { content: '   ' }],
+    ['content is too long', { content: 'a'.repeat(4001) }],
+    ['content is missing', {}],
+  ])('editing a message rejects when %s before the controller runs', async (_label, body) => {
+    const { app, controller } = chatApp();
+
+    const response = await request(app)
+      .patch(`/api/conversation/${OBJECT_ID}/messages/${OBJECT_ID}`)
+      .set('Authorization', bearer)
+      .send(body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    expect(controller.editMessage.received).toHaveLength(0);
+  });
+
+  it.each([
+    ['conversationId', 'not-an-id', OBJECT_ID],
+    ['messageId', OBJECT_ID, 'not-an-id'],
+  ])(
+    'editing a message rejects an invalid %s before the controller runs',
+    async (_label, conversationId, messageId) => {
+      const { app, controller } = chatApp();
+
+      const response = await request(app)
+        .patch(`/api/conversation/${conversationId}/messages/${messageId}`)
+        .set('Authorization', bearer)
+        .send({ content: 'Updated message' });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('VALIDATION_ERROR');
+      expect(controller.editMessage.received).toHaveLength(0);
+    },
+  );
+
+  it('passes only validated edit fields to the controller', async () => {
+    const { app, controller } = chatApp();
+
+    await request(app)
+      .patch(`/api/conversation/${OBJECT_ID}/messages/${OBJECT_ID}`)
+      .set('Authorization', bearer)
+      .send({
+        content: '  Updated message  ',
+        userId: 'someone-else',
+        extra: true,
+      })
+      .expect(200);
+
+    expect(controller.editMessage.received).toEqual([
+      {
+        conversationId: OBJECT_ID,
+        messageId: OBJECT_ID,
+        content: 'Updated message',
+      },
+    ]);
   });
 
   it.each([

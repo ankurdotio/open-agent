@@ -12,10 +12,11 @@ interface MessageFields {
   userId: Types.ObjectId;
   role: 'user' | 'assistant';
   content: string;
-  toolsUsed: string[];
+  toolsUsed?: string[];
   usage?: TokenUsage;
+  createdAt: Date;
+  updatedAt: Date;
 }
-
 const tokenUsageSchema = new Schema<TokenUsage>(
   {
     inputTokens: { type: Number, required: true },
