@@ -52,7 +52,7 @@ export default tool(
     }
 
     if (res.status === 404) {
-      throw new Error(`No GitHub user found for "${cleanUsername}"`);
+      throw new Error(`No GitHub user found for "${cleanUsername}".`);
     }
 
     if (res.status === 403 || res.status === 429) {

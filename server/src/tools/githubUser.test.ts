@@ -127,7 +127,7 @@ describe('github user profile tool', () => {
 
     await expect(
       githubUser.invoke({ username: 'unknown-user' }),
-    ).rejects.toThrow('No GitHub user found for "unknown-user"');
+    ).rejects.toThrow('No GitHub user found for "unknown-user".');
   });
 
   it.each([403, 429])(
