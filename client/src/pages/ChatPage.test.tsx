@@ -354,6 +354,43 @@ describe('chat workspace', () => {
       expect(stylePicker()).toHaveDisplayValue('Detailed');
     });
 
+    it('lets other chats change style and send while one chat is still saving', async () => {
+      const finishSaves = new Map<string, (response: Response) => void>();
+      const bodies: unknown[] = [];
+      mockApi((url, init) => {
+        if (url.endsWith('/style')) return new Promise<Response>((resolve) => { finishSaves.set(url, resolve); });
+        if (url !== '/api/conversation' || init?.method !== 'POST') return undefined;
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(reply);
+      });
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
+      await user.selectOptions(stylePicker(), 'Detailed');
+
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      await user.selectOptions(stylePicker(), 'Default');
+      expect([...finishSaves.keys()]).toEqual(['/api/conversation/chat-1/style', '/api/conversation/chat-2/style']);
+      await act(async () => finishSaves.get('/api/conversation/chat-2/style')!(
+        ok({ conversation: { ...styledChats[1], style: 'default' } })));
+      expect(stylePicker()).toHaveDisplayValue('Default');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      expect(await screen.findByText('Hi there')).toBeInTheDocument();
+
+      // The first chat is still saving, so it keeps showing the pick and still cannot send.
+      await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+      expect(stylePicker()).toHaveDisplayValue('Detailed');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'New chat' }));
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), ' again{Enter}');
+      await waitFor(() => expect(bodies).toEqual([
+        { content: 'Hello', conversationId: 'chat-2' },
+        { content: 'Hello again' },
+      ]));
+    });
+
     it('does not show a failed save in a chat opened afterwards', async () => {
       let failSave!: (reason: Error) => void;
       mockApi((url) => url.endsWith('/style')

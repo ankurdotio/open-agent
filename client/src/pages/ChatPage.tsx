@@ -43,7 +43,8 @@ export function ChatPage() {
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
   const [newChatStyle, setNewChatStyle] = useState<ResponseStyle>('default');
-  const [pendingStyle, setPendingStyle] = useState<{ chatId: string; style: ResponseStyle } | null>(null);
+  // Styles that are still being saved, by chat id, so a slow save only holds up its own chat.
+  const [pendingStyles, setPendingStyles] = useState<Partial<Record<string, ResponseStyle>>>({});
   const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
@@ -58,8 +59,9 @@ export function ChatPage() {
   const title = currentChat?.title || 'New chat';
   const disabledTools = chatId ? currentChat?.disabledTools ?? [] : newChatDisabledTools;
   const savedStyle = chatId ? currentChat?.style ?? 'default' : newChatStyle;
+  const pendingStyle = chatId ? pendingStyles[chatId] : undefined;
   // Show a picked style right away, even though it is still being saved.
-  const style = pendingStyle && pendingStyle.chatId === chatId ? pendingStyle.style : savedStyle;
+  const style = pendingStyle ?? savedStyle;
   const chatIsMissing = Boolean(chatId) && !currentChat;
 
   function resetAutoScroll() {
@@ -182,7 +184,7 @@ export function ChatPage() {
     }
     if (pendingStyle) return;
     setError('');
-    setPendingStyle({ chatId, style: next });
+    setPendingStyles((current) => ({ ...current, [chatId]: next }));
     try {
       const updatedChat = await updateChatStyle(chatId, next);
       savedStyleCount.current += 1;
@@ -193,7 +195,7 @@ export function ChatPage() {
         setError(reason instanceof ApiError ? reason.message : 'Unable to save the response style.');
       }
     } finally {
-      setPendingStyle(null);
+      setPendingStyles((current) => ({ ...current, [chatId]: undefined }));
     }
   }
 
