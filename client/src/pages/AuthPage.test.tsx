@@ -1,89 +1,99 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../api/client.ts';
+import { AuthPage } from './AuthPage.tsx';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
-import { SettingsPage } from './SettingsPage.tsx';
-
-const auth = vi.hoisted(() => ({
-  hasPassword: true,
-  updateName: vi.fn(),
-  changePassword: vi.fn(),
-}));
 
 vi.mock('../auth/AuthContext.tsx', () => ({
-  useAuth: () => ({ user: { id: '1', name: 'Student', email: 'student@example.com' }, ...auth }),
+  useAuth: () => ({ login: vi.fn(), register: vi.fn() }),
 }));
 
-function renderSettings() {
+function renderAuth(mode: 'login' | 'register', query = '') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[`/${mode}${query}`]}>
       <ThemeProvider>
-        <SettingsPage />
+        <AuthPage mode={mode} />
       </ThemeProvider>
     </MemoryRouter>,
   );
 }
 
-describe('SettingsPage', () => {
+describe('Google sign-in', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    auth.hasPassword = true;
-    auth.updateName.mockReset().mockResolvedValue(undefined);
-    auth.changePassword.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('saves a new name', async () => {
-    const user = userEvent.setup();
-    renderSettings();
-    const name = screen.getByLabelText('Name');
-
-    await user.clear(name);
-    await user.type(name, 'New Name');
-    await user.click(screen.getByRole('button', { name: 'Save name' }));
-
-    expect(auth.updateName).toHaveBeenCalledWith('New Name');
-    expect(await screen.findByRole('status')).toHaveTextContent('Name updated');
-  });
-
-  it('submits the current and new password', async () => {
-    const user = userEvent.setup();
-    renderSettings();
-
-    await user.type(screen.getByLabelText('Current password'), 'valid-pass-123');
-    await user.type(screen.getByLabelText('New password'), 'new-pass-456');
-    await user.click(screen.getByRole('button', { name: 'Change password' }));
-
-    expect(auth.changePassword).toHaveBeenCalledWith('valid-pass-123', 'new-pass-456');
-  });
-
-  it('shows the server error for a wrong current password', async () => {
-    auth.changePassword.mockRejectedValue(
-      Object.assign(Object.create(ApiError.prototype), {
-        message: 'Current password is incorrect',
-        errors: [],
-      }),
+  it.each(['login', 'register'] as const)('starts the same server OAuth flow from %s', (mode) => {
+    renderAuth(mode);
+    expect(screen.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
+      'href',
+      '/api/auth/google',
     );
-    const user = userEvent.setup();
-    renderSettings();
-
-    await user.type(screen.getByLabelText('Current password'), 'wrong-pass-123');
-    await user.type(screen.getByLabelText('New password'), 'new-pass-456');
-    await user.click(screen.getByRole('button', { name: 'Change password' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Current password is incorrect');
   });
 
-  it('shows a message instead of the password form for Google-only accounts', () => {
-    auth.hasPassword = false;
-    renderSettings();
+  it('explains an account conflict and leaves password sign-in available', () => {
+    renderAuth('login', '?google=conflict');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'This email is already linked to a different Google account.',
+    );
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+  });
+});
 
-    expect(screen.getByText(/sign in with Google/)).toBeInTheDocument();
-    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
+it('lets people reveal and hide their password', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const user = userEvent.setup();
+  renderAuth('login');
+  const password = screen.getByLabelText('Password');
+  expect(password).toHaveAttribute('type', 'password');
+
+  await user.click(screen.getByRole('button', { name: 'Show password' }));
+  expect(password).toHaveAttribute('type', 'text');
+
+  await user.click(screen.getByRole('button', { name: 'Hide password' }));
+  expect(password).toHaveAttribute('type', 'password');
+  vi.unstubAllGlobals();
+});
+
+describe('Caps Lock warning', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('shows and hides the warning when Caps Lock turns on and off', () => {
+    renderAuth('register');
+    const password = screen.getByLabelText('Password');
+
+    expect(screen.queryByText('Caps Lock is on')).not.toBeInTheDocument();
+
+    fireEvent.keyDown(password, { key: 'A', modifierCapsLock: true });
+    const warning = screen.getByText('Caps Lock is on');
+    expect(warning).toHaveAttribute('aria-live', 'polite');
+
+    const hint = screen.getByText('At least 8 characters');
+    expect(password).toHaveAttribute('aria-describedby', `${hint.id} ${warning.id}`);
+
+    fireEvent.keyUp(password, { key: 'a', modifierCapsLock: false });
+    expect(screen.queryByText('Caps Lock is on')).not.toBeInTheDocument();
+  });
+
+  it('hides the warning when the password field loses focus', () => {
+    renderAuth('login');
+    const password = screen.getByLabelText('Password');
+
+    fireEvent.keyDown(password, { key: 'A', modifierCapsLock: true });
+    expect(screen.getByText('Caps Lock is on')).toBeInTheDocument();
+
+    fireEvent.blur(password);
+    expect(screen.queryByText('Caps Lock is on')).not.toBeInTheDocument();
   });
 });
