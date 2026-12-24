@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { buildAgent } from './agent/agent.js';
+import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from './agent/responseStyles.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
@@ -33,8 +34,11 @@ export function createApp(deps: {
   const app = express();
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
   const defaultAgent = lazy(() => buildReplyAgent());
-  const getAgent = (disabledTools: readonly string[]) =>
-    disabledTools.length ? buildReplyAgent(undefined, disabledTools) : defaultAgent();
+  // Custom settings get their own agent for that reply, so the shared default agent never changes.
+  const getAgent = (disabledTools: readonly string[], style: ResponseStyle) =>
+    disabledTools.length || style !== DEFAULT_RESPONSE_STYLE
+      ? buildReplyAgent(undefined, disabledTools, style)
+      : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
