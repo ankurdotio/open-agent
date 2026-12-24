@@ -56,7 +56,8 @@ export function ChatPage() {
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const currentChat = chats.find((chat) => chat.id === chatId);
-  const title = currentChat?.title || 'New chat';
+  const activeTitle = currentChat?.title;
+  const title = activeTitle || 'New chat';
   const disabledTools = chatId ? currentChat?.disabledTools ?? [] : newChatDisabledTools;
   const savedStyle = chatId ? currentChat?.style ?? 'default' : newChatStyle;
   const pendingStyle = chatId ? pendingStyles[chatId] : undefined;
@@ -140,6 +141,15 @@ export function ChatPage() {
       bottom.current?.scrollIntoView({ behavior: 'auto' });
     }
   }, [messages]);
+
+  // Show the open chat's title in the browser tab. The cleanup restores the default
+  // when the title changes and when this page unmounts, for example after sign-out.
+  useEffect(() => {
+    document.title = activeTitle ? `${activeTitle} · QuietChat` : 'QuietChat';
+    return () => {
+      document.title = 'QuietChat';
+    };
+  }, [activeTitle]);
 
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
