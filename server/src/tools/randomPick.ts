@@ -76,7 +76,7 @@ function shuffleArray(items: string[]): string[] {
 
     return result;
 }
-
+//  / tool  for random pick 
 const randomPick = tool(
     async (input) => {
         switch (input.mode) {
