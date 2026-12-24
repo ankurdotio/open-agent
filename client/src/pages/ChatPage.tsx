@@ -28,6 +28,7 @@ export function ChatPage() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [chats, setChats] = useState<Chat[]>([]);
+  const [chatsStatus, setChatsStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,8 +63,15 @@ export function ChatPage() {
   }, [chatId]);
 
   useEffect(() => {
-    listChats().then(setChats)
-      .catch((reason: unknown) => setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.'));
+    listChats()
+      .then((loadedChats) => {
+        setChats(loadedChats);
+        setChatsStatus('loaded');
+      })
+      .catch((reason: unknown) => {
+        setChatsStatus('failed');
+        setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.');
+      });
   }, []);
 
   useEffect(() => {
@@ -281,7 +289,7 @@ export function ChatPage() {
 
   return (
     <div className="flex h-dvh min-h-120 bg-background">
-      <ChatSidebar chats={chats} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
+      <ChatSidebar chats={chats} status={chatsStatus} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
