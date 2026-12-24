@@ -22,6 +22,7 @@ export { default as publicHolidays } from './publicHolidays.js';
 export { default as recentEarthquakes } from './recentEarthquakes.js';
 export { default as relatedWords } from './relatedWords.js';
 export { default as safeJoke } from './safeJoke.js';
+export { default as sipCalculator } from './sipCalculator.js';
 export { default as tvShowInfo } from './tvShowInfo.js';
 export { default as unitConverter } from './unitConverter.js';
 export { default as weather } from './weather.js';
