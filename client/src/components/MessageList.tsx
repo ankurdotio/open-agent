@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSpeech } from '../hooks/useSpeech.ts';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -8,7 +9,13 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
 type ActiveTool = { name: string; status: 'started' | 'finished' };
-type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
+type Props = {
+  chatId?: string;
+  messages: Message[];
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onSuggestion: (text: string) => void;
+};
 
 const suggestions = [
   'What time is it in Tokyo right now?',
@@ -17,7 +24,17 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({ chatId, messages, busy, activeTools, onSuggestion }: Props) {
+  const { supported, speakingMessageId, speak, stop } = useSpeech();
+
+  // Sending a new message stops the current reading.
+  useEffect(() => {
+    if (busy) stop();
+  }, [busy, stop]);
+
+  // The cleanup runs when the active chat changes and when the list unmounts.
+  useEffect(() => () => stop(), [chatId, stop]);
+
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -25,8 +42,12 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
         <p className="mt-4 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
           {suggestions.map((text) => (
-            <button key={text} type="button" onClick={() => onSuggestion(text)}
-              className="rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover">
+            <button
+              key={text}
+              type="button"
+              onClick={() => onSuggestion(text)}
+              className="rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover"
+            >
               {text}
             </button>
           ))}
@@ -37,21 +58,53 @@ export function MessageList({ messages, busy, activeTools, onSuggestion }: Props
   }
   return (
     <div className="mx-auto max-w-3xl space-y-10">
-      {messages.map((message) => message.role === 'user' ? (
-        <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
-          {message.content}
-        </article>
-      ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
-      ))}
+      {messages.map((message) =>
+        message.role === 'user' ? (
+          <article
+            key={message.id}
+            className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text"
+          >
+            {message.content}
+          </article>
+        ) : (
+          <AssistantMessage
+            key={message.id}
+            message={message}
+            busy={busy}
+            activeTools={activeTools}
+            canSpeak={supported}
+            speaking={speakingMessageId === message.id}
+            onToggleSpeech={() =>
+              speakingMessageId === message.id ? stop() : speak(message.id, message.content)
+            }
+          />
+        ),
+      )}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+type AssistantMessageProps = {
+  message: Message;
+  busy: boolean;
+  activeTools: ActiveTool[];
+  canSpeak: boolean;
+  speaking: boolean;
+  onToggleSpeech: () => void;
+};
+
+function AssistantMessage({
+  message,
+  busy,
+  activeTools,
+  canSpeak,
+  speaking,
+  onToggleSpeech,
+}: AssistantMessageProps) {
   const pending = message.id === 'assistant-pending';
-  const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
+  const tools = pending
+    ? activeTools
+    : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
   return (
     <article>
@@ -79,6 +132,15 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
+          {canSpeak && (
+            <IconButton
+              label={speaking ? 'Stop reading' : 'Read aloud'}
+              onClick={onToggleSpeech}
+              className="-ml-2.5 size-9"
+            >
+              <Icon name={speaking ? 'square' : 'volume'} className="size-[18px]" />
+            </IconButton>
+          )}
           {message.usage && (
             <span className="text-xs text-muted">
               {message.usage.isEstimated ? '~' : ''}
@@ -104,7 +166,11 @@ function CopyButton({ text }: { text: string }) {
     }
   }
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 size-9">
+    <IconButton
+      label={copied ? 'Copied' : 'Copy message'}
+      onClick={() => void copy()}
+      className="-ml-2.5 size-9"
+    >
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
   );
@@ -135,9 +201,7 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
         <Icon name={copied ? 'check' : 'copy'} />
       </IconButton>
 
-      <pre ref={codeRef}>
-        {children}
-      </pre>
+      <pre ref={codeRef}>{children}</pre>
     </div>
   );
 }

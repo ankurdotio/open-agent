@@ -266,7 +266,7 @@ export function ChatPage() {
             lastScrollTopRef.current = scrollTop;
           }}
         >
-          <MessageList messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+          <MessageList chatId={chatId} messages={messages} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
