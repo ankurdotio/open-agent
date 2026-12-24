@@ -7,9 +7,12 @@ import { AvailableTools } from './AvailableTools.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
+import { Skeleton } from './Skeleton.tsx';
+
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 type Props = {
   messages: Message[];
+  loading?: boolean;
   busy: boolean;
   activeTools: ActiveTool[];
   onSuggestion: (text: string) => void;
@@ -26,12 +29,24 @@ const suggestions = [
 
 export function MessageList({
   messages,
+  loading = false,
   busy,
   activeTools,
   onSuggestion,
   onConfirmMemory,
   onCancelMemory,
 }: Props) {
+  if (loading) {
+    return (
+      <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
+        <Skeleton className="ml-auto h-14 w-1/2 rounded-card" />
+        <Skeleton className="h-24 w-full rounded-card" />
+        <Skeleton className="ml-auto h-14 w-2/5 rounded-card" />
+        <Skeleton className="h-32 w-5/6 rounded-card" />
+      </div>
+    );
+  }
+
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
