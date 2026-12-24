@@ -30,16 +30,16 @@ export function ResponseStylePicker({ style, disabled, saving, onChange }: Props
 
   return (
     <>
-      <div className="relative flex items-center text-sm has-[select:disabled]:opacity-50">
-        <span aria-hidden="true" className="pointer-events-none absolute left-4 text-muted">Style</span>
+      <div className="group relative flex items-center text-sm has-[select:disabled]:opacity-50">
+        <span aria-hidden="true" className="pointer-events-none absolute left-4 text-muted group-hover:text-text">Style</span>
         <select ref={select} aria-label="Response style" value={style} disabled={disabled || saving}
           onChange={(event) => onChange(event.target.value as ResponseStyle)}
-          className="field-sizing-content appearance-none rounded-full bg-surface py-2 pl-14 pr-9 font-medium text-text enabled:cursor-pointer enabled:hover:bg-hover">
+          className="field-sizing-content appearance-none rounded-full bg-surface py-2 pl-15 pr-9 font-medium text-text enabled:cursor-pointer enabled:hover:bg-hover">
           {Object.entries(STYLE_LABELS).map(([value, label]) => (
             <option key={value} value={value}>{label}</option>
           ))}
         </select>
-        <Icon name="chevron-down" className="pointer-events-none absolute right-3 size-4 text-muted" />
+        <Icon name="chevron-down" className="pointer-events-none absolute right-3 size-4 text-muted group-hover:text-text" />
       </div>
       {saving && <p role="status" className="text-sm text-muted max-sm:sr-only">Saving style…</p>}
     </>
