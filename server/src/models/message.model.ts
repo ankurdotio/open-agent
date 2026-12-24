@@ -14,6 +14,8 @@ interface MessageFields {
   content: string;
   toolsUsed: string[];
   usage?: TokenUsage;
+  memoryUpdated: boolean;
+  memoryProposalHash?: string;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -33,6 +35,8 @@ const messageSchema = new Schema<MessageFields>(
     content: { type: String, required: true },
     toolsUsed: { type: [String], default: [] },
     usage: { type: tokenUsageSchema, required: false },
+    memoryUpdated: { type: Boolean, default: false },
+    memoryProposalHash: { type: String, select: false },
   },
   {
     timestamps: true,

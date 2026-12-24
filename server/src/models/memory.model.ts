@@ -1,32 +1,18 @@
-import { Schema, model } from "mongoose";
-import type { InferSchemaType, Types } from "mongoose";
+import { Schema } from 'mongoose';
+import type { InferSchemaType } from 'mongoose';
 
-interface Memory {
-    userId : Types.ObjectId,
-    content : string,
-    createdAt?: Date
-}
-
-const memorySchema = new Schema<Memory>({
-    userId : {
-        type : Schema.Types.ObjectId,
-        ref: 'User',
-        required: true
+/** A memory is embedded in its owner so writes remain atomic on standalone MongoDB. */
+export const memorySchema = new Schema(
+  {
+    content: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 200,
+      minlength: 1,
     },
-    content : {
-        type: String,
-        required: true,
-        trim: true,
-        maxlength: 200,
-        minlength: 1
-    }
-},{
-    timestamps: true
-})
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+);
 
-memorySchema.index({userId : 1, createdAt : -1});
-memorySchema.index({ userId: 1, content: 1 }, { unique: true });
-
-
-export const MemoryModel = model('Memory',memorySchema);
 export type MemoryRecord = InferSchemaType<typeof memorySchema>;

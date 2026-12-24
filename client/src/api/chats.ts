@@ -13,6 +13,9 @@ export type Message = {
   toolsUsed?: string[];
   usage?: TokenUsage;
   memoryUpdated?: boolean;
+  memoryProposal?: string;
+  memoryProposalSaving?: boolean;
+  memoryProposalError?: string;
 };
 
 export async function listChats(): Promise<Chat[]> {
@@ -28,21 +31,29 @@ export async function listMessages(chatId: string): Promise<Message[]> {
 }
 
 export async function updateChatTools(chatId: string, disabledTools: string[]): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(`/conversation/${chatId}/tools`, {
-    method: 'PATCH',
-    body: JSON.stringify({ disabledTools }),
-  })).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/tools`, {
+      method: 'PATCH',
+      body: JSON.stringify({ disabledTools }),
+    })
+  ).conversation;
 }
 
 export async function renameChat(chatId: string, title: string): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ title }),
-  })).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    })
+  ).conversation;
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
-export function streamMessage(content: string, conversationId?: string, disabledTools?: string[]): Promise<Response> {
+export function streamMessage(
+  content: string,
+  conversationId?: string,
+  disabledTools?: string[],
+): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
     body: JSON.stringify({

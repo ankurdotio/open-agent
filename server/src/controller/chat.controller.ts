@@ -95,7 +95,7 @@ export class ChatController {
 
     const memoryEnabled = (await this.memories.getSettings(userId))?.memoryEnabled ?? true;
     const savedMemories = memoryEnabled
-      ? (await this.memories.listMemories(userId)).slice(0, 10).map((memory) => memory.content)
+      ? (await this.memories.listMemories(userId)).map((memory) => memory.content)
       : [];
 
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
@@ -103,7 +103,6 @@ export class ChatController {
       context: {
         userId,
         memoryEnabled,
-        explicitlyRequested: /\b(?:remember|save|keep in mind|don't forget)\b/i.test(content),
       },
       savedMemories,
     });
@@ -148,7 +147,7 @@ export class ChatController {
             role: 'assistant',
             content: event.text,
             toolsUsed: event.toolsUsed,
-            ...(event.memoryUpdated ? { memoryUpdated: true } : {}),
+            ...(event.memoryProposal ? { memoryProposal: event.memoryProposal } : {}),
             ...(event.usage ? { usage: event.usage } : {}),
           });
           if (chat.title === DEFAULT_CHAT_TITLE) {
@@ -159,7 +158,7 @@ export class ChatController {
             messageId: assistantMessage._id.toString(),
             text: event.text,
             toolsUsed: event.toolsUsed,
-            ...(event.memoryUpdated ? { memoryUpdated: true } : {}),
+            ...(event.memoryProposal ? { memoryProposal: event.memoryProposal } : {}),
             ...(event.usage ? { usage: event.usage } : {}),
           });
           break;

@@ -7,9 +7,22 @@ export async function getMemorySettings(): Promise<boolean> {
 }
 
 export async function setMemoryEnabled(memoryEnabled: boolean): Promise<boolean> {
-  return (await request<{ memoryEnabled: boolean }>('/memories/settings', {
-    method: 'PATCH', body: JSON.stringify({ memoryEnabled }),
-  })).memoryEnabled;
+  return (
+    await request<{ memoryEnabled: boolean }>('/memories/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ memoryEnabled }),
+    })
+  ).memoryEnabled;
+}
+
+export async function confirmMemorySave(
+  content: string,
+  messageId: string,
+): Promise<{ messageId: string; memoryUpdated: boolean }> {
+  return request('/memories', {
+    method: 'POST',
+    body: JSON.stringify({ content, messageId }),
+  });
 }
 
 export async function listMemories(): Promise<Memory[]> {

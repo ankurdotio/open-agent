@@ -1,4 +1,3 @@
-
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,13 +16,15 @@ const userMessage = (content: string): Message => ({
   content,
 });
 
-function renderMessages(messages: Message[]) {
+function renderMessages(messages: Message[], onConfirmMemory = vi.fn(), onCancelMemory = vi.fn()) {
   return render(
     <MessageList
       messages={messages}
       busy={false}
       activeTools={[]}
       onSuggestion={vi.fn()}
+      onConfirmMemory={onConfirmMemory}
+      onCancelMemory={onCancelMemory}
     />,
   );
 }
@@ -39,30 +40,22 @@ describe('MessageList Markdown rendering', () => {
   });
 
   it('renders assistant Markdown headings and bold text', () => {
-    renderMessages([
-      assistantMessage('# Hello\n\nThis is **important**.'),
-    ]);
+    renderMessages([assistantMessage('# Hello\n\nThis is **important**.')]);
 
-    expect(
-      screen.getByRole('heading', { name: 'Hello' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Hello' })).toBeInTheDocument();
 
     expect(screen.getByText('important').tagName).toBe('STRONG');
   });
 
   it('keeps user messages as plain text', () => {
-    renderMessages([
-      userMessage('# Hello **world**'),
-    ]);
+    renderMessages([userMessage('# Hello **world**')]);
 
     expect(screen.getByText('# Hello **world**')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Hello world' })).not.toBeInTheDocument();
   });
 
   it('renders fenced code with syntax highlighting', () => {
-    renderMessages([
-      assistantMessage('```js\nconst answer = 42;\n```'),
-    ]);
+    renderMessages([assistantMessage('```js\nconst answer = 42;\n```')]);
 
     const code = document.querySelector('pre code');
 
@@ -72,91 +65,121 @@ describe('MessageList Markdown rendering', () => {
   });
 
   it('copies only the code from an individual code block', async () => {
-        const user = userEvent.setup();
+    const user = userEvent.setup();
 
-        const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-        Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: { writeText },
-        });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
 
-        renderMessages([
-        assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
-        ]);
+    renderMessages([assistantMessage('Example:\n\n```js\nconst answer = 42;\n```')]);
 
-        await user.click(screen.getByRole('button', { name: 'Copy code' }));
+    await user.click(screen.getByRole('button', { name: 'Copy code' }));
 
-        expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
+    expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
 
-        expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
-   });
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
 
   it('allows copying code with the keyboard', async () => {
-  const user = userEvent.setup();
+    const user = userEvent.setup();
 
-  const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    renderMessages([assistantMessage('```js\nconst answer = 42;\n```')]);
+
+    const copyButton = screen.getByRole('button', { name: 'Copy code' });
+
+    copyButton.focus();
+    await user.keyboard('{Enter}');
+
+    expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
+  it('provides a separate copy button for each code block', async () => {
+    const user = userEvent.setup();
 
-  renderMessages([
-    assistantMessage('```js\nconst answer = 42;\n```'),
-  ]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-  const copyButton = screen.getByRole('button', { name: 'Copy code' });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
 
-  copyButton.focus();
-  await user.keyboard('{Enter}');
+    renderMessages([assistantMessage('```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```')]);
 
-  expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
-  expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
- });
- it('provides a separate copy button for each code block', async () => {
-  const user = userEvent.setup();
+    const copyButtons = screen.getAllByRole('button', {
+      name: 'Copy code',
+    });
 
-  const writeText = vi.fn().mockResolvedValue(undefined);
+    expect(copyButtons).toHaveLength(2);
 
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+    await user.click(copyButtons[1]);
+
+    expect(writeText).toHaveBeenCalledWith('const second = 2;\n');
   });
-
-  renderMessages([
-    assistantMessage(
-      '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
-    ),
-  ]);
-
-  const copyButtons = screen.getAllByRole('button', {
-    name: 'Copy code',
-  });
-
-  expect(copyButtons).toHaveLength(2);
-
-  await user.click(copyButtons[1]);
-
-  expect(writeText).toHaveBeenCalledWith('const second = 2;\n');
-});
 
   it('does not render remote Markdown images', () => {
     const { container } = renderMessages([
-      assistantMessage(
-        'Here is an image: ![Remote image](https://example.com/tracking-image.png)',
-      ),
+      assistantMessage('Here is an image: ![Remote image](https://example.com/tracking-image.png)'),
     ]);
 
     expect(container.querySelector('img')).not.toBeInTheDocument();
   });
 
   it('does not render untrusted raw HTML', () => {
-    renderMessages([
-      assistantMessage('<img src=x onerror=alert(1)>'),
-    ]);
+    renderMessages([assistantMessage('<img src=x onerror=alert(1)>')]);
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
+  });
+
+  it('asks for confirmation and does not show success before the server confirms a save', async () => {
+    const user = userEvent.setup();
+    const confirm = vi.fn();
+    renderMessages([{ ...assistantMessage('Okay.'), memoryProposal: 'I prefer tea.' }], confirm);
+    expect(screen.getByText('Save this memory?')).toBeInTheDocument();
+    expect(screen.queryByText('Memory updated')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirm save' }));
+    expect(confirm).toHaveBeenCalledWith('assistant-1', 'I prefer tea.');
+  });
+
+  it('allows cancelling a memory proposal without showing success', async () => {
+    const user = userEvent.setup();
+    const cancel = vi.fn();
+    renderMessages([{ ...assistantMessage('Okay.'), memoryProposal: 'I prefer tea.' }], vi.fn(), cancel);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(cancel).toHaveBeenCalledWith('assistant-1');
+    expect(screen.queryByText('Memory updated')).not.toBeInTheDocument();
+  });
+
+  it('shows a server error without the success note, then displays the note after confirmation', () => {
+    const { rerender } = renderMessages([
+      {
+        ...assistantMessage('Saved?'),
+        memoryProposal: 'I prefer tea.',
+        memoryProposalError: 'Memory is turned off.',
+      },
+    ]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Memory is turned off.');
+    expect(screen.queryByText('Memory updated')).not.toBeInTheDocument();
+    rerender(
+      <MessageList
+        messages={[{ ...assistantMessage('Saved.'), memoryUpdated: true }]}
+        busy={false}
+        activeTools={[]}
+        onSuggestion={vi.fn()}
+        onConfirmMemory={vi.fn()}
+        onCancelMemory={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Memory updated')).toBeInTheDocument();
   });
 });

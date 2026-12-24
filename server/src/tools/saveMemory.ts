@@ -1,11 +1,12 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
-import { MAX_MEMORIES_PER_USER, memoryDAO } from '../DAO/memory.dao.js';
+import { containsSensitiveMemoryContent, sanitizeMemoryContent } from '../DAO/memory.dao.js';
+
+export const MEMORY_PROPOSAL_PREFIX = 'MEMORY_PROPOSAL:';
 
 export interface SaveMemoryContext {
   userId: string;
   memoryEnabled: boolean;
-  explicitlyRequested: boolean;
   isTemporary?: boolean;
 }
 
@@ -20,30 +21,20 @@ export function createSaveMemoryTool(context: SaveMemoryContext) {
         return 'Memory is currently turned off in your settings.';
       }
 
-      if (!context.explicitlyRequested) {
-        return 'Only save a fact after the user explicitly asks to remember or save it.';
+      const proposedContent = sanitizeMemoryContent(content);
+      if (!proposedContent || proposedContent.length > 200) {
+        return 'This fact cannot be saved because memories must be 1–200 characters.';
+      }
+      if (containsSensitiveMemoryContent(proposedContent)) {
+        return 'This fact cannot be saved because memories cannot contain passwords, tokens, API keys, or other secrets.';
       }
 
-      const result = await memoryDAO.saveMemoryWithLimit(context.userId, content);
-
-      if (result.status === 'disabled') {
-        return 'Memory is currently turned off in your settings.';
-      }
-
-      if (result.status === 'duplicate') {
-        return 'This fact is already saved in memory.';
-      }
-
-      if (result.status === 'limit_reached') {
-        return `Memory limit reached (${MAX_MEMORIES_PER_USER} memories max). Delete an existing memory to save a new one.`;
-      }
-
-      return `Saved to memory: "${result.memory.content}"`;
+      return `${MEMORY_PROPOSAL_PREFIX}${proposedContent}`;
     },
     {
       name: 'save_memory',
       description:
-        'Saves a short, explicit fact or preference about the user to long-term memory. Only call this when the user explicitly asks you to remember something.',
+        'Proposes a short personal fact for the user to review. Call only when the user clearly asks to remember or save a fact; never claim it was saved because the user must confirm it in the interface.',
       schema: z.object({
         content: z
           .string()
@@ -59,5 +50,5 @@ export function createSaveMemoryTool(context: SaveMemoryContext) {
 }
 
 /** Registry placeholder; the agent replaces this with a request-scoped tool. */
-const saveMemory = createSaveMemoryTool({ userId: '', memoryEnabled: false, explicitlyRequested: false });
+const saveMemory = createSaveMemoryTool({ userId: '', memoryEnabled: false });
 export default saveMemory;

@@ -22,29 +22,19 @@ import { sendError, sendSuccess } from './utils/apiResponse.js';
 import { tools } from './agent/toolRegistry.js';
 
 /** Builds the Express application without opening a database connection or listening. */
-export function createApp(deps: {
-  buildAgent?: typeof buildAgent;
-  buildTitleAgent?: typeof buildTitleAgent;
-  authController?: AuthController;
-} = {}) {
+export function createApp(
+  deps: {
+    buildAgent?: typeof buildAgent;
+    buildTitleAgent?: typeof buildTitleAgent;
+    authController?: AuthController;
+  } = {},
+) {
   const app = express();
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
-  const agents = new Map<string, ReturnType<typeof buildAgent>>();
-  const getAgent = (disabledTools: readonly string[], memoryOptions?: BuildAgentMemoryOptions) => {
-    const key = JSON.stringify([
-      memoryOptions?.context?.userId,
-      disabledTools,
-      memoryOptions?.context?.memoryEnabled,
-      memoryOptions?.context?.explicitlyRequested,
-      memoryOptions?.savedMemories,
-    ]);
-    let agent = agents.get(key);
-    if (!agent) {
-      agent = buildReplyAgent(undefined, disabledTools, memoryOptions);
-      agents.set(key, agent);
-    }
-    return agent;
-  };
+  // Agents contain request-scoped user memories. Build them per message so no
+  // user-specific prompt or memory text is retained in an unbounded cache.
+  const getAgent = (disabledTools: readonly string[], memoryOptions?: BuildAgentMemoryOptions) =>
+    buildReplyAgent(undefined, disabledTools, memoryOptions);
   const getTitleAgent = () => (deps.buildTitleAgent ?? buildTitleAgent)();
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());

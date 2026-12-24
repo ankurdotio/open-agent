@@ -6,6 +6,7 @@ import request from 'supertest';
 import { buildAgent } from './agent/agent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { createApp } from './app.js';
+import { memoryDAO } from './DAO/memory.dao.js';
 import { ChatModel } from './models/chat.model.js';
 import { MessageModel } from './models/message.model.js';
 import { UserModel } from './models/user.model.js';
@@ -15,8 +16,9 @@ let mongo: MongoMemoryServer;
 
 /** Creates an app whose reply and title agents return scripted messages. */
 function scriptedApp(replies: AIMessage[], titles: AIMessage[] = []) {
+  const model = new ScriptedModel(replies);
   return createApp({
-    buildAgent: (_model, disabledTools) => buildAgent(new ScriptedModel(replies), disabledTools),
+    buildAgent: (_model, disabledTools, memoryOptions) => buildAgent(model, disabledTools, memoryOptions),
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
   });
 }
@@ -32,6 +34,19 @@ async function register(app: ReturnType<typeof createApp>, email: string) {
 
 function conversationIdFrom(stream: string) {
   return /event: conversation\ndata: \{"conversationId":"([a-f0-9]{24})"/.exec(stream)?.[1] ?? '';
+}
+
+function memoryToolCall(content: string, id = 'save-memory-call') {
+  return new AIMessage({
+    content: '',
+    tool_calls: [{ name: 'save_memory', args: { content }, id, type: 'tool_call' }],
+  });
+}
+
+function doneEventFrom(stream: string) {
+  const line = /event: done\ndata: ([^\r\n]+)/.exec(stream)?.[1];
+  if (!line) throw new Error('Stream did not include a done event');
+  return JSON.parse(line) as { messageId: string; memoryProposal?: string };
 }
 
 describe('conversation API', () => {
@@ -55,33 +70,227 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: (_model, disabledTools = []) => {
         settings.push([...disabledTools]);
-        return buildAgent(new ScriptedModel(Array.from({ length: 4 }, () => new AIMessage('Hello'))), disabledTools);
+        return buildAgent(
+          new ScriptedModel(Array.from({ length: 4 }, () => new AIMessage('Hello'))),
+          disabledTools,
+        );
       },
-      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Greeting'), new AIMessage('Another')])),
+      buildTitleAgent: () =>
+        buildTitleAgent(new ScriptedModel([new AIMessage('Greeting'), new AIMessage('Another')])),
     });
     const token = await register(app, 'tool-settings@example.com');
-    const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hi', disabledTools: ['calculator'] });
     const chatId = conversationIdFrom(first.text);
     expect(first.status).toBe(200);
     expect((await ChatModel.findById(chatId))?.disabledTools).toEqual(['calculator']);
-    const other = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const other = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Another chat' });
     const otherChatId = conversationIdFrom(other.text);
     expect((await ChatModel.findById(otherChatId))?.disabledTools).toEqual([]);
 
-    const updated = await request(app).patch(`/api/conversation/${chatId}/tools`)
-      .set('Authorization', `Bearer ${token}`).send({ disabledTools: ['current_time'] });
+    const updated = await request(app)
+      .patch(`/api/conversation/${chatId}/tools`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ disabledTools: ['current_time'] });
     expect(updated.status).toBe(200);
     expect(updated.body.data.conversation.disabledTools).toEqual(['current_time']);
-    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const second = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Again', conversationId: chatId });
-    const continuedOther = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const continuedOther = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Continue', conversationId: otherChatId });
     expect(second.text).toContain('event: done');
     expect(continuedOther.text).toContain('event: done');
-    // The all-enabled agent is cached and reused for the second chat.
-    expect(settings).toEqual([['calculator'], [], ['current_time']]);
+    // A fresh request agent prevents user memory text from accumulating in a cache.
+    expect(settings).toEqual([['calculator'], [], ['current_time'], []]);
+  });
+
+  it('does not propose a memory for a normal sentence without an explicit request', async () => {
+    const app = scriptedApp([new AIMessage('I understand.')], [new AIMessage('Normal sentence')]);
+    const token = await register(app, 'memory-normal@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'For lunch I usually choose vegetarian food.' });
+    expect(response.text).not.toContain('event: memory-proposal');
+    const user = await UserModel.findOne({ email: 'memory-normal@example.com' }).select(
+      '+memories +memoryCount',
+    );
+    expect(user?.memories).toHaveLength(0);
+    expect(user?.memoryCount).toBe(0);
+  });
+
+  it('includes all 50 memories visible in the memory page', async () => {
+    const received: string[][] = [];
+    const app = createApp({
+      buildAgent: (_model, disabledTools, memoryOptions) => {
+        received.push([...(memoryOptions?.savedMemories ?? [])]);
+        return buildAgent(new ScriptedModel([new AIMessage('Answer.')]), disabledTools, memoryOptions);
+      },
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('All memories')])),
+    });
+    const token = await register(app, 'memory-all@example.com');
+    const user = await UserModel.findOne({ email: 'memory-all@example.com' });
+    await UserModel.updateOne(
+      { _id: user?._id },
+      {
+        $set: {
+          memories: Array.from({ length: 50 }, (_, index) => ({ content: `fact ${index}` })),
+          memoryCount: 50,
+        },
+      },
+    );
+    await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Use my saved facts.' });
+    expect(received[0]).toHaveLength(50);
+    expect(received[0]?.[49]).toBe('fact 49');
+  });
+
+  it('keeps memory API reads, deletes, and confirmations owner-scoped', async () => {
+    const app = scriptedApp(
+      [memoryToolCall('Private fact'), new AIMessage('Confirm?')],
+      [new AIMessage('Owner memory')],
+    );
+    const tokenA = await register(app, 'memory-owner@example.com');
+    const tokenB = await register(app, 'memory-other@example.com');
+    const reply = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ content: 'Remember my private fact.' });
+    const { messageId } = doneEventFrom(reply.text);
+    const otherConfirm = await request(app)
+      .post('/api/memories')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({ content: 'Private fact', messageId });
+    expect(otherConfirm.status).toBe(404);
+    await request(app)
+      .post('/api/memories')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ content: 'Changed fact', messageId })
+      .expect(404);
+    const saved = await request(app)
+      .post('/api/memories')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ content: 'Private fact', messageId })
+      .expect(201);
+    const memoryId = saved.body.data.memory.id as string;
+    const otherList = await request(app).get('/api/memories').set('Authorization', `Bearer ${tokenB}`);
+    const otherDelete = await request(app)
+      .delete(`/api/memories/${memoryId}`)
+      .set('Authorization', `Bearer ${tokenB}`);
+    expect(otherList.body.data.memories).toEqual([]);
+    expect(otherDelete.status).toBe(404);
+  });
+
+  it.each([
+    ['MEMORY_DISABLED', 409, 0],
+    ['MEMORY_DUPLICATE', 409, 1],
+    ['MEMORY_LIMIT_REACHED', 409, 50],
+    ['INTERNAL_ERROR', 500, 0],
+  ] as const)('keeps a scripted proposal unsaved on %s', async (code, status, count) => {
+    const content = 'I prefer chai';
+    const app = scriptedApp([memoryToolCall(content), new AIMessage('Confirm?')], [new AIMessage('Chai')]);
+    const email = 'proposal-error@example.com';
+    const token = await register(app, email);
+    const auth = `Bearer ${token}`;
+    const reply = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', auth)
+      .send({ content: 'Remember I prefer chai.' });
+    const { messageId, memoryProposal } = doneEventFrom(reply.text);
+    expect(memoryProposal).toBe(content);
+    expect(reply.text).not.toContain('save_memory');
+    if (code === 'MEMORY_DISABLED') {
+      await request(app)
+        .patch('/api/memories/settings')
+        .set('Authorization', auth)
+        .send({ memoryEnabled: false })
+        .expect(200);
+    } else if (code === 'INTERNAL_ERROR') {
+      vi.spyOn(memoryDAO, 'saveMemoryWithLimit').mockRejectedValueOnce(new Error('write failed'));
+    } else {
+      const memories = Array.from({ length: count }, (_, i) => ({
+        content: count === 1 ? content : `fact ${i}`,
+      }));
+      await UserModel.updateOne({ email }, { $set: { memories, memoryCount: count } });
+    }
+    const response = await request(app)
+      .post('/api/memories')
+      .set('Authorization', auth)
+      .send({ content, messageId })
+      .expect(status);
+    expect(response.body.error.code).toBe(code);
+    expect((await MessageModel.findById(messageId))?.memoryUpdated).toBe(false);
+    const account = await UserModel.findOne({ email }).select('+memories +memoryCount');
+    expect(account?.memories).toHaveLength(count);
+    expect(account?.memoryCount).toBe(count);
+    if (code === 'INTERNAL_ERROR') {
+      await request(app)
+        .post('/api/memories')
+        .set('Authorization', auth)
+        .send({ content, messageId })
+        .expect(201);
+      expect((await MessageModel.findById(messageId))?.memoryUpdated).toBe(true);
+    }
+  });
+
+  it('proposes a Hindi memory but saves only after the user confirms', async () => {
+    const app = scriptedApp(
+      [memoryToolCall('मुझे चाय पसंद है'), new AIMessage('I can remember that after you confirm.')],
+      [new AIMessage('Tea preference')],
+    );
+    const token = await register(app, 'memory-hindi@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'कृपया याद रखना कि मुझे चाय पसंद है।' });
+    expect(response.text).toContain('event: memory-proposal\ndata: {"content":"मुझे चाय पसंद है"}');
+    const done = doneEventFrom(response.text);
+    expect(done.memoryProposal).toBe('मुझे चाय पसंद है');
+    const beforeConfirm = await UserModel.findOne({ email: 'memory-hindi@example.com' }).select(
+      '+memories +memoryCount',
+    );
+    expect(beforeConfirm?.memories).toHaveLength(0);
+    expect(beforeConfirm?.memoryCount).toBe(0);
+    const cancelled = await request(app).get('/api/memories').set('Authorization', `Bearer ${token}`);
+    expect(cancelled.body.data.memories).toEqual([]);
+    expect((await MessageModel.findById(done.messageId))?.memoryUpdated).toBe(false);
+  });
+
+  it("saves a “don't forget” proposal only after confirmation and marks the assistant message", async () => {
+    const app = scriptedApp(
+      [memoryToolCall('I prefer chai'), new AIMessage('I proposed that memory for your review.')],
+      [new AIMessage('Chai preference')],
+    );
+    const token = await register(app, 'memory-confirm@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: "Don't forget that I prefer chai." });
+    const done = doneEventFrom(response.text);
+    expect(done.memoryProposal).toBe('I prefer chai');
+    const saved = await request(app)
+      .post('/api/memories')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: done.memoryProposal, messageId: done.messageId });
+    expect(saved.status).toBe(201);
+    expect(saved.body.data.memoryUpdated).toBe(true);
+    expect((await MessageModel.findById(done.messageId))?.memoryUpdated).toBe(true);
+    const user = await UserModel.findOne({ email: 'memory-confirm@example.com' }).select(
+      '+memories +memoryCount',
+    );
+    expect(user?.memories?.map((memory) => memory.content)).toEqual(['I prefer chai']);
+    expect(user?.memoryCount).toBe(1);
   });
 
   it('rejects unknown tool names and prevents changes to another user’s chat', async () => {
@@ -90,12 +299,18 @@ describe('conversation API', () => {
     const otherToken = await register(app, 'tools-other@example.com');
     const owner = await UserModel.findOne({ email: 'tools-owner@example.com' });
     const chat = await ChatModel.create({ userId: owner?._id });
-    const invalid = await request(app).patch(`/api/conversation/${chat._id}/tools`)
-      .set('Authorization', `Bearer ${otherToken}`).send({ disabledTools: ['unknown_tool'] });
-    const forbidden = await request(app).patch(`/api/conversation/${chat._id}/tools`)
-      .set('Authorization', `Bearer ${otherToken}`).send({ disabledTools: ['calculator'] });
-    const invalidStart = await request(app).post('/api/conversation')
-      .set('Authorization', `Bearer ${otherToken}`).send({ content: 'Hi', disabledTools: ['unknown_tool'] });
+    const invalid = await request(app)
+      .patch(`/api/conversation/${chat._id}/tools`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ disabledTools: ['unknown_tool'] });
+    const forbidden = await request(app)
+      .patch(`/api/conversation/${chat._id}/tools`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ disabledTools: ['calculator'] });
+    const invalidStart = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ content: 'Hi', disabledTools: ['unknown_tool'] });
     expect(invalid.status).toBe(400);
     expect(invalidStart.status).toBe(400);
     expect(forbidden.status).toBe(404);
@@ -120,10 +335,14 @@ describe('conversation API', () => {
     const savedChat = await ChatModel.findById(chatId);
 
     expect(response.status).toBe(200);
-    expect(response.text).toMatch(/^event: conversation\ndata: \{"conversationId":"[a-f0-9]{24}","title":"New chat"\}/);
+    expect(response.text).toMatch(
+      /^event: conversation\ndata: \{"conversationId":"[a-f0-9]{24}","title":"New chat"\}/,
+    );
     expect(response.text).toContain('event: token');
     expect(response.text).toContain('event: done');
-    expect(response.text).toContain(`event: title\ndata: {"conversationId":"${chatId}","title":"The Ultimate Answer"}`);
+    expect(response.text).toContain(
+      `event: title\ndata: {"conversationId":"${chatId}","title":"The Ultimate Answer"}`,
+    );
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
     expect(messages[1].content).toBe('The answer is 42.');
     expect(savedChat?.title).toBe('The Ultimate Answer');
@@ -192,19 +411,33 @@ describe('conversation API', () => {
   });
 
   it('continues an existing conversation without creating or renaming one', async () => {
-    const app = scriptedApp([new AIMessage('Hi!'), new AIMessage('Still here.')], [new AIMessage('Friendly Greeting')]);
+    const app = scriptedApp(
+      [new AIMessage('Hi!'), new AIMessage('Still here.')],
+      [new AIMessage('Friendly Greeting')],
+    );
     const token = await register(app, 'continue@example.com');
-    const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello' });
     const chatId = conversationIdFrom(first.text);
-    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const second = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Are you there?', conversationId: chatId });
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
 
     expect(second.status).toBe(200);
-    expect(second.text).toContain(`event: conversation\ndata: {"conversationId":"${chatId}","title":"Friendly Greeting"}`);
+    expect(second.text).toContain(
+      `event: conversation\ndata: {"conversationId":"${chatId}","title":"Friendly Greeting"}`,
+    );
     expect(second.text).not.toContain('event: title');
-    expect(messages.map((message) => message.content)).toEqual(['Hello', 'Hi!', 'Are you there?', 'Still here.']);
+    expect(messages.map((message) => message.content)).toEqual([
+      'Hello',
+      'Hi!',
+      'Are you there?',
+      'Still here.',
+    ]);
     expect(await ChatModel.countDocuments()).toBe(1);
   });
 
@@ -213,7 +446,9 @@ describe('conversation API', () => {
     const app = scriptedApp([new AIMessage('Sure.')]);
     const token = await register(app, 'fallback@example.com');
     const content = 'Plan a relaxed three-day weekend itinerary for Kyoto in spring';
-    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content });
     const savedChat = await ChatModel.findById(conversationIdFrom(response.text));
 
@@ -226,15 +461,24 @@ describe('conversation API', () => {
     const app = scriptedApp([new AIMessage('Hello.')], [new AIMessage('Greeting')]);
     const firstToken = await register(app, 'first@example.com');
     const secondToken = await register(app, 'second@example.com');
-    const created = await request(app).post('/api/conversation').set('Authorization', `Bearer ${firstToken}`)
+    const created = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${firstToken}`)
       .send({ content: 'Hi' });
     const chatId = conversationIdFrom(created.text);
     const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${firstToken}`);
-    const get = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${firstToken}`);
-    const messages = await request(app).get(`/api/conversation/${chatId}/messages`)
+    const get = await request(app)
+      .get(`/api/conversation/${chatId}`)
       .set('Authorization', `Bearer ${firstToken}`);
-    const hidden = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${secondToken}`);
-    const hijack = await request(app).post('/api/conversation').set('Authorization', `Bearer ${secondToken}`)
+    const messages = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${firstToken}`);
+    const hidden = await request(app)
+      .get(`/api/conversation/${chatId}`)
+      .set('Authorization', `Bearer ${secondToken}`);
+    const hijack = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${secondToken}`)
       .send({ content: 'Let me in', conversationId: chatId });
 
     expect(list.body.data.conversations).toHaveLength(1);
@@ -279,11 +523,13 @@ describe('conversation API', () => {
 
     const titleModel = new ScriptedModel([new AIMessage('Automatic Title')]);
     const originalGenerate = titleModel._generate.bind(titleModel);
-    const titleSpy = vi.spyOn(titleModel, '_generate').mockImplementation(async (messages, options, runManager) => {
-      markTitleStarted();
-      await titleGate;
-      return originalGenerate(messages, options, runManager);
-    });
+    const titleSpy = vi
+      .spyOn(titleModel, '_generate')
+      .mockImplementation(async (messages, options, runManager) => {
+        markTitleStarted();
+        await titleGate;
+        return originalGenerate(messages, options, runManager);
+      });
 
     const app = createApp({
       buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('Here is your answer.')])),
@@ -393,7 +639,10 @@ describe('conversation API', () => {
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Calculate 18% of 2499.' });
-    const assistant = await MessageModel.findOne({ chatId: conversationIdFrom(response.text), role: 'assistant' });
+    const assistant = await MessageModel.findOne({
+      chatId: conversationIdFrom(response.text),
+      role: 'assistant',
+    });
 
     expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"started"}');
     expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"finished"}');
@@ -404,19 +653,26 @@ describe('conversation API', () => {
   it('rejects an empty message or an invalid conversation id before beginning the SSE stream', async () => {
     const app = createApp();
     const token = await register(app, 'empty@example.com');
-    const empty = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const empty = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: '   ' });
-    const badId = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const badId = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello', conversationId: 'not-an-id' });
 
     expect(empty.status).toBe(400);
     expect(empty.body.error.code).toBe('VALIDATION_ERROR');
     expect(badId.status).toBe(400);
-    expect(badId.body.error.details).toContainEqual({ field: 'conversationId', message: 'Invalid conversation id' });
+    expect(badId.body.error.details).toContainEqual({
+      field: 'conversationId',
+      message: 'Invalid conversation id',
+    });
     expect(await ChatModel.countDocuments()).toBe(0);
   });
 
-    it('updates conversation activity when the assistant reply fails', async () => {
+  it('updates conversation activity when the assistant reply fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const app = scriptedApp([]);
