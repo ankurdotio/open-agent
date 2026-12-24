@@ -195,6 +195,155 @@ describe('chat workspace', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
   });
 
+  describe('response style', () => {
+    const styledChats = [{ ...chats[0]!, style: 'concise' }, { ...chats[1]!, style: 'friendly' }];
+    const stylePicker = () => screen.getByRole('combobox', { name: 'Response style' });
+    const ok = (data: object) => Response.json({ success: true, data });
+    const reply = 'event: done\ndata: {"messageId":"reply-1","text":"Hi there","toolsUsed":[]}\n\n';
+
+    /** Mocks the API with two styled chats; `handle` answers the requests a test cares about. */
+    function mockApi(handle: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        const response = await handle(url, init);
+        if (response) return response;
+        if (url === '/api/conversation' && !init?.method) return ok({ conversations: styledChats });
+        if (url.endsWith('/messages')) return ok({ messages: [] });
+        throw new Error(`Unexpected request: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    }
+
+    it('sends the style picked before the first message, then resets it for the next new chat', async () => {
+      const bodies: unknown[] = [];
+      mockApi((url, init) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          bodies.push(JSON.parse(String(init.body)));
+          return new Response(
+            `event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n${reply}`,
+          );
+        }
+        return undefined;
+      });
+      const user = userEvent.setup();
+      renderChat('/chats');
+      expect(stylePicker()).toHaveDisplayValue('Default');
+      await user.selectOptions(stylePicker(), 'Detailed');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+      expect(await screen.findByText('Hi there')).toBeInTheDocument();
+      expect(stylePicker()).toHaveDisplayValue('Detailed');
+      await user.click(screen.getByRole('button', { name: 'New chat' }));
+      expect(stylePicker()).toHaveDisplayValue('Default');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Bye{Enter}');
+      await waitFor(() => expect(bodies).toEqual([{ content: 'Hello', style: 'detailed' }, { content: 'Bye' }]));
+    });
+
+    it('shows each chat its own style and saves a change only for the open chat', async () => {
+      const fetchMock = mockApi((url, init) => {
+        if (url !== '/api/conversation/chat-1/style') return undefined;
+        expect(init?.method).toBe('PATCH');
+        expect(JSON.parse(String(init?.body))).toEqual({ style: 'detailed' });
+        return ok({ conversation: { ...styledChats[0], style: 'detailed' } });
+      });
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
+      await user.selectOptions(stylePicker(), 'Detailed');
+
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      expect(stylePicker()).toHaveDisplayValue('Friendly');
+      await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+      expect(stylePicker()).toHaveDisplayValue('Detailed');
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/style'))).toHaveLength(1);
+    });
+
+    it('goes back to the saved style and reports the error when saving fails', async () => {
+      mockApi((url) => url.endsWith('/style')
+        ? Response.json(
+            { success: false, message: 'Unable to save style', error: { code: 'FAILED', details: [] } },
+            { status: 500 },
+          )
+        : undefined);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
+      await user.selectOptions(stylePicker(), 'Friendly');
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Unable to save style');
+      expect(stylePicker()).toHaveDisplayValue('Concise');
+    });
+
+    it('shows the new style at once and waits for it to save before sending', async () => {
+      let finishSave!: (response: Response) => void;
+      const fetchMock = mockApi((url) => url.endsWith('/style')
+        ? new Promise<Response>((resolve) => { finishSave = resolve; })
+        : undefined);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
+      await user.selectOptions(stylePicker(), 'Detailed');
+      expect(stylePicker()).toHaveDisplayValue('Detailed');
+      await user.selectOptions(stylePicker(), 'Friendly');
+      expect(stylePicker()).toHaveDisplayValue('Detailed');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+      expect(fetchMock).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+
+      await act(async () => finishSave(ok({ conversation: { ...styledChats[0], style: 'detailed' } })));
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+      expect(stylePicker()).toHaveDisplayValue('Detailed');
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/style'))).toHaveLength(1);
+    });
+
+    it('does not show a failed save in a chat opened afterwards', async () => {
+      let failSave!: (reason: Error) => void;
+      mockApi((url) => url.endsWith('/style')
+        ? new Promise<Response>((_resolve, reject) => { failSave = reject; })
+        : undefined);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
+      await user.selectOptions(stylePicker(), 'Detailed');
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      expect(stylePicker()).toHaveDisplayValue('Friendly');
+
+      await act(async () => failSave(new Error('offline')));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(stylePicker()).toHaveDisplayValue('Friendly');
+    });
+
+    it('cannot be changed while a reply is streaming', async () => {
+      let stream!: ReadableStreamDefaultController<Uint8Array>;
+      mockApi((url, init) => init?.method === 'POST' && url === '/api/conversation'
+        ? new Response(new ReadableStream<Uint8Array>({ start: (controller) => { stream = controller; } }))
+        : undefined);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await waitFor(() => expect(stylePicker()).toBeEnabled());
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      await waitFor(() => expect(stylePicker()).toBeDisabled());
+
+      await act(async () => {
+        stream.enqueue(new TextEncoder().encode(reply));
+        stream.close();
+      });
+      await waitFor(() => expect(stylePicker()).toBeEnabled());
+    });
+
+    it('loads the style of an open chat that is not in the recent list', async () => {
+      const fetchMock = mockApi((url) => url === '/api/conversation/chat-old'
+        ? ok({ conversation: { id: 'chat-old', title: 'Old chat', style: 'friendly' } })
+        : undefined);
+      renderChat('/chats/chat-old');
+      expect(stylePicker()).toBeDisabled();
+
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Friendly'));
+      expect(stylePicker()).toBeEnabled();
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/api/conversation/chat-old')).toHaveLength(1);
+    });
+  });
+
   it('filters the sidebar chats by title', async () => {
     const user = userEvent.setup();
     renderChat('/chats');
