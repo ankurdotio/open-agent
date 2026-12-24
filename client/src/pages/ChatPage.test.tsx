@@ -220,8 +220,12 @@ describe('chat workspace', () => {
         if (url === '/api/conversation' && init?.method === 'POST') {
           bodies.push(JSON.parse(String(init.body)));
           return new Response(
-            `event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n${reply}`,
+            `event: conversation\ndata: {"conversationId":"chat-new-${bodies.length}","title":"New chat"}\n\n${reply}`,
           );
+        }
+        if (url.startsWith('/api/conversation/chat-new-') && !url.endsWith('/messages')) {
+          const style = url.endsWith('1') ? 'detailed' : 'default';
+          return ok({ conversation: { id: url.split('/').at(-1), title: 'New chat', style } });
         }
         return undefined;
       });
@@ -408,6 +412,22 @@ describe('chat workspace', () => {
       await act(async () => failSave(new Error('offline')));
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(stylePicker()).toHaveDisplayValue('Friendly');
+    });
+
+    it('does not send the style with later messages, because the server already has it', async () => {
+      const bodies: unknown[] = [];
+      mockApi((url, init) => {
+        if (url !== '/api/conversation' || init?.method !== 'POST') return undefined;
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(reply);
+      });
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+      expect(await screen.findByText('Hi there')).toBeInTheDocument();
+      expect(bodies).toEqual([{ content: 'Hello', conversationId: 'chat-1' }]);
     });
 
     it('cannot be changed while a reply is streaming', async () => {
