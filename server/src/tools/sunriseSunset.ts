@@ -50,10 +50,15 @@ async function fetchData<T>(url: URL, schema: z.ZodType<T>): Promise<T> {
 export default tool(
   async ({ place }) => {
     const search = new URL('https://geocoding-api.open-meteo.com/v1/search');
-    search.search = new URLSearchParams({ name: place, count: '1' }).toString();
+    // Open-Meteo lists Goa's capital Panaji as Panjim. Use the capital for state-only queries.
+    const usePanjim = /^(?:goa|(?:panaji|panjim)(?:,\s*goa)?)(?:,\s*india)?$/i.test(place);
+    search.searchParams.set('name', usePanjim ? 'Panjim' : place);
+    search.searchParams.set('count', '1');
+    if (usePanjim) search.searchParams.set('countryCode', 'IN');
     const { results } = await fetchData(search, locations);
     const location = results?.[0];
-    if (!location) throw new Error(`Unable to find the location "${place}".`);
+    if (!location || (usePanjim && (location.name !== 'Panjim' || location.admin1 !== 'Goa')))
+      throw new Error(`Unable to find the location "${place}".`);
 
     const url = new URL('https://api.open-meteo.com/v1/forecast');
     url.search = new URLSearchParams({

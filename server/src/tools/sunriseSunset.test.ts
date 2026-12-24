@@ -3,7 +3,7 @@ import sunriseSunset from './sunriseSunset.js';
 
 const fetchMock = vi.fn<typeof fetch>();
 const location = {
-  results: [{ name: 'Panaji', admin1: 'Goa', country: 'India', latitude: 15.49, longitude: 73.82 }],
+  results: [{ name: 'Panjim', admin1: 'Goa', country: 'India', latitude: 15.49, longitude: 73.82 }],
 };
 const daily = {
   time: ['2026-12-24'],
@@ -29,12 +29,12 @@ describe('sunrise_sunset', () => {
 
     const result = await sunriseSunset.invoke({ place: ' Panaji ' });
     expect(result).toBe(
-      'Panaji, Goa, India on 2026-12-24 (Asia/Kolkata): Sunrise 06:56, Sunset 18:10, Day length 11h 14m.',
+      'Panjim, Goa, India on 2026-12-24 (Asia/Kolkata): Sunrise 06:56, Sunset 18:10, Day length 11h 14m.',
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [search, forecast] = fetchMock.mock.calls.map(([url]) => new URL(String(url)));
     expect(search.hostname).toBe('geocoding-api.open-meteo.com');
-    expect(search.searchParams.get('name')).toBe('Panaji');
+    expect(search.searchParams.get('name')).toBe('Panjim');
     expect(forecast.hostname).toBe('api.open-meteo.com');
     expect(Object.fromEntries(forecast.searchParams)).toEqual({
       latitude: '15.49',
@@ -53,12 +53,42 @@ describe('sunrise_sunset', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each(['Goa', ' panAJI ', 'Panjim', 'Panaji, Goa, India'])(
+    'resolves %s to Goa’s capital',
+    async (place) => {
+      fetchMock
+        .mockResolvedValueOnce(Response.json(location))
+        .mockResolvedValueOnce(Response.json({ timezone: 'Asia/Kolkata', daily }));
+      const result = await sunriseSunset.invoke({ place });
+      const search = new URL(String(fetchMock.mock.calls[0][0]));
+      expect(search.searchParams.get('name')).toBe('Panjim');
+      expect(search.searchParams.get('countryCode')).toBe('IN');
+      expect(result).toContain('Panjim, Goa, India');
+    },
+  );
+
+  it.each([
+    ['Goa', 'Genoa', 'Liguria'],
+    ['Panaji', 'Panajijay', 'Chimaltenango'],
+    ['Goa', 'Panjim', 'Xinjiang'],
+  ])('rejects a misleading match for %s in %s, %s', async (place, name, admin1) => {
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ results: [{ name, admin1, latitude: 1, longitude: 2 }] }),
+    );
+    await expect(sunriseSunset.invoke({ place })).rejects.toThrow(`Unable to find the location "${place}".`);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('stops after geocoding an unknown place', async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ results: [] }));
+
     await expect(sunriseSunset.invoke({ place: ' Atlantis ' })).rejects.toThrow(
       'Unable to find the location "Atlantis".',
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    const search = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(search.searchParams.get('name')).toBe('Atlantis');
+    expect(search.searchParams.has('countryCode')).toBe(false);
   });
 
   it('reports failed forecast requests', async () => {
