@@ -145,6 +145,46 @@ describe('conversation API', () => {
     expect(prompts[3]).toBe(prompts[1]);
   });
 
+  it('changes the style of an owned chat and uses it for the next reply', async () => {
+    const { app, prompts } = promptRecordingApp();
+    const token = await register(app, 'style-change@example.com');
+    const send = (body: object) =>
+      request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`).send(body);
+    const chatId = conversationIdFrom((await send({ content: 'Hi' })).text);
+
+    for (const style of ['detailed', 'friendly', 'default'] as const) {
+      const before = await ChatModel.findById(chatId);
+      const updated = await request(app).patch(`/api/conversation/${chatId}/style`)
+        .set('Authorization', `Bearer ${token}`).send({ style });
+      expect(updated.status).toBe(200);
+      expect(updated.body).toMatchObject({ success: true, data: { conversation: { id: chatId, style } } });
+      // Picking a style is not chat activity, so it must not reorder the sidebar.
+      expect(updated.body.data.conversation.updatedAt).toBe(before!.updatedAt.toISOString());
+      await send({ content: 'Again', conversationId: chatId });
+    }
+
+    expect(prompts[1]).toBe(`${prompts[0]}\n${RESPONSE_STYLES.detailed}`);
+    expect(prompts[2]).toBe(`${prompts[0]}\n${RESPONSE_STYLES.friendly}`);
+    expect(prompts[3]).toBe(prompts[0]);
+  });
+
+  it('does not allow another user, or a signed-out user, to change a chat style', async () => {
+    const { app } = promptRecordingApp();
+    await register(app, 'style-owner@example.com');
+    const otherToken = await register(app, 'style-other@example.com');
+    const owner = await UserModel.findOne({ email: 'style-owner@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const url = `/api/conversation/${chat._id}/style`;
+
+    const other = await request(app).patch(url).set('Authorization', `Bearer ${otherToken}`).send({ style: 'concise' });
+    const signedOut = await request(app).patch(url).send({ style: 'concise' });
+
+    expect(other.status).toBe(404);
+    expect(other.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+    expect(signedOut.status).toBe(401);
+    expect((await ChatModel.findById(chat._id))?.style).toBe('default');
+  });
+
   it('applies the style together with disabled tools', async () => {
     const { app, prompts, disabledTools } = promptRecordingApp();
     const token = await register(app, 'style-tools@example.com');

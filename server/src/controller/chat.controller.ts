@@ -62,6 +62,14 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
   };
 
+  /** Changes the response style of a conversation owned by the caller. */
+  updateStyle: RequestHandler = async (req, res) => {
+    const { conversationId, style } = matchedData<{ conversationId: string; style: ResponseStyle }>(req);
+    const conversation = await this.chats.updateStyleForUser(conversationId, req.userId!, style);
+    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    sendSuccess(res, 200, 'Conversation style updated', { conversation });
+  };
+
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);

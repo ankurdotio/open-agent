@@ -41,3 +41,9 @@ export const conversationToolsValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   disabledToolsValidator(),
 ];
+
+/** Validates the conversation id and its replacement response style. */
+export const conversationStyleValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation id'),
+  styleValidator(),
+];

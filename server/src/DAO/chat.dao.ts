@@ -45,6 +45,15 @@ export class ChatDAO {
     ).exec();
   }
 
+  /** Updates the response style only for the conversation's owner, without counting it as chat activity. */
+  async updateStyleForUser(chatId: string, userId: string, style: ResponseStyle) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { style } },
+      { new: true, runValidators: true, timestamps: false },
+    ).exec();
+  }
+
   /** Updates a chat title only when its current title matches the expected value. */
   async updateTitleIfCurrent(chatId: string, currentTitle: string, newTitle: string) {
     return ChatModel.findOneAndUpdate(
