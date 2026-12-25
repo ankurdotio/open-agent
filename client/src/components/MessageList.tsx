@@ -8,10 +8,18 @@ import { endsWithYesNoQuestion } from '../utils/endsWithYesNoQuestion.ts';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
-type ActiveTool = { name: string; status: 'started' | 'finished' };
+import { Skeleton } from './Skeleton.tsx';
+
+type ActiveTool = {
+  name: string;
+  status: 'started' | 'finished'
+};
+
 export type FollowUps = { messageId: string; suggestions: string[] };
+
 type Props = {
   messages: Message[];
+  loading?: boolean;
   busy: boolean;
   activeTools: ActiveTool[];
   onSuggestion: (text: string) => void;
@@ -26,15 +34,27 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, busy, activeTools, onSuggestion, followUps, onFollowUp }: Props) {
-  const latest = messages.at(-1);
-  const latestIsAnswer = latest?.role === 'assistant' && latest.id !== 'assistant-pending';
-  // Offer a quick "Yes" when the latest answer ends with a question like "Would you like me to…?".
-  const offersYes = Boolean(onFollowUp) && latestIsAnswer && endsWithYesNoQuestion(latest.content);
-  const followUpSuggestions = followUps && latest?.id === followUps.messageId ? followUps.suggestions : [];
-  const replies = offersYes
-    ? followUpSuggestions.filter((text) => text.toLowerCase() !== 'yes')
-    : followUpSuggestions;
+export function MessageList({ messages, loading = false, busy, activeTools, onSuggestion, followUps, onFollowUp }: Props) {
+  if (loading) {
+    return (
+      <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
+        <Skeleton className="ml-auto h-14 w-1/2 rounded-card" />
+        <Skeleton className="h-24 w-full rounded-card" />
+        <Skeleton className="ml-auto h-14 w-2/5 rounded-card" />
+        <Skeleton className="h-32 w-5/6 rounded-card" />
+      </div>
+    );
+  }
+  
+ const latest = messages.at(-1);
+const latestIsAnswer = latest?.role === 'assistant' && latest.id !== 'assistant-pending';
+// Offer a quick "Yes" when the latest answer ends with a question like "Would you like me to…?".
+const offersYes = Boolean(onFollowUp) && latestIsAnswer && endsWithYesNoQuestion(latest.content);
+const followUpSuggestions = followUps && latest?.id === followUps.messageId ? followUps.suggestions : [];
+const replies = offersYes
+  ? followUpSuggestions.filter((text) => text.toLowerCase() !== 'yes')
+  : followUpSuggestions;
+  
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
