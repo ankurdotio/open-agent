@@ -523,6 +523,24 @@ describe('chat workspace', () => {
       expect(stylePicker()).toBeEnabled();
       expect(fetchMock.mock.calls.filter(([url]) => url === '/api/conversation/chat-old')).toHaveLength(1);
     });
+
+    it('loads the style of the open chat when the chat list fails', async () => {
+      mockApi((url) => {
+        if (url === '/api/conversation') {
+          return Response.json(
+            { success: false, message: 'Unable to load chats.', error: { code: 'X', details: [] } },
+            { status: 500 },
+          );
+        }
+        return url === '/api/conversation/chat-1'
+          ? ok({ conversation: { id: 'chat-1', title: 'Trip to Kyoto', style: 'friendly' } })
+          : undefined;
+      });
+      renderChat('/chats/chat-1');
+
+      await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Friendly'));
+      expect(stylePicker()).toBeEnabled();
+    });
   });
 
   it('filters the sidebar chats by title', async () => {
