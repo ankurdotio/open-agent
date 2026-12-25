@@ -51,7 +51,11 @@ function serve(handler: Handler, transport = httpsMock) {
 const serveOnce = (...replies: IncomingMessage[]) => serve((_url, index) => replies[index]);
 
 const requestOptions = (index = 0, transport = httpsMock) =>
-  transport.mock.calls[index][1] as unknown as { lookup: LookupFunction; agent: boolean; signal: AbortSignal };
+  transport.mock.calls[index][1] as unknown as {
+    lookup: LookupFunction;
+    agent: boolean;
+    signal: AbortSignal;
+  };
 
 /** Calls the connection guard the way a socket does and returns the arguments it passes to its callback. */
 const runLookup = (guard: LookupFunction, host: string, options: object = {}) =>
@@ -199,7 +203,11 @@ describe('read_url tool', () => {
     });
 
     it('repeats the same guard on every redirect', async () => {
-      serveOnce(redirect('/second'), redirect('https://other.example.org/third'), page('<title>End</title><p>Done.</p>'));
+      serveOnce(
+        redirect('/second'),
+        redirect('https://other.example.org/third'),
+        page('<title>End</title><p>Done.</p>'),
+      );
 
       await readUrl.invoke({ url: 'https://example.com/first' });
 
@@ -247,7 +255,9 @@ describe('read_url tool', () => {
   it('rejects content that is not a web page', async () => {
     serveOnce(page('%PDF-1.7', 200, 'application/pdf'));
 
-    await expect(readUrl.invoke({ url: 'https://example.com/file.pdf' })).rejects.toThrow('unsupported content type');
+    await expect(readUrl.invoke({ url: 'https://example.com/file.pdf' })).rejects.toThrow(
+      'unsupported content type',
+    );
   });
 
   it('uses a 10-second timeout and reports it', async () => {
@@ -313,7 +323,10 @@ describe('read_url tool', () => {
 
   it('closes the body of a redirect response', async () => {
     const body = Readable.from(['unused']);
-    serveOnce(reply({ status: 302, headers: { location: '/final' }, body }), page('<title>Done</title><p>Ok.</p>'));
+    serveOnce(
+      reply({ status: 302, headers: { location: '/final' }, body }),
+      page('<title>Done</title><p>Ok.</p>'),
+    );
 
     await readUrl.invoke({ url: 'https://example.com/start' });
 
@@ -346,24 +359,200 @@ describe('read_url tool', () => {
     expect(result.split('\n\n')[0]).toBe(`Title: ${'T'.repeat(200)}`);
   });
 
+  it.each([
+    'https://example.com:22/',
+    'http://example.com:3000/',
+    'https://example.com:8443/',
+    'http://example.com:8080/',
+  ])('rejects the port in %s without connecting', async (url) => {
+    await expect(readUrl.invoke({ url })).rejects.toThrow(/port/i);
 
-it('handles a 500 KB malformed page promptly', async () => {
-  const malformed =
-    '<title>Test</title><p>Visible</p><script>' +
-    'x'.repeat(499_950);
-
-  serveOnce(page(malformed));
-
-  const start = performance.now();
-
-  const result = await readUrl.invoke({
-    url: 'https://example.com/malformed',
+    expect(httpMock).not.toHaveBeenCalled();
+    expect(httpsMock).not.toHaveBeenCalled();
   });
 
-  const elapsed = performance.now() - start;
+  it('allows the default and explicit web ports', async () => {
+    serve(() => page('<title>Ok</title><p>Fine.</p>'));
 
-  expect(result).toBe('Title: Test\n\nVisible');
-  expect(elapsed).toBeLessThan(2_000);
-}, 3_000);
+    await expect(readUrl.invoke({ url: 'https://example.com:443/' })).resolves.toContain('Fine.');
+    await expect(readUrl.invoke({ url: 'https://example.com/' })).resolves.toContain('Fine.');
+  });
 
+  it('rejects a redirect to a port that is not allowed', async () => {
+    serveOnce(redirect('https://example.com:22/'));
+
+    await expect(readUrl.invoke({ url: 'https://example.com/start' })).rejects.toThrow(/port 22/i);
+    expect(httpsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'http://0.0.0.0/',
+    'http://100.64.0.1/',
+    'http://192.0.0.8/',
+    'http://192.0.2.1/',
+    'http://192.88.99.1/',
+    'http://198.18.0.1/',
+    'http://198.51.100.7/',
+    'http://203.0.113.5/',
+    'http://224.0.0.1/',
+    'http://240.0.0.1/',
+    'http://255.255.255.255/',
+    'http://[fe80::1]/',
+    'http://[fc00::1]/',
+    'http://[fd12:3456::1]/',
+    'http://[2001:db8::1]/',
+    'http://[2001::1]/',
+    'http://[2002:c000:204::1]/',
+    'http://[3fff::1]/',
+    'http://[64:ff9b::1]/',
+    'http://[100::1]/',
+    'http://[ff02::1]/',
+  ])('rejects the special-purpose address %s without connecting', async (url) => {
+    await expect(readUrl.invoke({ url })).rejects.toThrow('Blocked');
+
+    expect(httpMock).not.toHaveBeenCalled();
+    expect(httpsMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['8.8.8.8', '93.184.216.34', '2606:4700:4700::1111', '2001:4860:4860::8888'])(
+    'accepts the public address %s at the connection guard',
+    async (address) => {
+      serveOnce(page('<p>ok</p>'));
+      await readUrl.invoke({ url: 'https://example.com/' });
+      resolveTo(address);
+
+      const [error] = await runLookup(requestOptions().lookup, 'example.com', { all: true });
+
+      expect(error).toBeNull();
+    },
+  );
+
+  it.each([
+    ['a documentation range', '2001:db8::1'],
+    ['a 6to4 address', '2002:c000:204::1'],
+    ['a NAT64 address', '64:ff9b::7f00:1'],
+    ['a carrier-grade NAT address', '100.64.0.1'],
+  ])('refuses a hostname that resolves to %s', async (_label, address) => {
+    serveOnce(page('<p>ok</p>'));
+    await readUrl.invoke({ url: 'https://example.com/' });
+    resolveTo(address);
+
+    const [error] = await runLookup(requestOptions().lookup, 'sneaky.example.com', { all: true });
+
+    expect((error as Error).message).toContain('resolves to a private or local address');
+  });
+
+  describe('body cap', () => {
+    const MAX_BODY_BYTES = 500_000;
+    const head = '<title>T</title><p>visible';
+    const padding = (extraBytes: number) => ' '.repeat(MAX_BODY_BYTES - Buffer.byteLength(head) - extraBytes);
+
+    it('does not use text that arrives after the cap in the same chunk', async () => {
+      serveOnce(page(`${head}${padding(0)}AFTERCAP`));
+
+      const result = await readUrl.invoke({ url: 'https://example.com/big' });
+
+      expect(result).toBe('Title: T\n\nvisible');
+    });
+
+    it('flushes the decoder when the cap cuts a multi-byte character', async () => {
+      // The euro sign is 3 bytes and only its first byte fits under the cap.
+      serveOnce(page(`${head}${padding(1)}\u20ac`));
+
+      const result = await readUrl.invoke({ url: 'https://example.com/cut-char' });
+
+      expect(result).toBe('Title: T\n\nvisible \ufffd');
+    });
+  });
+
+  describe('concurrency budget', () => {
+    it('refuses extra reads while the limit is in use and recovers when one finishes', async () => {
+      const bodies = Array.from({ length: 5 }, () => new Readable({ read() {} }));
+      serve((_url, index) =>
+        index < 5
+          ? reply({ status: 200, headers: { 'content-type': 'text/html' }, body: bodies[index] })
+          : page('<title>Late</title><p>Free.</p>'),
+      );
+
+      const running = bodies.map((_, i) => readUrl.invoke({ url: `https://example.com/${i}` }));
+      await vi.waitFor(() => expect(httpsMock).toHaveBeenCalledTimes(5));
+
+      await expect(readUrl.invoke({ url: 'https://example.com/extra' })).rejects.toThrow('Too many pages');
+      expect(httpsMock).toHaveBeenCalledTimes(5);
+
+      bodies[0].push('<title>First</title><p>Done.</p>');
+      bodies[0].push(null);
+      await expect(running[0]).resolves.toContain('Done.');
+
+      await expect(readUrl.invoke({ url: 'https://example.com/again' })).resolves.toContain('Free.');
+
+      for (const body of bodies.slice(1)) body.push(null);
+      await Promise.all(running.slice(1));
+    });
+
+    it('frees its place when a read fails', async () => {
+      serve(() => page('missing', 404));
+      for (let i = 0; i < 8; i++) {
+        await expect(readUrl.invoke({ url: 'https://example.com/missing' })).rejects.toThrow('status 404');
+      }
+    });
+  });
+
+  describe('malformed pages', () => {
+    it.each(['<!--', '<script>', '<style>', '<title>', '<a ', '<a href="', "<a href='"])(
+      'finishes promptly on 500 KB of repeated %s',
+      async (unit) => {
+        serveOnce(page(unit.repeat(Math.floor(500_000 / unit.length))));
+
+        const started = performance.now();
+        const result = await readUrl.invoke({ url: 'https://example.com/malformed' });
+
+        expect(result).toContain('Title:');
+        expect(performance.now() - started).toBeLessThan(1_000);
+      },
+      5_000,
+    );
+
+    it('keeps the text after a script that contains a less-than sign', async () => {
+      serveOnce(page('<title>T</title><script>if (a<b) { alert("x") }</script><p>After script</p>'));
+
+      expect(await readUrl.invoke({ url: 'https://example.com/lt' })).toBe('Title: T\n\nAfter script');
+    });
+
+    it('keeps text around a stray less-than sign and apostrophe', async () => {
+      serveOnce(page("<p>if x < 5 then it's fine</p><p>More text</p>"));
+
+      expect(await readUrl.invoke({ url: 'https://example.com/stray' })).toBe(
+        "Title: (no title)\n\nif x < 5 then it's fine More text",
+      );
+    });
+
+    it('keeps the body text when the head is never closed', async () => {
+      serveOnce(page('<html><head><title>T</title><meta charset=utf-8><body><p>Body text</p></body></html>'));
+
+      expect(await readUrl.invoke({ url: 'https://example.com/head' })).toBe('Title: T\n\nBody text');
+    });
+
+    it('keeps the page when the title is never closed', async () => {
+      serveOnce(page('<title>Oops<p>Page text here</p>'));
+
+      expect(await readUrl.invoke({ url: 'https://example.com/title' })).toBe(
+        'Title: (no title)\n\nOops Page text here',
+      );
+    });
+
+    it('stops at an unterminated comment and keeps the text before it', async () => {
+      serveOnce(page('<title>T</title><p>Before</p><!-- never closed <p>Hidden</p>'));
+
+      expect(await readUrl.invoke({ url: 'https://example.com/comment' })).toBe('Title: T\n\nBefore');
+    });
+
+    it('does not let an unquoted apostrophe inside a tag swallow the page', async () => {
+      serveOnce(page("<p>One</p><a title=it's>link</a><p>Two</p>"));
+
+      expect(await readUrl.invoke({ url: 'https://example.com/apos' })).toBe(
+        'Title: (no title)\n\nOne link Two',
+      );
+    });
+  });
 });
