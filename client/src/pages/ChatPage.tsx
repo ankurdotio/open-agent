@@ -15,6 +15,26 @@ type ActiveTool = { name: string; status: 'started' | 'finished' };
 
 const SCROLL_UP_TOLERANCE = 4;
 const RESUME_AUTOSCROLL_THRESHOLD = 24;
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'quietchat:sidebar-collapsed';
+const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveSidebarCollapsed(value: boolean) {
+  if (!window.matchMedia(DESKTOP_MEDIA_QUERY).matches) return;
+
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(value));
+  } catch {
+    // Storage may be unavailable, but collapsing the sidebar should still work.
+  }
+}
 
 export function isNearBottom(
   element: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>,
@@ -35,7 +55,7 @@ export function ChatPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
@@ -220,11 +240,13 @@ export function ChatPage() {
   function openSidebar() {
     setSidebarOpen(true);
     setSidebarCollapsed(false);
+    saveSidebarCollapsed(false);
   }
 
   function collapseSidebar() {
     setSidebarOpen(false);
     setSidebarCollapsed(true);
+    saveSidebarCollapsed(true);
   }
 
   function applySuggestion(text: string) {

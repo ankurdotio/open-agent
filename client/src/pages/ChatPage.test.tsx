@@ -77,6 +77,7 @@ describe('chat workspace', () => {
   }
 
   beforeEach(() => {
+    window.localStorage.clear();
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
@@ -93,6 +94,108 @@ describe('chat workspace', () => {
 
   afterEach(() => {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+
+  it('starts with the sidebar expanded when no preference is saved', async () => {
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    const sidebar = screen.getByRole('button', { name: 'Close sidebar' }).closest('aside');
+    expect(sidebar).not.toHaveClass('md:hidden');
+  });
+
+  it('starts expanded when the saved preference is invalid', async () => {
+    window.localStorage.setItem('quietchat:sidebar-collapsed', 'yes');
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    const sidebar = screen.getByRole('button', { name: 'Close sidebar' }).closest('aside');
+    expect(sidebar).not.toHaveClass('md:hidden');
+  });
+
+  it('starts expanded when the saved preference is false', async () => {
+    window.localStorage.setItem('quietchat:sidebar-collapsed', 'false');
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    const sidebar = screen.getByRole('button', { name: 'Close sidebar' }).closest('aside');
+    expect(sidebar).not.toHaveClass('md:hidden');
+  });
+
+  it('keeps the sidebar collapsed after remount', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(min-width: 768px)',
+    }));
+    const user = userEvent.setup();
+    const firstRender = renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.click(screen.getByRole('button', { name: 'Close sidebar' }));
+    expect(window.localStorage.getItem('quietchat:sidebar-collapsed')).toBe('true');
+
+    firstRender.unmount();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    const sidebar = screen.getByRole('button', { name: 'Close sidebar' }).closest('aside');
+    expect(sidebar).toHaveClass('md:hidden');
+  });
+
+  it('keeps the sidebar expanded after remount', async () => {
+    window.localStorage.setItem('quietchat:sidebar-collapsed', 'true');
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(min-width: 768px)',
+    }));
+    const user = userEvent.setup();
+    const firstRender = renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.click(screen.getByRole('button', { name: 'Open sidebar' }));
+    expect(window.localStorage.getItem('quietchat:sidebar-collapsed')).toBe('false');
+
+    firstRender.unmount();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    const sidebar = screen.getByRole('button', { name: 'Close sidebar' }).closest('aside');
+    expect(sidebar).not.toHaveClass('md:hidden');
+  });
+
+  it('does not save mobile drawer open or close actions', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.click(screen.getByRole('button', { name: 'Open sidebar' }));
+    expect(window.localStorage.getItem('quietchat:sidebar-collapsed')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Close sidebar' }));
+    expect(window.localStorage.getItem('quietchat:sidebar-collapsed')).toBeNull();
+  });
+
+  it('still collapses when sidebar storage throws', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(min-width: 768px)',
+    }));
+    const originalGetItem = window.localStorage.getItem;
+    const originalSetItem = window.localStorage.setItem;
+    const getItem = vi.spyOn(window.localStorage, 'getItem').mockImplementation((key) => {
+      if (key === 'quietchat:sidebar-collapsed') throw new Error('Storage unavailable');
+      return originalGetItem(key);
+    });
+    const setItem = vi.spyOn(window.localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === 'quietchat:sidebar-collapsed') throw new Error('Storage unavailable');
+      originalSetItem(key, value);
+    });
+
+    try {
+      const user = userEvent.setup();
+      renderChat('/chats');
+      await screen.findByRole('link', { name: 'Trip to Kyoto' });
+      const sidebar = screen.getByRole('button', { name: 'Close sidebar' }).closest('aside');
+      expect(sidebar).not.toHaveClass('md:hidden');
+
+      await user.click(screen.getByRole('button', { name: 'Close sidebar' }));
+      expect(sidebar).toHaveClass('md:hidden');
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
   });
 
   it('shows the open chat title in the browser tab', async () => {
