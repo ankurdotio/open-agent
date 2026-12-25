@@ -100,4 +100,46 @@ describe('cryptoPrice', () => {
     expect(result).toContain('₹0.123456');
     expect(result).toContain('$0.001234');
   });
+
+  it('rejects negative INR prices', async () => {
+    mockCoinResponse('bitcoin', {
+      inr: -1,
+      usd: 65000,
+      inr_24h_change: 2,
+      usd_24h_change: 1,
+      last_updated_at: 1798200000,
+    });
+
+    await expect(cryptoPrice.invoke({ symbol: 'BTC' })).rejects.toThrow(
+      'CoinGecko returned unexpected data for BTC.',
+    );
+  });
+
+  it('rejects negative USD prices', async () => {
+    mockCoinResponse('bitcoin', {
+      inr: 5000000,
+      usd: -1,
+      inr_24h_change: 2,
+      usd_24h_change: 1,
+      last_updated_at: 1798200000,
+    });
+
+    await expect(cryptoPrice.invoke({ symbol: 'BTC' })).rejects.toThrow(
+      'CoinGecko returned unexpected data for BTC.',
+    );
+  });
+
+  it('rejects out-of-range timestamps', async () => {
+    mockCoinResponse('bitcoin', {
+      inr: 5000000,
+      usd: 65000,
+      inr_24h_change: 2,
+      usd_24h_change: 1,
+      last_updated_at: 8_640_000_000_001,
+    });
+
+    await expect(cryptoPrice.invoke({ symbol: 'BTC' })).rejects.toThrow(
+      'CoinGecko returned unexpected data for BTC.',
+    );
+  });
 });

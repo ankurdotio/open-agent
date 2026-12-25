@@ -66,15 +66,18 @@ function isCoinPrice(value: unknown): value is CoinPrice {
   return (
     typeof price.inr === 'number' &&
     Number.isFinite(price.inr) &&
+    price.inr >= 0 &&
     typeof price.usd === 'number' &&
     Number.isFinite(price.usd) &&
+    price.usd >= 0 &&
     typeof price.inr_24h_change === 'number' &&
     Number.isFinite(price.inr_24h_change) &&
     typeof price.usd_24h_change === 'number' &&
     Number.isFinite(price.usd_24h_change) &&
     typeof price.last_updated_at === 'number' &&
-    Number.isFinite(price.last_updated_at) &&
-    price.last_updated_at > 0
+    Number.isInteger(price.last_updated_at) &&
+    price.last_updated_at > 0 &&
+    price.last_updated_at <= 8_640_000_000_000
   );
 }
 
