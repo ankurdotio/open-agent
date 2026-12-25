@@ -928,6 +928,126 @@ describe('chat workspace', () => {
     return controlled;
   }
 
+  /** Answers each POST with its own controllable stream, in order. */
+  function stubQueuedConversations(count: number) {
+    const streams = Array.from({ length: count }, () => createControlledStream());
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        sent.push(JSON.parse(String(init.body)));
+        const next = streams[sent.length - 1];
+        if (!next) throw new Error('No stream left');
+        return new Response(next.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+        });
+      }
+      if (url === '/api/conversation/chat-2/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    return { streams, sent };
+  }
+
+  const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+
+  describe('follow-up suggestions', () => {
+    it('frees the composer on done, shows chips, and sends a clicked chip as the next message', async () => {
+      const { streams, sent } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What should I pack?{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Pack layers.', toolsUsed: [] }));
+      });
+
+      expect(await screen.findByText('Pack layers.')).toBeInTheDocument();
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'x');
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+      await user.clear(screen.getByRole('textbox', { name: 'Message' }));
+
+      act(() => streams[0].push(event('suggestions', {
+        conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['What shoes?', 'Is it rainy?'],
+      })));
+      const chips = await screen.findByRole('group', { name: 'Suggested replies' });
+      await user.click(within(chips).getByRole('button', { name: 'Is it rainy?' }));
+
+      expect(sent.at(-1)).toEqual({ content: 'Is it rainy?', conversationId: 'chat-1' });
+      expect(screen.queryByRole('group', { name: 'Suggested replies' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('article').map((message) => message.textContent)).toContain('Is it rainy?');
+    });
+
+    it('ignores late suggestions and a late close from an older stream after another message is sent', async () => {
+      const { streams } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'First answer.', toolsUsed: [] }));
+      });
+      await screen.findByText('First answer.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Second{Enter}');
+      act(() => streams[1].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' })));
+
+      act(() => {
+        streams[0].push(event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['Old?'] }));
+        streams[0].close();
+      });
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Third');
+
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled());
+      expect(screen.queryByRole('button', { name: 'Old?' })).not.toBeInTheDocument();
+    });
+
+    it('offers a Yes reply when the answer ends with a yes/no question and sends it when clicked', async () => {
+      const { streams, sent } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Make a login page{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', {
+          messageId: 'reply-1', text: 'Here it is.\n\nWould you like me to add more features?', toolsUsed: [],
+        }));
+      });
+
+      await user.click(await screen.findByRole('button', { name: 'Yes' }));
+
+      expect(sent.at(-1)).toEqual({ content: 'Yes', conversationId: 'chat-1' });
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+    });
+
+    it('drops suggestions that arrive after the user switches chats', async () => {
+      const { streams } = stubQueuedConversations(1);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Hi there.', toolsUsed: [] }));
+      });
+      await screen.findByText('Hi there.');
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      act(() => streams[0].push(event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['Late?'] })));
+      await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+
+      await screen.findByText('Kyoto is mild this weekend.');
+      expect(screen.queryByRole('button', { name: 'Late?' })).not.toBeInTheDocument();
+    });
+  });
+
   it('auto-scrolls when a streaming chunk arrives while near the bottom', async () => {
     const controlled = stubControlledConversation();
     const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;

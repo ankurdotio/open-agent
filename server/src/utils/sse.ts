@@ -6,6 +6,7 @@ type SseEvent =
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'done'; messageId: string; text: string; toolsUsed: string[] }
   | { type: 'title'; conversationId: string; title: string }
+  | { type: 'suggestions'; conversationId: string; messageId: string; suggestions: string[] }
   | { type: 'error'; message: string };
 
 /** Writes one named server-sent event and its JSON payload. */

@@ -6,6 +6,7 @@ export type StreamEvent =
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
   | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; usage?: TokenUsage }
   | { type: 'title'; conversationId: string; title: string }
+  | { type: 'suggestions'; conversationId: string; messageId: string; suggestions: string[] }
   | { type: 'error'; message: string };
 
 // The server names each event (`event: token`) and sends the rest of the fields as JSON data.

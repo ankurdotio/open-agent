@@ -8,7 +8,7 @@ import { AppHeader } from '../components/AppHeader.tsx';
 import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
-import { MessageList } from '../components/MessageList.tsx';
+import { MessageList, type FollowUps } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
@@ -39,6 +39,7 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
+  const [followUps, setFollowUps] = useState<(FollowUps & { conversationId: string }) | null>(null);
   const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
@@ -48,6 +49,8 @@ export function ChatPage() {
   const currentChatId = useRef(chatId);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+  // Counts sent messages so a finished older stream cannot change the state of a newer one.
+  const latestStreamId = useRef(0);
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
   const messagesLoading = chatId !== undefined && settledChatId !== chatId;
   const activeTitle = chats.find((chat) => chat.id === chatId)?.title;
@@ -81,6 +84,7 @@ export function ChatPage() {
     let ignore = false;
     abortVoice();
     setError('');
+    setFollowUps(null);
 
     if (!chatId) {
       resetAutoScroll();
@@ -181,15 +185,28 @@ export function ChatPage() {
     setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = prompt.trim();
     if (!content || busy || savingTools) return;
+    setPrompt('');
+    void sendMessage(content);
+  }
+
+  function sendFollowUp(text: string) {
+    if (busy || savingTools) return;
+    void sendMessage(text);
+  }
+
+  async function sendMessage(content: string) {
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
+    const streamId = ++latestStreamId.current;
+    const isLatest = () => latestStreamId.current === streamId;
     let responseChatId = chatId;
+    let answered = false;
     abortVoice();
-    setPrompt('');
+    setFollowUps(null);
     setError('');
     setActiveTools([]);
     setBusy(true);
@@ -202,10 +219,17 @@ export function ChatPage() {
       const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
-        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools);
+        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools, isLatest());
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
+        // The answer is saved, so free the composer while the title and suggestions arrive.
+        if (streamEvent.type === 'done') {
+          answered = true;
+          if (isLatest()) setBusy(false);
+        }
       }
     } catch (reason) {
+      // A failure after the answer arrived, or from an older stream, must not touch the newer state.
+      if (answered || !isLatest()) return;
       const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
         || (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
@@ -213,7 +237,7 @@ export function ChatPage() {
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
     } finally {
-      setBusy(false);
+      if (isLatest()) setBusy(false);
     }
   }
 
@@ -238,7 +262,13 @@ export function ChatPage() {
       .catch(() => {});
   }
 
-  function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string, initialTools: string[] = []) {
+  function applyEvent(
+    event: StreamEvent,
+    submittedChatId?: string,
+    responseChatId?: string,
+    initialTools: string[] = [],
+    isLatestStream = true,
+  ) {
     const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
@@ -297,6 +327,10 @@ export function ChatPage() {
     } else if (event.type === 'title') {
       setChats((current) => current.map((chat) =>
         chat.id === event.conversationId ? { ...chat, title: event.title } : chat));
+    } else if (event.type === 'suggestions') {
+      // Late suggestions are dropped once the user switches chats or sends another message.
+      if (!responseIsVisible || !isLatestStream || event.conversationId !== responseChatId) return;
+      setFollowUps({ conversationId: event.conversationId, messageId: event.messageId, suggestions: event.suggestions });
     } else if (event.type === 'error') {
       if (!responseIsVisible) return;
       setError(event.message);
@@ -328,7 +362,8 @@ export function ChatPage() {
           }}
         >
           {messagesLoading && chatsStatus !== 'loading' && <p role="status" className="sr-only">Loading…</p>}
-          <MessageList messages={messages} loading={messagesLoading} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+          <MessageList messages={messages} loading={messagesLoading} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion}
+  followUps={followUps?.conversationId === chatId ? followUps : null} onFollowUp={sendFollowUp} />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
