@@ -306,15 +306,15 @@ export function ChatPage() {
   }
 
   return (
-    <div className="flex h-dvh min-h-120 bg-background">
+    <div className="flex h-dvh min-h-120 bg-background print:block print:h-auto print:min-h-0">
       <ChatSidebar chats={chats} status={chatsStatus} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col print:block">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
         <section
           ref={scrollContainerRef}
-          className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
+          className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10 print:flex-none print:overflow-visible print:px-0 print:pb-0 print:pt-0"
           onScroll={(event) => {
             const container = event.currentTarget;
             const { scrollHeight, scrollTop, clientHeight } = container;
@@ -331,7 +331,7 @@ export function ChatPage() {
           <MessageList messages={messages} loading={messagesLoading} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
           <div ref={bottom} />
         </section>
-        <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
+        <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6 print:hidden">
           {error && <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">{error}</p>}
           <div className="mx-auto mb-2 max-w-3xl">
             <ChatToolsMenu key={chatId ?? 'new'} disabledTools={disabledTools} busy={busy}

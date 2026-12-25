@@ -13,8 +13,10 @@ type Props = {
 };
 
 export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false }: Props) {
+  const disabled = messages.length === 0 || busy;
+
   function exportChat() {
-    if (messages.length === 0 || busy) return;
+    if (disabled) return;
 
     const blob = new Blob([chatToMarkdown(title, messages)], { type: 'text/markdown' });
     const url = URL.createObjectURL(blob);
@@ -27,16 +29,32 @@ export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [],
     URL.revokeObjectURL(url);
   }
 
+  function printChat() {
+    if (disabled) return;
+    window.print();
+  }
+
   return (
-    <header className="flex h-18 shrink-0 items-center gap-2 px-4 sm:px-6 lg:px-10">
-      <IconButton label="Open sidebar" onClick={onMenuClick} className={sidebarCollapsed ? '' : 'md:hidden'}>
+    <header className="flex h-18 shrink-0 items-center gap-2 px-4 sm:px-6 lg:px-10 print:mb-6 print:h-auto print:border-b print:border-hover print:px-0 print:pb-4">
+      <IconButton
+        label="Open sidebar"
+        onClick={onMenuClick}
+        className={sidebarCollapsed ? 'print:hidden' : 'md:hidden print:hidden'}
+      >
         <Icon name="panel" />
       </IconButton>
-      <p className="min-w-0 flex-1 truncate px-2 text-[15px] font-medium">{title}</p>
-      <IconButton label="Export chat as Markdown" onClick={exportChat} disabled={messages.length === 0 || busy}>
-        <Icon name="download" />
-      </IconButton>
-      <ThemeToggle />
+      <p className="min-w-0 flex-1 truncate px-2 text-[15px] font-medium print:overflow-visible print:whitespace-normal print:px-0 print:text-xl print:font-semibold">
+        {title}
+      </p>
+      <div className="flex shrink-0 items-center gap-2 print:hidden">
+        <IconButton label="Export chat as Markdown" onClick={exportChat} disabled={disabled}>
+          <Icon name="download" />
+        </IconButton>
+        <IconButton label="Print chat" onClick={printChat} disabled={disabled}>
+          <Icon name="printer" />
+        </IconButton>
+        <ThemeToggle />
+      </div>
     </header>
   );
 }

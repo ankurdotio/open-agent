@@ -257,3 +257,81 @@ html[data-theme='dark'] {
     animation: none;
   }
 }
+
+@media print {
+  :root,
+  html[data-theme='dark'] {
+    color-scheme: light;
+    --background: #ffffff;
+    --surface: #ffffff;
+    --sidebar: #ffffff;
+    --field: #ffffff;
+    --hover: #d4d6d2;
+    --text: #1a1c1a;
+    --muted: #4f544f;
+    --accent: #1f4d3f;
+    --accent-hover: #183d32;
+    --accent-text: #1a1c1a;
+    --accent-soft: #ffffff;
+    --danger: #b3261e;
+    --code-background: #ffffff;
+    --code-foreground: #1a1c1a;
+    --code-keyword: #8b3fa0;
+    --code-string: #18734a;
+    --code-number: #a34b16;
+    --code-comment: #5c625c;
+    --code-function: #245f9c;
+    --code-operator: #7b4b91;
+  }
+
+  body {
+    min-height: 0;
+    background: #ffffff;
+    color: #1a1c1a;
+  }
+
+  [data-message-role='user']::before,
+  [data-message-role='assistant']::before {
+    display: block;
+    margin-bottom: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1.25;
+    text-transform: uppercase;
+    color: var(--muted);
+    break-after: avoid;
+  }
+
+  [data-message-role='user']::before {
+    content: 'You';
+  }
+
+  [data-message-role='assistant']::before {
+    content: 'Assistant';
+  }
+
+  .markdown-content pre {
+    overflow-x: visible;
+    padding-top: 1rem;
+    border: 1px solid var(--hover);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .markdown-content pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .markdown-content :not(pre) > code {
+    border: 1px solid var(--hover);
+  }
+
+  .markdown-content h1,
+  .markdown-content h2,
+  .markdown-content h3,
+  .markdown-content h4 {
+    break-after: avoid;
+  }
+}

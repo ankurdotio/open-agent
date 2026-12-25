@@ -75,8 +75,8 @@ export function ChatSidebar({
 
   return (
     <>
-      {open && <button aria-label="Close menu" onClick={onClose} className="fixed inset-0 z-10 bg-overlay md:hidden" />}
-      <aside className={`${open ? 'translate-x-0' : '-translate-x-full max-md:invisible'} ${collapsed ? 'md:hidden' : ''} fixed inset-y-0 left-0 z-20 flex w-72 flex-col bg-sidebar px-4 py-5 transition-[translate,visibility] md:static md:translate-x-0`}>
+      {open && <button aria-label="Close menu" onClick={onClose} className="fixed inset-0 z-10 bg-overlay md:hidden print:hidden" />}
+      <aside className={`${open ? 'translate-x-0' : '-translate-x-full max-md:invisible'} ${collapsed ? 'md:hidden' : ''} fixed inset-y-0 left-0 z-20 flex w-72 flex-col bg-sidebar px-4 py-5 transition-[translate,visibility] md:static md:translate-x-0 print:hidden`}>
         <div className="mb-6 flex items-center justify-between pl-2">
           <Link to="/chats" onClick={onClose} className="font-display text-2xl tracking-tight">QuietChat</Link>
           <IconButton label="Close sidebar" onClick={onCollapse}><Icon name="panel" /></IconButton>

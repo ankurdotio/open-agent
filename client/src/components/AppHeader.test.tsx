@@ -69,3 +69,48 @@ describe('AppHeader export', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:chat-export');
   });
 });
+
+describe('AppHeader print', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('disables print when there are no messages or a reply is streaming', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+
+    const { rerender } = render(
+      <ThemeProvider>
+        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={[]} busy={false} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
+
+    const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+    rerender(
+      <ThemeProvider>
+        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy />
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
+  });
+
+  it('opens the browser print dialog when clicked', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    const print = vi.fn();
+    vi.stubGlobal('print', print);
+    const messages: Message[] = [
+      { id: '1', role: 'user', content: 'What should I pack?' },
+      { id: '2', role: 'assistant', content: 'Pack a light jacket.' },
+    ];
+
+    render(
+      <ThemeProvider>
+        <AppHeader title="Trip to Kyoto" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} />
+      </ThemeProvider>,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Print chat' }));
+
+    expect(print).toHaveBeenCalledOnce();
+  });
+});
