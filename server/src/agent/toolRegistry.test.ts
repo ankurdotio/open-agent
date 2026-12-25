@@ -14,8 +14,38 @@ function fakeTool(name: string, description: string) {
 describe('tool registry', () => {
   it('includes the built-in tools and every additional tool exported by index.tools.ts', () => {
     const names = tools.map(({ name }) => name);
-    expect(names).toEqual(expect.arrayContaining(['calculator', 'current_time']));
+    expect(names).toEqual(expect.arrayContaining(['calculator', 'current_time','get_current_weather']));
     expect(tools).toEqual(Object.values(registeredTools));
+  });
+
+  it('keeps index.tools.ts exports alphabetized', async () => {
+    const indexSource = await readFile(new URL('../tools/index.tools.ts', import.meta.url), 'utf8');
+    const names = Array.from(
+      indexSource.matchAll(/default as (\w+)/g),
+      (match) => match[0].slice('default as '.length),
+    );
+    const sortedNames = [...names].sort((a, b) => a.localeCompare(b));
+    const firstOutOfOrder = names.find((name, index) => name !== sortedNames[index]);
+
+    expect(
+      firstOutOfOrder,
+      firstOutOfOrder ? `Export "${firstOutOfOrder}" is out of order in index.tools.ts.` : undefined,
+    ).toBeUndefined();
+  });
+
+  it('includes an example in every tool field description', () => {
+    for (const registeredTool of tools) {
+      if (!(registeredTool.schema instanceof z.ZodObject)) {
+        continue;
+      }
+
+      for (const [fieldName, field] of Object.entries(registeredTool.schema.shape)) {
+        expect(
+          field.description ?? '',
+          `Tool "${registeredTool.name}" field "${fieldName}" must include an example.`,
+        ).toMatch(/(?:e\.g\.|for example|example:)\s*\S/i);
+      }
+    }
   });
 
   it('rejects invalid names, short descriptions, and duplicates', () => {
