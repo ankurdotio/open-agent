@@ -16,6 +16,7 @@ export { default as huggingFaceModelSearch } from './huggingFaceModelSearch.js';
 export { default as ifscLookup } from './ifscLookup.js';
 export { default as ipCountry } from './ipCountry.js';
 export { default as loanEmi } from './loanEmi.js';
+export { default as mutualFundNav } from './mutualFundNav.js';
 export { default as npmPackage } from './npmPackage.js';
 export { default as postalCodeLookup } from './postalCodeLookup.js';
 export { default as publicHolidays } from './publicHolidays.js';
