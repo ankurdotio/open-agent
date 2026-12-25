@@ -1,19 +1,14 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
 
-const locations = z.object({
-  results: z
-    .array(
-      z.object({
-        name: z.string().trim().min(1),
-        admin1: z.string().optional(),
-        country: z.string().optional(),
-        latitude: z.number().min(-90).max(90),
-        longitude: z.number().min(-180).max(180),
-      }),
-    )
-    .optional(),
+const locationSchema = z.object({
+  name: z.string().trim().min(1),
+  admin1: z.string().optional(),
+  country: z.string().optional(),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
 });
+const locations = z.object({ results: z.array(locationSchema).optional() });
 
 const localTime = z.iso.datetime({ local: true, precision: -1 }).refine((value) => !value.endsWith('Z'));
 const forecast = z.object({
@@ -47,19 +42,31 @@ async function fetchData<T>(url: URL, schema: z.ZodType<T>): Promise<T> {
   return parsed.data;
 }
 
+async function findLocation(place: string) {
+  // Open-Meteo lists Goa's capital as Panjim. Searching for Goa alone can return Genoa.
+  const name = place
+    .toLowerCase()
+    .replace(/,\s*india$/, '')
+    .replace(/,\s*goa$/, '');
+  const usePanjim = ['goa', 'panaji', 'panjim'].includes(name);
+
+  const search = new URL('https://geocoding-api.open-meteo.com/v1/search');
+  search.searchParams.set('name', usePanjim ? 'Panjim' : place);
+  search.searchParams.set('count', '1');
+  if (usePanjim) search.searchParams.set('countryCode', 'IN');
+
+  const { results } = await fetchData(search, locations);
+  const match = results?.[0];
+  const wrongCapital = usePanjim && (match?.name !== 'Panjim' || match.admin1 !== 'Goa');
+  if (!match || wrongCapital) {
+    throw new Error(`Unable to find the location "${place}".`);
+  }
+  return match;
+}
+
 export default tool(
   async ({ place }) => {
-    const search = new URL('https://geocoding-api.open-meteo.com/v1/search');
-    // Open-Meteo lists Goa's capital Panaji as Panjim. Use the capital for state-only queries.
-    const usePanjim = /^(?:goa|(?:panaji|panjim)(?:,\s*goa)?)(?:,\s*india)?$/i.test(place);
-    search.searchParams.set('name', usePanjim ? 'Panjim' : place);
-    search.searchParams.set('count', '1');
-    if (usePanjim) search.searchParams.set('countryCode', 'IN');
-    const { results } = await fetchData(search, locations);
-    const location = results?.[0];
-    if (!location || (usePanjim && (location.name !== 'Panjim' || location.admin1 !== 'Goa')))
-      throw new Error(`Unable to find the location "${place}".`);
-
+    const location = await findLocation(place);
     const url = new URL('https://api.open-meteo.com/v1/forecast');
     url.search = new URLSearchParams({
       latitude: String(location.latitude),
@@ -73,8 +80,8 @@ export default tool(
     const name = [location.name, location.admin1, location.country].filter(Boolean).join(', ');
     const minutes = Math.round(daily.daylight_duration[0] / 60);
     // Open-Meteo already returns local clock times with timezone=auto.
-    const sunrise = daily.sunrise[0].slice(11);
-    const sunset = daily.sunset[0].slice(11);
+    const sunrise = daily.sunrise[0].split('T')[1];
+    const sunset = daily.sunset[0].split('T')[1];
     const length = `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
     return `${name} on ${daily.time[0]} (${timezone}): Sunrise ${sunrise}, Sunset ${sunset}, Day length ${length}.`;
   },

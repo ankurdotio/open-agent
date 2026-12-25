@@ -12,6 +12,12 @@ const daily = {
   daylight_duration: [40440],
 };
 
+function mockForecast(data: unknown) {
+  fetchMock
+    .mockResolvedValueOnce(Response.json(location))
+    .mockResolvedValueOnce(Response.json({ timezone: 'Asia/Kolkata', daily: data }));
+}
+
 describe('sunrise_sunset', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
@@ -23,9 +29,7 @@ describe('sunrise_sunset', () => {
   });
 
   it('looks up the trimmed place and reports local times without converting them', async () => {
-    fetchMock
-      .mockResolvedValueOnce(Response.json(location))
-      .mockResolvedValueOnce(Response.json({ timezone: 'Asia/Kolkata', daily }));
+    mockForecast(daily);
 
     const result = await sunriseSunset.invoke({ place: ' Panaji ' });
     expect(result).toBe(
@@ -56,9 +60,7 @@ describe('sunrise_sunset', () => {
   it.each(['Goa', ' panAJI ', 'Panjim', 'Panaji, Goa, India'])(
     'resolves %s to Goa’s capital',
     async (place) => {
-      fetchMock
-        .mockResolvedValueOnce(Response.json(location))
-        .mockResolvedValueOnce(Response.json({ timezone: 'Asia/Kolkata', daily }));
+      mockForecast(daily);
       const result = await sunriseSunset.invoke({ place });
       const search = new URL(String(fetchMock.mock.calls[0][0]));
       expect(search.searchParams.get('name')).toBe('Panjim');
@@ -91,6 +93,19 @@ describe('sunrise_sunset', () => {
     expect(search.searchParams.has('countryCode')).toBe(false);
   });
 
+  it('keeps the original search name and local time for other cities', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({ results: [{ name: 'London', latitude: 51.51, longitude: -0.13 }] }),
+      )
+      .mockResolvedValueOnce(Response.json({ timezone: 'Europe/London', daily }));
+    const result = await sunriseSunset.invoke({ place: ' London ' });
+    const search = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(search.searchParams.get('name')).toBe('London');
+    expect(search.searchParams.has('countryCode')).toBe(false);
+    expect(result).toContain('London on 2026-12-24 (Europe/London): Sunrise 06:56');
+  });
+
   it('reports failed forecast requests', async () => {
     fetchMock
       .mockResolvedValueOnce(Response.json(location))
@@ -99,12 +114,7 @@ describe('sunrise_sunset', () => {
   });
 
   it('rounds duration seconds to the nearest minute, including an hour rollover', async () => {
-    fetchMock.mockResolvedValueOnce(Response.json(location)).mockResolvedValueOnce(
-      Response.json({
-        timezone: 'Asia/Kolkata',
-        daily: { ...daily, sunset: ['2026-12-24T18:56'], daylight_duration: [43199.5] },
-      }),
-    );
+    mockForecast({ ...daily, sunset: ['2026-12-24T18:56'], daylight_duration: [43199.5] });
     expect(await sunriseSunset.invoke({ place: 'Panaji' })).toContain('Day length 12h 0m');
   });
 
@@ -116,9 +126,7 @@ describe('sunrise_sunset', () => {
   it.each([undefined, { ...daily, sunset: [] }, { ...daily, daylight_duration: [null] }])(
     'rejects missing or malformed daily data',
     async (data) => {
-      fetchMock
-        .mockResolvedValueOnce(Response.json(location))
-        .mockResolvedValueOnce(Response.json({ timezone: 'Asia/Kolkata', daily: data }));
+      mockForecast(data);
       await expect(sunriseSunset.invoke({ place: 'Panaji' })).rejects.toThrow('unexpected data');
     },
   );
