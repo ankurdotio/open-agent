@@ -964,6 +964,77 @@ describe('chat workspace', () => {
     await expect(navigator.clipboard.readText()).resolves.toBe("user: who deserve cricket world cup?\n\nassistant: Rohit Sharma.");
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   })
+
+ it('disables copy conversation when there are no messages', async () => {
+    renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeDisabled();
+  });
+
+  it('disables copy conversation while chat messages are loading', async () => {
+    let resolveMessages!: (response: Response) => void;
+
+    const messagesResponse = new Promise<Response>((resolve) => {
+      resolveMessages = resolve;
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return messagesResponse;
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    renderChat('/chats/chat-1');
+
+    expect(await screen.findByRole('button', { name: 'Copy conversation' })).toBeDisabled();
+
+    // Resolve the request to avoid leaving pending work behind.
+    await act(async () => {
+      resolveMessages(Response.json({
+        success: true,
+        data: { messages: [] },
+      }));
+    });
+  });
+
+  it('disables copy conversation while the assistant is streaming', async () => {
+    const controlled = stubControlledConversation();
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+
+    await screen.findByText('Kyoto is mild this weekend.');
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Message' }),
+      'Tell me more{Enter}',
+    );
+
+    expect(await screen.findByText('Thinking…')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeDisabled();
+
+    // Finish the stream so the test cleans up properly.
+    await act(async () => {
+      controlled.push(
+        'event: done\ndata: {"messageId":"reply-1","text":"Here is more information.","toolsUsed":[]}\n\n',
+      );
+      controlled.close();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeEnabled();
+    });
+  });
+
   it('shows exact and estimated token usage for loaded messages', async () => {
     vi.stubGlobal(
       'fetch',
