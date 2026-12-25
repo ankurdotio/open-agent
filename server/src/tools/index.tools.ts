@@ -7,6 +7,7 @@ export { default as calculator } from './calculator.js';
 export { default as convertTimeZone } from './convertTimeZone.js';
 export { default as currentTime } from './currentTime.js';
 export { default as dateDifference } from './dateDifference.js';
+export { default as devArticles } from './devArticles.js';
 export { default as dictionary } from './dictionary.js';
 export { default as dnsLookup } from './dnsLookup.js';
 export { default as domainLookup } from './domainLookup.js';
