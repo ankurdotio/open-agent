@@ -7,6 +7,12 @@ interface UserFields {
   passwordHash?: string;
   refreshTokenHash: string | null;
   googleId?: string;
+  deletingAt?: Date;
+  writeFenceVersion: number;
+  activeWriteReservations: Array<{
+    id: string;
+    expiresAt: Date;
+  }>;
 }
 
 export const userSchema = new Schema<UserFields>(
@@ -16,16 +22,40 @@ export const userSchema = new Schema<UserFields>(
     passwordHash: { type: String, select: false },
     refreshTokenHash: { type: String, default: null, select: false },
     googleId: { type: String, unique: true, sparse: true, select: false },
+    deletingAt: { type: Date, default: undefined },
+    writeFenceVersion: { type: Number, default: 0, select: false },
+    activeWriteReservations: {
+      type: [
+        {
+          id: { type: String, required: true },
+          expiresAt: { type: Date, required: true },
+        },
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,
     toJSON: {
       transform: (_doc, record) => {
-        const { _id, __v, passwordHash, refreshTokenHash, googleId, ...publicRecord } = record;
+        const {
+          _id,
+          __v,
+          passwordHash,
+          refreshTokenHash,
+          googleId,
+          deletingAt,
+          writeFenceVersion,
+          activeWriteReservations,
+          ...publicRecord
+        } = record;
         void __v;
         void passwordHash;
         void refreshTokenHash;
         void googleId;
+        void deletingAt;
+        void writeFenceVersion;
+        void activeWriteReservations;
         return { ...publicRecord, id: _id.toString() };
       },
     },

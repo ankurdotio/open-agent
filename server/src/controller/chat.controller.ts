@@ -1,4 +1,4 @@
-import type { RequestHandler, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
@@ -12,6 +12,10 @@ import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
+import {
+  getWriteReservationSignal,
+  withWriteFence,
+} from '../middleware/auth.middleware.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[]) => Agent;
@@ -48,15 +52,22 @@ export class ChatController {
   /** Renames a conversation owned by the signed-in user. */
   rename: RequestHandler = async (req, res) => {
     const { conversationId, title } = matchedData<{ conversationId: string; title: string }>(req);
-    const conversation = await this.chats.updateTitleForUser(conversationId, req.userId!, title);
+    const conversation = await withWriteFence(req, (session) =>
+      this.chats.updateTitleForUser(conversationId, req.userId!, title, session),
+    );
     if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
   /** Replaces the tool settings for a conversation owned by the caller. */
   updateTools: RequestHandler = async (req, res) => {
-    const { conversationId, disabledTools } = matchedData<{ conversationId: string; disabledTools: string[] }>(req);
-    const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
+    const { conversationId, disabledTools } = matchedData<{
+      conversationId: string;
+      disabledTools: string[];
+    }>(req);
+    const conversation = await withWriteFence(req, (session) =>
+      this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools, session),
+    );
     if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
   };
@@ -71,7 +82,11 @@ export class ChatController {
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
-    const { content, conversationId, disabledTools: initialTools } = matchedData<{
+    const {
+      content,
+      conversationId,
+      disabledTools: initialTools,
+    } = matchedData<{
       content: string;
       conversationId?: string;
       disabledTools?: string[];
@@ -82,15 +97,19 @@ export class ChatController {
     }
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
+    const reservationSignal = getWriteReservationSignal(req);
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools);
-    const chat = existing ?? await this.chats.create(userId, disabledTools);
+    const chat =
+      existing ??
+      (await withWriteFence(req, (session) => this.chats.create(userId, disabledTools, session)));
     const chatId = chat._id.toString();
-
-    await this.messages.create({ chatId, userId, role: 'user', content });
+    await withWriteFence(req, (session) =>
+      this.messages.create({ chatId, userId, role: 'user', content }, session),
+    );
 
     // Update chat activity as soon as the user's message is saved.
-    await this.chats.touch(chatId);
+    await withWriteFence(req, (session) => this.chats.touch(chatId, session));
 
     const recentMessages = await this.messages.findRecentForChat(chatId, 20);
 
@@ -109,6 +128,12 @@ export class ChatController {
     });
     res.flushHeaders();
     const abortController = new AbortController();
+    const onReservationLost = () => abortController.abort();
+    if (reservationSignal.aborted) {
+      abortController.abort();
+    } else {
+      reservationSignal.addEventListener('abort', onReservationLost, { once: true });
+    }
     const onClose = () => {
       if (!res.writableEnded) abortController.abort();
     };
@@ -119,16 +144,21 @@ export class ChatController {
     try {
       for await (const event of streamAgentReply(agent, history, abortController.signal)) {
         if (event.type === 'done') {
-          const assistantMessage = await this.messages.create({
-            chatId,
-            userId,
-            role: 'assistant',
-            content: event.text,
-            toolsUsed: event.toolsUsed,
-            ...(event.usage ? { usage: event.usage } : {}),
-          });
+          const assistantMessage = await withWriteFence(req, (session) =>
+            this.messages.create(
+              {
+                chatId,
+                userId,
+                role: 'assistant',
+                content: event.text,
+                toolsUsed: event.toolsUsed,
+                ...(event.usage ? { usage: event.usage } : {}),
+              },
+              session,
+            ),
+          );
           if (chat.title === DEFAULT_CHAT_TITLE) {
-            titleTask = this.nameConversation(chatId, event.text);
+            titleTask = this.nameConversation(req, chatId, event.text);
           }
           writeSseEvent(res, {
             type: 'done',
@@ -150,10 +180,17 @@ export class ChatController {
         });
       }
     } finally {
-      const title = await titleTask;
+      let title: string | undefined;
+      try {
+        title = await titleTask;
+      } catch (error) {
+        console.error('Failed to generate conversation title.', error);
+      }
+
       if (title && isOpen(res)) writeSseEvent(res, { type: 'title', conversationId: chatId, title });
       stopPing();
       res.off('close', onClose);
+      reservationSignal.removeEventListener('abort', onReservationLost);
       if (isOpen(res)) res.end();
     }
   };
@@ -166,7 +203,11 @@ export class ChatController {
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */
-  private async nameConversation(chatId: string, assistantReply: string): Promise<string | undefined> {
+  private async nameConversation(
+    req: Request,
+    chatId: string,
+    assistantReply: string,
+  ): Promise<string | undefined> {
     let title: string;
     let firstMessage: string;
 
@@ -190,7 +231,9 @@ export class ChatController {
       title = fallbackTitle(firstMessage);
     }
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await withWriteFence(req, (session) =>
+        this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title, session),
+      );
       return updatedChat?.title;
     } catch (error) {
       console.error(error);

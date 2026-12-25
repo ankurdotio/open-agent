@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AIMessage } from '@langchain/core/messages';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { buildAgent } from './agent/agent.js';
@@ -11,7 +11,7 @@ import { MessageModel } from './models/message.model.js';
 import { UserModel } from './models/user.model.js';
 import { ScriptedModel } from './test/scriptedModel.js';
 
-let mongo: MongoMemoryServer;
+let mongo: MongoMemoryReplSet;
 
 /** Creates an app whose reply and title agents return scripted messages. */
 function scriptedApp(replies: AIMessage[], titles: AIMessage[] = []) {
@@ -36,9 +36,9 @@ function conversationIdFrom(stream: string) {
 
 describe('conversation API', () => {
   beforeAll(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongo.getUri());
-  });
+  }, 240_000);
 
   afterEach(async () => {
     vi.restoreAllMocks();

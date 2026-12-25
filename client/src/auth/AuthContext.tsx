@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { request, setAccessToken, setUnauthorizedHandler } from '../api/client.ts';
 
-export type User = { id: string; name: string; email: string };
+export type User = { id: string; name: string; email: string; hasPassword: boolean };
 type AuthValue = {
   user: User | null;
   loading: boolean;
@@ -24,7 +24,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return request<{ user: User }>('/auth/me');
       })
       .then(({ user: current }) => setUser(current))
-      .catch(() => { setAccessToken(null); })
+      .catch(() => {
+        setAccessToken(null);
+      })
       .finally(() => setLoading(false));
     return () => setUnauthorizedHandler(() => undefined);
   }, []);
@@ -35,20 +37,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(result.user);
   }
 
-  const value = useMemo<AuthValue>(() => ({
-    user,
-    loading,
-    login: (email, password) => authenticate('/auth/login', { email, password }),
-    register: (name, email, password) => authenticate('/auth/register', { name, email, password }),
-    logout: async () => {
-      try {
-        await request('/auth/logout', { method: 'POST' });
-      } finally {
-        setAccessToken(null);
-        setUser(null);
-      }
-    },
-  }), [user, loading]);
+  const value = useMemo<AuthValue>(
+    () => ({
+      user,
+      loading,
+      login: (email, password) => authenticate('/auth/login', { email, password }),
+      register: (name, email, password) => authenticate('/auth/register', { name, email, password }),
+      logout: async () => {
+        try {
+          await request('/auth/logout', { method: 'POST' });
+        } finally {
+          setAccessToken(null);
+          setUser(null);
+        }
+      },
+    }),
+    [user, loading],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

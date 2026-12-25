@@ -6,6 +6,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthController } from './controller/auth.controller.js';
 import type { ChatController } from './controller/chat.controller.js';
+import { userDAO } from './DAO/user.dao.js';
 import { errorMiddleware } from './middleware/error.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
@@ -32,6 +33,8 @@ function authApp() {
     refresh: spyHandler(),
     logout: spyHandler(),
     me: spyHandler(),
+    beginGoogleReauth: spyHandler(),
+    deleteMe: spyHandler(),
   };
   const app = express();
   app.use(express.json());
@@ -57,7 +60,13 @@ function chatApp() {
 }
 
 // Expected errors are logged as JSON; keep the test output quiet.
-beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => undefined));
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(userDAO, 'findAuthState').mockResolvedValue({});
+  vi.spyOn(userDAO, 'beginWrite').mockResolvedValue('test-reservation-id');
+  vi.spyOn(userDAO, 'renewWrite').mockResolvedValue(true);
+  vi.spyOn(userDAO, 'endWrite').mockResolvedValue();
+});
 afterEach(() => void vi.restoreAllMocks());
 
 const validRegister = { name: 'Student', email: 'student@example.com', password: 'valid-pass-123' };

@@ -1,10 +1,13 @@
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from './app.js';
+import { userDAO } from './DAO/user.dao.js';
 import { createAccessToken } from './utils/tokens.js';
 
 describe('tools API', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('returns 401 when the request has no access token', async () => {
     const response = await request(createApp()).get('/api/tools');
 
@@ -13,6 +16,7 @@ describe('tools API', () => {
   });
 
   it('returns registered tools sorted alphabetically for an authenticated user', async () => {
+    vi.spyOn(userDAO, 'findAuthState').mockResolvedValue({});
     const token = createAccessToken('507f1f77bcf86cd799439011');
 
     const response = await request(createApp())
