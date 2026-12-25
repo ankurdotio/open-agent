@@ -466,6 +466,27 @@ describe('read_url tool', () => {
   });
 
   describe('concurrency budget', () => {
+    it('does not spend the budget on URLs that are refused before connecting', async () => {
+      const urls = [
+        'http://localhost:3001/page',
+        'http://127.0.0.1:3001/page',
+        'http://[::1]:3001/page',
+        'http://169.254.169.254/latest/meta-data',
+        'http://example.com:8080/',
+        'ftp://example.com/file',
+        'http://10.0.0.5/',
+        'http://192.168.1.1/',
+      ];
+
+      const results = await Promise.allSettled(urls.map((url) => readUrl.invoke({ url })));
+
+      for (const result of results) {
+        expect(result.status).toBe('rejected');
+        expect((result as PromiseRejectedResult).reason.message).not.toContain('Too many pages');
+      }
+      expect(httpMock).not.toHaveBeenCalled();
+      expect(httpsMock).not.toHaveBeenCalled();
+    });
     it('refuses extra reads while the limit is in use and recovers when one finishes', async () => {
       const bodies = Array.from({ length: 5 }, () => new Readable({ read() {} }));
       serve((_url, index) =>

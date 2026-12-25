@@ -334,6 +334,8 @@ function extractPage(html: string): { title: string; text: string } {
 /** Reads one public web page so the assistant can answer from its real content. */
 export default tool(
   async ({ url }) => {
+    // Refuse bad URLs first, so only requests that will really connect use up the budget below.
+    parseSafeUrl(url);
     // Budget for outbound requests: extra calls fail fast instead of queuing without limit.
     if (activeReads >= MAX_CONCURRENT_READS) {
       throw new Error('Too many pages are being read right now. Try again in a moment.');
