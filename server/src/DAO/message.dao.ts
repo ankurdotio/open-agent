@@ -44,6 +44,9 @@ export class MessageDAO {
         $sort: { score: -1 },
       },
       {
+        $limit: 20,
+      },
+      {
         $lookup: {
           from: 'chats',
           let: { chatId: '$chatId', messageUserId: '$userId' },
@@ -72,9 +75,6 @@ export class MessageDAO {
           content: 1,
           chatTitle: '$chat.title',
         },
-      },
-      {
-        $limit: 20,
       },
     ]).exec();
   }
