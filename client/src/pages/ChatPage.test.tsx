@@ -192,6 +192,7 @@ describe('chat workspace', () => {
 
       await user.click(screen.getByRole('button', { name: 'Close sidebar' }));
       expect(sidebar).toHaveClass('md:hidden');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     } finally {
       getItem.mockRestore();
       setItem.mockRestore();
