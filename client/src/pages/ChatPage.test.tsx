@@ -374,6 +374,187 @@ describe('chat workspace', () => {
     return { requests, sent };
   }
 
+  it('restores a trimmed draft and focuses the composer when the send request is rejected', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') throw new Error('Network unavailable');
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, '  Please retry  ');
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The assistant could not reply.');
+    expect(composer).toHaveValue('Please retry');
+    expect(composer).toHaveFocus();
+    expect([...document.querySelectorAll('article')].some((message) => message.textContent === 'Please retry')).toBe(false);
+    expect(screen.queryByText('Thinking…')).not.toBeInTheDocument();
+  });
+
+  it('does not overwrite newer composer text when a rejected send restores its draft', async () => {
+    let rejectSend!: (reason: Error) => void;
+    const pendingSend = new Promise<Response>((_resolve, reject) => { rejectSend = reject; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') return pendingSend;
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'First message{Enter}');
+    await user.type(composer, 'Newer draft');
+
+    await act(async () => rejectSend(new Error('Network unavailable')));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The assistant could not reply.');
+    expect(composer).toHaveValue('Newer draft');
+    expect(screen.queryByText('First message')).not.toBeInTheDocument();
+  });
+
+  it('reconciles a saved prompt after an SSE error instead of restoring it for retry', async () => {
+    let messageLoads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+          + 'event: token\ndata: {"text":"Partial reply"}\n\n'
+          + 'event: error\ndata: {"message":"The assistant could not reply. Please try again."}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        messageLoads += 1;
+        return Response.json({
+          success: true,
+          data: {
+            messages: messageLoads === 1
+              ? []
+              : [{ id: 'saved-prompt', role: 'user', content: 'Saved prompt' }],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'Saved prompt{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The assistant could not reply.');
+    expect(composer).toHaveValue('');
+    expect(screen.getAllByRole('article').map((message) =>
+      message.querySelector('.markdown-content')?.textContent ?? message.textContent))
+      .toEqual(['Saved prompt', 'Partial reply']);
+    expect(screen.getByText('Interrupted')).toBeInTheDocument();
+    expect(messageLoads).toBe(2);
+  });
+
+  it('keeps a partial EOF reply separate when the next message succeeds', async () => {
+    let sendCount = 0;
+    let messageLoads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        sendCount += 1;
+        const events = sendCount === 1
+          ? 'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+            + 'event: token\ndata: {"text":"Partial answer"}\n\n'
+          : 'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+            + 'event: done\ndata: {"messageId":"reply-b","text":"Answer B","toolsUsed":[]}\n\n';
+        return new Response(events, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        messageLoads += 1;
+        return Response.json({
+          success: true,
+          data: {
+            messages: messageLoads === 1
+              ? []
+              : [{ id: 'saved-prompt-a', role: 'user', content: 'Prompt A' }],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'Prompt A{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The assistant could not reply.');
+    expect(screen.getByText('Partial answer')).toBeInTheDocument();
+    expect(screen.getByText('Interrupted')).toBeInTheDocument();
+
+    await user.type(composer, 'Prompt B{Enter}');
+
+    expect(await screen.findByText('Answer B')).toBeInTheDocument();
+    expect(screen.getByText('Partial answer')).toBeInTheDocument();
+    expect(screen.getAllByRole('article').map((message) =>
+      message.querySelector('.markdown-content')?.textContent ?? message.textContent)).toEqual([
+      'Prompt A',
+      'Partial answer',
+      'Prompt B',
+      'Answer B',
+    ]);
+  });
+
+  it('does not restore a rejected send after switching chats', async () => {
+    let rejectSend!: (reason: Error) => void;
+    const pendingSend = new Promise<Response>((_resolve, reject) => { rejectSend = reject; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') return pendingSend;
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages' || url === '/api/conversation/chat-2/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First chat draft{Enter}');
+    await user.click(await screen.findByRole('link', { name: 'Team time zones' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      '/api/conversation/chat-2/messages', expect.objectContaining({ credentials: 'include' }),
+    ));
+    await screen.findByText('What would you like to explore?');
+
+    await act(async () => rejectSend(new Error('Network unavailable')));
+
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps an explicitly aborted send quiet and does not restore its draft', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'Cancelled message{Enter}');
+
+    await waitFor(() => expect(composer).toHaveValue(''));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cancelled message')).not.toBeInTheDocument();
+  });
+
   it('starts a conversation with the first message and shows its AI-generated title', async () => {
     const { requests, sent } = stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
@@ -386,6 +567,7 @@ describe('chat workspace', () => {
 
     expect(await screen.findByRole('link', { name: 'Friendly Greeting' })).toHaveAttribute('href', '/chats/chat-new');
     expect(screen.getAllByRole('article').map((message) => message.textContent)).toEqual(['Hello', 'Hello back']);
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
     expect(sent).toEqual([{ content: 'Hello' }]);
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
@@ -703,7 +885,7 @@ describe('chat workspace', () => {
     });
   });
 
-  it('removes the unfinished reply when the stream reports an error', async () => {
+  it('keeps a partial reply marked as interrupted when the stream reports an error', async () => {
     stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
       + 'event: token\ndata: {"text":"Partial reply"}\n\n'
@@ -715,7 +897,8 @@ describe('chat workspace', () => {
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The assistant could not reply.');
-    expect(screen.queryByText('Partial reply')).not.toBeInTheDocument();
+    expect(screen.getByText('Partial reply')).toBeInTheDocument();
+    expect(screen.getByText('Interrupted')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   });
 

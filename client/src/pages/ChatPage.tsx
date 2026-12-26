@@ -32,6 +32,8 @@ export function ChatPage() {
   const [settledChatId, setSettledChatId] = useState<string>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
+  const promptRef = useRef('');
+  const promptRevisionRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -39,7 +41,7 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
-  const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
+  const voice = useSpeechRecognition({ value: prompt, onChange: updatePrompt, onError: setError });
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
@@ -54,6 +56,12 @@ export function ChatPage() {
   const disabledTools = chatId
     ? chats.find((chat) => chat.id === chatId)?.disabledTools ?? []
     : newChatDisabledTools;
+
+  function updatePrompt(value: string) {
+    promptRef.current = value;
+    promptRevisionRef.current += 1;
+    setPrompt(value);
+  }
 
   function resetAutoScroll() {
     isNearBottomRef.current = true;
@@ -101,7 +109,7 @@ export function ChatPage() {
             setMessages((current) => {
               const streamedAssistantById = new Map(
                 current
-                  .filter((message) => message.role === 'assistant' && message.id !== 'assistant-pending')
+                  .filter((message) => message.role === 'assistant' && !message.id.startsWith('assistant-pending-'))
                   .map((message) => [message.id, message]),
               );
               const loadedIds = new Set(loadedMessages.map((message) => message.id));
@@ -109,7 +117,7 @@ export function ChatPage() {
                 streamedAssistantById.get(message.id) ?? message);
               const streamedAssistantMessages = [...streamedAssistantById.values()]
                 .filter((message) => !loadedIds.has(message.id));
-              const pendingMessages = current.filter((message) => message.id === 'assistant-pending');
+              const pendingMessages = current.filter((message) => message.id.startsWith('assistant-pending-'));
               return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
             });
           }
@@ -187,30 +195,100 @@ export function ChatPage() {
     if (!content || busy || savingTools) return;
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
+    const userMessageId = crypto.randomUUID();
+    const pendingMessageId = `assistant-pending-${crypto.randomUUID()}`;
     let responseChatId = chatId;
+    let promptWasSaved = false;
+    let responseReceived = false;
+    let terminalEventReceived = false;
+    let replyCompleted = false;
+    let streamErrorMessage: string | undefined;
+    let streamedText = '';
     abortVoice();
+    promptRef.current = '';
+    promptRevisionRef.current += 1;
+    const clearedPromptRevision = promptRevisionRef.current;
     setPrompt('');
     setError('');
     setActiveTools([]);
     setBusy(true);
     resetAutoScroll();
     setMessages((current) => [...current,
-      { id: crypto.randomUUID(), role: 'user', content },
-      { id: 'assistant-pending', role: 'assistant', content: '' },
+      { id: userMessageId, role: 'user', content },
+      { id: pendingMessageId, role: 'assistant', content: '' },
     ]);
     try {
       const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
+      responseReceived = true;
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
-        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools);
-        if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
+        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools, pendingMessageId);
+        if (streamEvent.type === 'conversation') {
+          responseChatId = streamEvent.conversationId;
+          promptWasSaved = true;
+        } else if (streamEvent.type === 'token') {
+          streamedText += streamEvent.text;
+        } else if (streamEvent.type === 'done') {
+          terminalEventReceived = true;
+          replyCompleted = true;
+        } else if (streamEvent.type === 'error') {
+          terminalEventReceived = true;
+          streamErrorMessage = streamEvent.message;
+        }
       }
+      if (streamErrorMessage) throw new Error(streamErrorMessage);
+      if (!terminalEventReceived) throw new Error('The response stream ended before the assistant finished.');
     } catch (reason) {
       const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
         || (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
-        setError(reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
-        setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+        const wasCancelled = reason instanceof DOMException && reason.name === 'AbortError';
+        const failureMessage = streamErrorMessage
+          ?? (reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
+        const interruptedMessage: Message | undefined = streamedText && !replyCompleted
+          ? {
+            id: pendingMessageId.replace('assistant-pending-', 'assistant-interrupted-'),
+            role: 'assistant',
+            content: streamedText,
+            interrupted: true,
+          }
+          : undefined;
+        if (!wasCancelled) setError(failureMessage);
+
+        if (responseReceived || promptWasSaved) {
+          setMessages((current) => [
+            ...current.filter((message) => message.id !== pendingMessageId),
+            ...(interruptedMessage ? [interruptedMessage] : []),
+          ]);
+          const savedChatId = responseChatId ?? submittedChatId;
+          if (savedChatId) {
+            try {
+              const savedMessages = await listMessages(savedChatId);
+              const stillVisible = currentChatId.current === savedChatId
+                || startedChatId.current === savedChatId;
+              if (stillVisible) {
+                setMessages([
+                  ...savedMessages,
+                  ...(interruptedMessage ? [interruptedMessage] : []),
+                ]);
+              }
+            } catch (reconcileReason: unknown) {
+              if (!wasCancelled) {
+                const reconcileMessage = reconcileReason instanceof ApiError
+                  ? reconcileReason.message
+                  : 'The saved message could not be refreshed.';
+                setError(`${failureMessage} ${reconcileMessage}`);
+              }
+            }
+          }
+        } else {
+          setMessages((current) => current.filter((message) =>
+            message.id !== pendingMessageId && message.id !== userMessageId));
+          if (!wasCancelled && promptRevisionRef.current === clearedPromptRevision && promptRef.current === '') {
+            updatePrompt(content);
+            input.current?.focus();
+          }
+        }
       }
     } finally {
       setBusy(false);
@@ -228,7 +306,7 @@ export function ChatPage() {
   }
 
   function applySuggestion(text: string) {
-    setPrompt(text);
+    updatePrompt(text);
     input.current?.focus();
   }
 
@@ -238,7 +316,13 @@ export function ChatPage() {
       .catch(() => {});
   }
 
-  function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string, initialTools: string[] = []) {
+  function applyEvent(
+    event: StreamEvent,
+    submittedChatId?: string,
+    responseChatId?: string,
+    initialTools: string[] = [],
+    pendingMessageId = 'assistant-pending',
+  ) {
     const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
@@ -267,7 +351,7 @@ export function ChatPage() {
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
       setMessages((current) => current.map((message) =>
-        message.id === 'assistant-pending' ? { ...message, content: message.content + event.text } : message));
+        message.id === pendingMessageId ? { ...message, content: message.content + event.text } : message));
     } else if (event.type === 'tool') {
       if (!responseIsVisible) return;
       setActiveTools((current) => {
@@ -286,11 +370,11 @@ export function ChatPage() {
         };
         if (current.some((message) => message.id === event.messageId)) {
           return current
-            .filter((message) => message.id !== 'assistant-pending')
+            .filter((message) => message.id !== pendingMessageId)
             .map((message) => (message.id === event.messageId ? reply : message));
         }
-        if (current.some((message) => message.id === 'assistant-pending')) {
-          return current.map((message) => (message.id === 'assistant-pending' ? reply : message));
+        if (current.some((message) => message.id === pendingMessageId)) {
+          return current.map((message) => (message.id === pendingMessageId ? reply : message));
         }
         return [...current, reply];
       });
@@ -300,7 +384,7 @@ export function ChatPage() {
     } else if (event.type === 'error') {
       if (!responseIsVisible) return;
       setError(event.message);
-      setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+      setMessages((current) => current.filter((message) => message.id !== pendingMessageId));
       setActiveTools([]);
     }
   }
@@ -337,7 +421,7 @@ export function ChatPage() {
             <ChatToolsMenu key={chatId ?? 'new'} disabledTools={disabledTools} busy={busy}
               onLoad={loadChatTools} onChange={changeChatTools} />
           </div>
-          <MessageInput value={prompt} busy={busy || savingTools} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
+          <MessageInput value={prompt} busy={busy || savingTools} inputRef={input} voice={voice} onChange={updatePrompt} onSubmit={submit} />
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
       </main>

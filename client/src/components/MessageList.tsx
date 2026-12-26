@@ -73,17 +73,19 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
 }
 
 function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
-  const pending = message.id === 'assistant-pending';
+  const pending = message.id === 'assistant-pending' || message.id.startsWith('assistant-pending-');
+  const interrupted = message.interrupted === true;
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
   return (
     <article>
-      {(tools.length > 0 || thinking) && (
+      {(tools.length > 0 || thinking || interrupted) && (
         <div className="mb-4 flex flex-wrap gap-2">
           {tools.map((tool) => (
             <ToolBadge key={tool.name} {...tool} />
           ))}
           {thinking && <StatusChip active>Thinking…</StatusChip>}
+          {interrupted && <StatusChip>Interrupted</StatusChip>}
         </div>
       )}
       {message.content && (
