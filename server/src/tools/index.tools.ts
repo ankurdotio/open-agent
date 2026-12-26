@@ -26,5 +26,6 @@ export { default as textStats } from './textStats.js';
 export { default as tvShowInfo } from './tvShowInfo.js';
 export { default as unitConverter } from './unitConverter.js';
 export { default as weather } from './weather.js';
+export { default as weatherForecast } from './weatherForecast.js';
 export { default as wikipediaSummary } from './wikipediaSummary.js';
 export { default as youtubeTranscript } from './youtubeTranscript.js';
