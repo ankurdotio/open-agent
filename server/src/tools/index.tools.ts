@@ -1,3 +1,4 @@
+
 // Register every tool here, one alphabetized export per tool file.
 
 export { default as airQuality } from './airQuality.js';
@@ -20,6 +21,7 @@ export { default as npmPackage } from './npmPackage.js';
 export { default as postalCodeLookup } from './postalCodeLookup.js';
 export { default as publicHolidays } from './publicHolidays.js';
 export { default as randomPick } from './randomPick.js';
+export { default as readUrl } from './readUrl.js';
 export { default as recentEarthquakes } from './recentEarthquakes.js';
 export { default as relatedWords } from './relatedWords.js';
 export { default as safeJoke } from './safeJoke.js';
