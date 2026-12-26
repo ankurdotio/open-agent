@@ -15,6 +15,7 @@ export { default as hackerNewsTopStories } from './hackerNewsTopStories.js';
 export { default as huggingFaceModelSearch } from './huggingFaceModelSearch.js';
 export { default as ifscLookup } from './ifscLookup.js';
 export { default as ipCountry } from './ipCountry.js';
+export { default as latestNews } from './latestNews.js';
 export { default as loanEmi } from './loanEmi.js';
 export { default as npmPackage } from './npmPackage.js';
 export { default as postalCodeLookup } from './postalCodeLookup.js';
