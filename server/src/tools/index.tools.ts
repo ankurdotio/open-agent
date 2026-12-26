@@ -32,6 +32,7 @@ export { default as recentEarthquakes } from './recentEarthquakes.js';
 export { default as relatedWords } from './relatedWords.js';
 export { default as safeJoke } from './safeJoke.js';
 export { default as textStats } from './textStats.js';
+export { default as tvNextEpisode } from './tvNextEpisode.js';
 export { default as tvShowInfo } from './tvShowInfo.js';
 export { default as unitConverter } from './unitConverter.js';
 export { default as weather } from './weather.js';
