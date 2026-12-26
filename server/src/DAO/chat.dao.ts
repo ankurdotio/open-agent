@@ -1,10 +1,15 @@
+import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
 import { ChatModel } from '../models/chat.model.js';
 
 /** Provides chat persistence scoped to its owner. */
 export class ChatDAO {
   /** Creates an untitled chat for its owner. */
-  async create(userId: string, disabledTools: readonly string[] = []) {
-    return ChatModel.create({ userId, disabledTools: [...disabledTools] });
+  async create(
+    userId: string,
+    disabledTools: readonly string[] = [],
+    style: ResponseStyle = DEFAULT_RESPONSE_STYLE,
+  ) {
+    return ChatModel.create({ userId, disabledTools: [...disabledTools], style });
   }
 
   /** Lists a user's newest chats first, capped at fifty. */
@@ -37,6 +42,15 @@ export class ChatDAO {
       { _id: chatId, userId },
       { $set: { disabledTools: [...disabledTools] } },
       { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Updates the response style only for the conversation's owner, without counting it as chat activity. */
+  async updateStyleForUser(chatId: string, userId: string, style: ResponseStyle) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { style } },
+      { new: true, runValidators: true, timestamps: false },
     ).exec();
   }
 
