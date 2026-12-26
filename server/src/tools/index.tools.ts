@@ -29,6 +29,7 @@ export { default as postalCodeLookup } from './postalCodeLookup.js';
 export { default as publicHolidays } from './publicHolidays.js';
 export { default as readUrl } from './readUrl.js';
 export { default as recentEarthquakes } from './recentEarthquakes.js';
+export { default as recipeSearch } from './recipeSearch.js';
 export { default as relatedWords } from './relatedWords.js';
 export { default as safeJoke } from './safeJoke.js';
 export { default as textStats } from './textStats.js';
