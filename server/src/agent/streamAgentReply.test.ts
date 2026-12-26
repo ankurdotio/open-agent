@@ -226,6 +226,76 @@ describe('streamAgentReply', () => {
     ]);
   });
 
+  it('keeps a started id when the provider id arrives on a later chunk', async () => {
+    const agent = fakeAgent([
+      [
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { name: 'calculator', args: '{"expression":"6', index: 0, type: 'tool_call_chunk' },
+          ],
+        }),
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { args: ' * 7"}', id: 'provider-late', index: 0, type: 'tool_call_chunk' },
+          ],
+        }),
+        new ToolMessage({ content: '42', name: 'calculator', tool_call_id: 'provider-late' }),
+        new AIMessage('42'),
+      ],
+    ]);
+
+    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: '6 * 7?' }]));
+
+    expect(events.filter((event) => event.type === 'tool')).toEqual([
+      { type: 'tool', id: 'calculator-0', name: 'calculator', status: 'started' },
+      { type: 'tool', id: 'calculator-0', name: 'calculator', status: 'finished', input: 'expression: 6 * 7' },
+    ]);
+  });
+
+  it('keeps both steps when a provider reuses a tool call id in a later turn', async () => {
+    const agent = fakeAgent([
+      [
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { name: 'calculator', args: '{"expression":"1 + 1"}', id: 'call-1', index: 0, type: 'tool_call_chunk' },
+          ],
+        }),
+        new ToolMessage({ content: '2', name: 'calculator', tool_call_id: 'call-1' }),
+        new AIMessageChunk({
+          content: '',
+          tool_call_chunks: [
+            { name: 'calculator', args: '{"expression":"2 + 2"}', id: 'call-1', index: 0, type: 'tool_call_chunk' },
+          ],
+        }),
+        new ToolMessage({ content: '4', name: 'calculator', tool_call_id: 'call-1' }),
+        new AIMessage('The answers are 2 and 4.'),
+      ],
+    ]);
+
+    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Add twice' }]));
+
+    expect(events.filter((event) => event.type === 'tool')).toEqual([
+      { type: 'tool', id: 'call-1', name: 'calculator', status: 'started' },
+      { type: 'tool', id: 'call-1', name: 'calculator', status: 'finished', input: 'expression: 1 + 1' },
+      { type: 'tool', id: 'call-1-1', name: 'calculator', status: 'started' },
+      { type: 'tool', id: 'call-1-1', name: 'calculator', status: 'finished', input: 'expression: 2 + 2' },
+    ]);
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        text: 'The answers are 2 and 4.',
+        toolsUsed: ['calculator'],
+        toolSteps: [
+          { name: 'calculator', input: 'expression: 1 + 1' },
+          { name: 'calculator', input: 'expression: 2 + 2' },
+        ],
+      }),
+    );
+  });
+
   it('never exposes fields outside the tool allowlist or outputs', async () => {
     const agent = fakeAgent([
       [

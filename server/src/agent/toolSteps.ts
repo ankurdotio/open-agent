@@ -68,8 +68,9 @@ function displayValue(value: unknown): string | undefined {
  * Unknown tools, nested values, and fields outside each tool's allowlist are omitted.
  */
 export function summarizeToolInput(name: string, args: unknown): string {
+  if (!Object.hasOwn(DISPLAYABLE_FIELDS, name)) return '';
   const fields = DISPLAYABLE_FIELDS[name];
-  if (!fields || fields.length === 0) return '';
+  if (fields.length === 0) return '';
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return '';
 
   const record = args as Record<string, unknown>;

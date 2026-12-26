@@ -53,6 +53,12 @@ describe('summarizeToolInput', () => {
     expect(summary).not.toContain('months');
   });
 
+  it('ignores unknown tool names that match Object prototype properties', () => {
+    expect(summarizeToolInput('constructor', { query: 'hello' })).toBe('');
+    expect(summarizeToolInput('hasOwnProperty', { query: 'hello' })).toBe('');
+    expect(summarizeToolInput('__proto__', { query: 'hello' })).toBe('');
+  });
+
   it('redacts credential-like values', () => {
     expect(summarizeToolInput('calculator', { expression: 'Bearer abc.def.ghi' })).toBe('expression: [redacted]');
     expect(summarizeToolInput('calculator', { expression: 'token=abc123' })).toBe('expression: [redacted]');

@@ -11,6 +11,7 @@ export type AgentReplyEvent =
 
 type ToolCallState = {
   id: string;
+  providerId?: string;
   name: string;
   args?: unknown;
   argsText: string;
@@ -48,6 +49,7 @@ export async function* streamAgentReply(
   const toolsUsed: string[] = [];
   const toolSteps: ToolStep[] = [];
   const calls = new Map<string, ToolCallState>();
+  const activeCalls = new Map<string, ToolCallState>();
   const callsByIndex = new Map<number, ToolCallState>();
   let inputTokens = 0;
   let outputTokens = 0;
@@ -56,12 +58,15 @@ export async function* streamAgentReply(
   let turnHasUsage = false;
   let allTurnsHaveUsage = true;
 
-  function createFallbackId(name: string, index: number): string {
-    const base = `${name || 'tool'}-${index}`;
+  function createUniqueId(base: string): string {
     if (!calls.has(base)) return base;
     let suffix = 1;
     while (calls.has(`${base}-${suffix}`)) suffix += 1;
     return `${base}-${suffix}`;
+  }
+
+  function createFallbackId(name: string, index: number): string {
+    return createUniqueId(`${name || 'tool'}-${index}`);
   }
 
   function ensureCall(
@@ -70,22 +75,31 @@ export async function* streamAgentReply(
     byIndex: Map<number, ToolCallState>,
   ): ToolCallState {
     const entryId = typeof entry.id === 'string' && entry.id ? entry.id : null;
-    let call = (entryId ? calls.get(entryId) : undefined) ?? byIndex.get(index);
+    let call = (entryId ? activeCalls.get(entryId) : undefined) ?? byIndex.get(index);
     if (!call) {
-      const id = entryId ?? createFallbackId(entry.name ?? '', index);
-      call = calls.get(id) ?? {
+      // Reused provider call ids get a fresh unique id so earlier steps stay distinct.
+      const id = entryId ? createUniqueId(entryId) : createFallbackId(entry.name ?? '', index);
+      call = {
         id,
+        ...(entryId ? { providerId: entryId } : {}),
         name: '',
         argsText: '',
         started: false,
         finished: false,
       };
       calls.set(call.id, call);
-    } else if (entryId && call.id !== entryId) {
+      if (entryId) activeCalls.set(entryId, call);
+    } else if (entryId && call.providerId !== entryId) {
       // Providers sometimes send the call id on a later chunk than the first partial arguments.
-      calls.delete(call.id);
-      call.id = entryId;
-      calls.set(entryId, call);
+      if (!call.started && !calls.has(entryId) && !activeCalls.has(entryId)) {
+        calls.delete(call.id);
+        call.id = entryId;
+        calls.set(entryId, call);
+      }
+      call.providerId = entryId;
+      if (!activeCalls.has(entryId) || activeCalls.get(entryId) === call) {
+        activeCalls.set(entryId, call);
+      }
     }
     if (typeof entry.name === 'string' && entry.name && !call.name) call.name = entry.name;
     byIndex.set(index, call);
@@ -93,9 +107,13 @@ export async function* streamAgentReply(
   }
 
   function findCallForToolMessage(message: ToolMessage): ToolCallState | undefined {
-    const byId = calls.get(message.tool_call_id);
-    if (byId) return byId;
+    const byProviderId = message.tool_call_id ? activeCalls.get(message.tool_call_id) : undefined;
+    if (byProviderId) return byProviderId;
     const unfinished = [...calls.values()].filter((call) => !call.finished);
+    if (message.tool_call_id) {
+      const byCallId = unfinished.find((call) => call.id === message.tool_call_id);
+      if (byCallId) return byCallId;
+    }
     return unfinished.find((call) => Boolean(message.name) && call.name === message.name)
       ?? unfinished.find((call) => !call.name);
   }
@@ -112,9 +130,17 @@ export async function* streamAgentReply(
       const name = call?.name || message.name;
       if (!name) continue;
       if (!call) {
-        const id = message.tool_call_id || name;
-        call = { id, name, argsText: '', started: false, finished: false };
-        calls.set(id, call);
+        const base = message.tool_call_id || name;
+        call = {
+          id: createUniqueId(base),
+          ...(message.tool_call_id ? { providerId: message.tool_call_id } : {}),
+          name,
+          argsText: '',
+          started: false,
+          finished: false,
+        };
+        calls.set(call.id, call);
+        if (message.tool_call_id) activeCalls.set(message.tool_call_id, call);
       } else if (!call.name) {
         call.name = name;
       }
@@ -137,6 +163,9 @@ export async function* streamAgentReply(
       const input = summarizeToolInput(name, args);
       if (!call.finished) {
         call.finished = true;
+        if (call.providerId && activeCalls.get(call.providerId) === call) {
+          activeCalls.delete(call.providerId);
+        }
         if (toolSteps.length < MAX_TOOL_STEPS) toolSteps.push({ name, input });
       }
       yield { type: 'tool', id: call.id, name, status: 'finished', input };
