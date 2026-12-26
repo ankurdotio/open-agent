@@ -6,24 +6,29 @@ import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 
 const assistantMessage = (content: string): Message => ({
-  id: 'assistant-1',
+  id: '507f1f77bcf86cd799439011',
   role: 'assistant',
   content,
 });
 
 const userMessage = (content: string): Message => ({
-  id: 'user-1',
+  id: '507f1f77bcf86cd799439012',
   role: 'user',
   content,
 });
 
-function renderMessages(messages: Message[]) {
+function renderMessages(
+  messages: Message[],
+  onBranch = vi.fn(),
+  busy = false,
+) {
   return render(
     <MessageList
       messages={messages}
-      busy={false}
+      busy={busy}
       activeTools={[]}
       onSuggestion={vi.fn()}
+      onBranch={onBranch}
     />,
   );
 }
@@ -72,74 +77,74 @@ describe('MessageList Markdown rendering', () => {
   });
 
   it('copies only the code from an individual code block', async () => {
-        const user = userEvent.setup();
+    const user = userEvent.setup();
 
-        const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-        Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: { writeText },
-        });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
 
-        renderMessages([
-        assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
-        ]);
+    renderMessages([
+      assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
+    ]);
 
-        await user.click(screen.getByRole('button', { name: 'Copy code' }));
+    await user.click(screen.getByRole('button', { name: 'Copy code' }));
 
-        expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
+    expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
 
-        expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
-   });
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
 
   it('allows copying code with the keyboard', async () => {
-  const user = userEvent.setup();
+    const user = userEvent.setup();
 
-  const writeText = vi.fn().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    renderMessages([
+      assistantMessage('```js\nconst answer = 42;\n```'),
+    ]);
+
+    const copyButton = screen.getByRole('button', { name: 'Copy code' });
+
+    copyButton.focus();
+    await user.keyboard('{Enter}');
+
+    expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
+  it('provides a separate copy button for each code block', async () => {
+    const user = userEvent.setup();
 
-  renderMessages([
-    assistantMessage('```js\nconst answer = 42;\n```'),
-  ]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
 
-  const copyButton = screen.getByRole('button', { name: 'Copy code' });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
 
-  copyButton.focus();
-  await user.keyboard('{Enter}');
+    renderMessages([
+      assistantMessage(
+        '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
+      ),
+    ]);
 
-  expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
-  expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
- });
- it('provides a separate copy button for each code block', async () => {
-  const user = userEvent.setup();
+    const copyButtons = screen.getAllByRole('button', {
+      name: 'Copy code',
+    });
 
-  const writeText = vi.fn().mockResolvedValue(undefined);
+    expect(copyButtons).toHaveLength(2);
 
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
+    await user.click(copyButtons[1]);
+
+    expect(writeText).toHaveBeenCalledWith('const second = 2;\n');
   });
-
-  renderMessages([
-    assistantMessage(
-      '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
-    ),
-  ]);
-
-  const copyButtons = screen.getAllByRole('button', {
-    name: 'Copy code',
-  });
-
-  expect(copyButtons).toHaveLength(2);
-
-  await user.click(copyButtons[1]);
-
-  expect(writeText).toHaveBeenCalledWith('const second = 2;\n');
-});
 
   it('does not render remote Markdown images', () => {
     const { container } = renderMessages([
@@ -158,5 +163,46 @@ describe('MessageList Markdown rendering', () => {
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
+  });
+
+  it('branches from a user message', async () => {
+    const user = userEvent.setup();
+    const onBranch = vi.fn();
+
+    renderMessages([userMessage('Hello')], onBranch);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Branch from this message' }),
+    );
+
+    expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439012');
+  });
+
+  it('branches from an assistant message', async () => {
+    const user = userEvent.setup();
+    const onBranch = vi.fn();
+
+    renderMessages([assistantMessage('Hello')], onBranch);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Branch from this message' }),
+    );
+
+    expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
+  });
+
+  it('hides branch buttons while a response is generating', () => {
+    renderMessages(
+      [
+        userMessage('Hello'),
+        assistantMessage('Response'),
+      ],
+      vi.fn(),
+      true,
+    );
+
+    expect(
+      screen.queryByRole('button', { name: 'Branch from this message' }),
+    ).not.toBeInTheDocument();
   });
 });

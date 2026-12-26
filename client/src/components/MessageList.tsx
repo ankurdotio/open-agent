@@ -11,7 +11,7 @@ import { Skeleton } from './Skeleton.tsx';
 
 type ActiveTool = {
   name: string;
-  status: 'started' | 'finished'
+  status: 'started' | 'finished';
 };
 
 type Props = {
@@ -19,7 +19,8 @@ type Props = {
   loading?: boolean;
   busy: boolean;
   activeTools: ActiveTool[];
-  onSuggestion: (text: string) => void
+  onSuggestion: (text: string) => void;
+  onBranch: (messageId: string) => void;
 };
 
 const suggestions = [
@@ -29,10 +30,25 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, loading = false, busy, activeTools, onSuggestion }: Props) {
+function isPersistedMessageId(id: string) {
+  return /^[a-f\d]{24}$/i.test(id);
+}
+
+export function MessageList({
+  messages,
+  loading = false,
+  busy,
+  activeTools,
+  onSuggestion,
+  onBranch,
+}: Props) {
   if (loading) {
     return (
-      <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
+      <div
+        data-testid="message-placeholders"
+        aria-hidden="true"
+        className="mx-auto max-w-3xl space-y-10"
+      >
         <Skeleton className="ml-auto h-14 w-1/2 rounded-card" />
         <Skeleton className="h-24 w-full rounded-card" />
         <Skeleton className="ml-auto h-14 w-2/5 rounded-card" />
@@ -40,7 +56,7 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
       </div>
     );
   }
-  
+
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -58,24 +74,52 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
       </div>
     );
   }
+
   return (
     <div className="mx-auto max-w-3xl space-y-10">
       {messages.map((message) => message.role === 'user' ? (
-        <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
-          {message.content}
+        <article key={message.id} className="ml-auto w-fit max-w-[85%]">
+          <div className="whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
+            {message.content}
+          </div>
+          {!busy && isPersistedMessageId(message.id) && (
+            <IconButton
+              label="Branch from this message"
+              onClick={() => onBranch(message.id)}
+              className="ml-auto mt-1 size-9"
+            >
+              <Icon name="git-branch" />
+            </IconButton>
+          )}
         </article>
       ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
+        <AssistantMessage
+          key={message.id}
+          message={message}
+          busy={busy}
+          activeTools={activeTools}
+          onBranch={onBranch}
+        />
       ))}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+function AssistantMessage({
+  message,
+  busy,
+  activeTools,
+  onBranch,
+}: {
+  message: Message;
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onBranch: (messageId: string) => void;
+}) {
   const pending = message.id === 'assistant-pending';
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
+
   return (
     <article>
       {(tools.length > 0 || thinking) && (
@@ -102,6 +146,15 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
+          {!busy && isPersistedMessageId(message.id) && (
+            <IconButton
+              label="Branch from this message"
+              onClick={() => onBranch(message.id)}
+              className="mt-2 size-9"
+            >
+              <Icon name="git-branch" />
+            </IconButton>
+          )}
           {message.usage && (
             <span className="text-xs text-muted">
               {message.usage.isEstimated ? '~' : ''}
@@ -117,6 +170,7 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
@@ -126,6 +180,7 @@ function CopyButton({ text }: { text: string }) {
       // Clipboard access can be blocked by the browser; the button simply stays unchanged.
     }
   }
+
   return (
     <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 size-9">
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
@@ -157,10 +212,7 @@ function MarkdownCodeBlock({ children }: { children: ReactNode }) {
       >
         <Icon name={copied ? 'check' : 'copy'} />
       </IconButton>
-
-      <pre ref={codeRef}>
-        {children}
-      </pre>
+      <pre ref={codeRef}>{children}</pre>
     </div>
   );
 }

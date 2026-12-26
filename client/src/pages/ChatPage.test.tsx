@@ -390,6 +390,79 @@ describe('chat workspace', () => {
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
+  it('does not show the branch action for a newly sent message with a temporary ID', async () => {
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+      + 'event: done\ndata: {"messageId":"507f1f77bcf86cd799439011","text":"Hello back","toolsUsed":[]}\n\n',
+    );
+
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+    const userMessage = await screen.findByText('Hello');
+    const userArticle = userMessage.closest('article');
+
+    expect(userArticle).not.toBeNull();
+    expect(
+      within(userArticle!).queryByRole('button', { name: 'Branch from this message' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('opens the new chat after branching from a persisted message', async () => {
+    const messageId = '507f1f77bcf86cd799439011';
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [{
+              id: messageId,
+              role: 'assistant',
+              content: 'Kyoto is mild this weekend.',
+            }],
+          },
+        });
+      }
+
+      if (url === `/api/conversation/chat-1/messages/${messageId}/branch` && init?.method === 'POST') {
+        return Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-branch', title: 'Trip to Kyoto (branch)' } },
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Branch from this message' }),
+    );
+
+    const branchLink = await screen.findByRole('link', {
+      name: 'Trip to Kyoto (branch)',
+    });
+
+    expect(branchLink).toHaveAttribute('href', '/chats/chat-branch');
+    await waitFor(() => {
+      expect(branchLink).toHaveAttribute('href', '/chats/chat-branch');
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/conversation/chat-1/messages/${messageId}/branch`,
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
   it('stays on the selected chat when the first conversation event arrives late', async () => {
     let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {

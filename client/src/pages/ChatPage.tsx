@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
+import { branchChat, getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -128,7 +128,7 @@ export function ChatPage() {
 
   useEffect(() => {
     if (isNearBottomRef.current) {
-      bottom.current?.scrollIntoView({ behavior: 'auto' });
+      bottom.current?.scrollIntoView?.({ behavior: 'auto' });
     }
   }, [messages]);
 
@@ -181,6 +181,21 @@ export function ChatPage() {
     setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
   }
 
+  async function handleBranch(messageId: string) {
+    if (!chatId || busy) return;
+
+    setError('');
+
+    try {
+      const newChat = await branchChat(chatId, messageId);
+      setChats((current) => [newChat, ...current.filter((chat) => chat.id !== newChat.id)]);
+      setSidebarOpen(false);
+      navigate(`/chats/${newChat.id}`);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : 'Unable to branch this conversation.');
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = prompt.trim();
@@ -195,8 +210,8 @@ export function ChatPage() {
     setBusy(true);
     resetAutoScroll();
     setMessages((current) => [...current,
-      { id: crypto.randomUUID(), role: 'user', content },
-      { id: 'assistant-pending', role: 'assistant', content: '' },
+    { id: crypto.randomUUID(), role: 'user', content },
+    { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
       const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
@@ -235,7 +250,7 @@ export function ChatPage() {
   function refreshChat(chatId: string) {
     getChat(chatId)
       .then((updatedChat) => setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat)))
-      .catch(() => {});
+      .catch(() => { });
   }
 
   function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string, initialTools: string[] = []) {
@@ -319,16 +334,27 @@ export function ChatPage() {
             const container = event.currentTarget;
             const { scrollHeight, scrollTop, clientHeight } = container;
             const distance = scrollHeight - scrollTop - clientHeight;
+
             if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
               isNearBottomRef.current = false;
             } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
               isNearBottomRef.current = true;
             }
+
             lastScrollTopRef.current = scrollTop;
           }}
         >
-          {messagesLoading && chatsStatus !== 'loading' && <p role="status" className="sr-only">Loading…</p>}
-          <MessageList messages={messages} loading={messagesLoading} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+          {messagesLoading && chatsStatus !== 'loading' && (
+            <p role="status" className="sr-only">Loading…</p>
+          )}
+          <MessageList
+            messages={messages}
+            loading={messagesLoading}
+            busy={busy}
+            activeTools={activeTools}
+            onSuggestion={applySuggestion}
+            onBranch={handleBranch}
+          />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
@@ -340,7 +366,7 @@ export function ChatPage() {
           <MessageInput value={prompt} busy={busy || savingTools} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
-      </main>
-    </div>
+      </main >
+    </div >
   );
 }
