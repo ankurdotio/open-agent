@@ -54,7 +54,11 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
-export function streamMessage(content: string, conversationId?: string, disabledTools?: string[]): Promise<Response> {
+export function streamMessage(
+  content: string,
+  conversationId?: string,
+  disabledTools?: string[],
+): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
     body: JSON.stringify({
@@ -63,4 +67,9 @@ export function streamMessage(content: string, conversationId?: string, disabled
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
     }),
   });
+}
+
+/** Streams a replacement for the latest assistant answer in a conversation. */
+export function streamRegenerate(chatId: string): Promise<Response> {
+  return requestStream(`/conversation/${chatId}/regenerate`, { method: 'POST' });
 }
