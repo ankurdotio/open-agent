@@ -10,6 +10,7 @@ import {
   streamRegenerate,
   updateChatTools,
   type Chat,
+  type ChatAttachment,
   type Message,
 } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
@@ -63,6 +64,8 @@ export function ChatPage() {
   const [settledChatId, setSettledChatId] = useState<string>();
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState('');
+  const [attachment, setAttachment] = useState<ChatAttachment>();
+  const [attachmentResetKey, setAttachmentResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -122,6 +125,7 @@ export function ChatPage() {
     setActiveTools([]);
     abortVoice();
     setError('');
+    setAttachment(undefined);
 
     if (!chatId) {
       resetAutoScroll();
@@ -183,12 +187,14 @@ export function ChatPage() {
       document.title = 'QuietChat';
     };
   }, [activeTitle]);
-    const markResponseDone = useBackgroundDoneTitle(activeTitle);
-    
+  const markResponseDone = useBackgroundDoneTitle(activeTitle);
+
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
     abortVoice();
     setError('');
+    setAttachment(undefined);
+    setAttachmentResetKey((current) => current + 1);
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
     navigate('/chats');
@@ -234,6 +240,7 @@ export function ChatPage() {
     let responseChatId = chatId;
     abortVoice();
     setPrompt('');
+    setAttachment(undefined);
     setError('');
     setActiveTools([]);
     setBusy(true);
@@ -244,7 +251,12 @@ export function ChatPage() {
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
-      const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
+      const response = await streamMessage(
+        content,
+        chatId,
+        attachment,
+        chatId ? undefined : submittedDisabledTools,
+      );
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
         applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools);
@@ -562,14 +574,9 @@ export function ChatPage() {
               onChange={changeChatTools}
             />
           </div>
-          <MessageInput
-            value={prompt}
-            busy={busy || savingTools}
-            inputRef={input}
-            voice={voice}
-            onChange={setPrompt}
-            onSubmit={submit}
-          />
+          <MessageInput value={prompt} busy={busy || savingTools} attachment={attachment}
+            attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`} inputRef={input}
+            voice={voice} onChange={setPrompt} onAttachmentChange={setAttachment} onSubmit={submit} />
           <p className="mt-3 text-center text-xs text-muted">
             AI can make mistakes. Check important information.
           </p>

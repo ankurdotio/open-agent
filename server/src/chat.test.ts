@@ -827,4 +827,114 @@ describe('conversation API', () => {
     });
     expect(assistant?.usage?.outputTokens).toBe(Math.ceil(replyText.length / 4));
   });
+
+  it('streams a reply with the attachment included in the model history', async () => {
+    const generateSpy = vi.spyOn(ScriptedModel.prototype, '_generate');
+    const app = scriptedApp([new AIMessage('I read the attached text.')]);
+    const token = await register(app, 'attachment-history@example.com');
+    const text = 'Notes for the assistant';
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        content: 'Summarize this file.',
+        attachment: { name: 'notes.TXT', text },
+        disabledTools: ['calculator'],
+      });
+    const chatId = conversationIdFrom(response.text);
+
+    expect(response.status).toBe(200);
+    expect((await ChatModel.findById(chatId))?.disabledTools).toEqual(['calculator']);
+    expect(response.text).toContain('event: token');
+    expect(response.text).toContain('event: done');
+    expect(
+      generateSpy.mock.calls.some(([messages]) =>
+        messages.some(
+          (message) => typeof message.content === 'string' && message.content.includes(`<attachment>\n${text}\n</attachment>`),
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('stores only the original message content when a text file is attached', async () => {
+    const app = scriptedApp([new AIMessage('Done.')]);
+    const token = await register(app, 'attachment-storage@example.com');
+    const text = 'Private file contents';
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'private.txt', text } });
+    const chatId = conversationIdFrom(response.text);
+    const userMessage = await MessageModel.findOne({ chatId, role: 'user' });
+
+    expect(response.status).toBe(200);
+    expect(userMessage?.content).toBe('Review this file.');
+    expect(userMessage?.content).not.toContain(text);
+  });
+
+  it('rejects attachments whose filenames are not plain text files', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'attachment-type@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'photo.png', text: 'not an image' } });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toContainEqual({
+      field: 'attachment',
+      message: 'Only plain text (.txt) files are supported',
+    });
+  });
+
+  it.each([
+    ['missing name', { text: 'file contents' }],
+    ['missing text', { name: 'notes.txt' }],
+    ['empty object', {}],
+    ['null', null],
+    ['extra keys', { name: 'notes.txt', text: 'file contents', metadata: 'unexpected' }],
+  ])('rejects an invalid attachment object (%s)', async (_description, attachment) => {
+    const app = scriptedApp([]);
+    const token = await register(app, `attachment-shape-${String(_description).replace(/\s/g, '-')}-@example.com`);
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment });
+
+    expect(response.status).toBe(400);
+  });
+
+  it.each([
+    ['Hindi', 'न'.repeat(21_845)],
+    ['emoji', '😀'.repeat(16_384)],
+    ['escaped characters', '\n'.repeat(32_768)],
+  ])('rejects %s attachment text above the JSON-encoded byte limit', async (_description, text) => {
+    const app = scriptedApp([]);
+    const token = await register(app, `attachment-bytes-${String(_description).replace(/\s/g, '-')}-@example.com`);
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'large.txt', text } });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toContainEqual({
+      field: 'attachment',
+      message: 'Attachment text must be no larger than 64 KB when JSON-encoded',
+    });
+  });
+
+  it('rejects attachment text containing a NUL character', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'attachment-nul@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Review this file.', attachment: { name: 'nul.txt', text: 'before\u0000after' } });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.details).toContainEqual({
+      field: 'attachment',
+      message: 'Attachment text must not contain a NUL character',
+    });
+  });
 });
