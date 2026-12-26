@@ -5,6 +5,7 @@ export { default as arxivSearch } from './arxivSearch.js';
 export { default as bookSearch } from './bookSearch.js';
 export { default as calculator } from './calculator.js';
 export { default as convertTimeZone } from './convertTimeZone.js';
+export { default as currencyConverter } from './currencyConverter.js';
 export { default as currentTime } from './currentTime.js';
 export { default as dateDifference } from './dateDifference.js';
 export { default as dictionary } from './dictionary.js';
