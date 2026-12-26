@@ -16,7 +16,7 @@ let mongo: MongoMemoryServer;
 /** Creates an app whose reply and title agents return scripted messages. */
 function scriptedApp(replies: AIMessage[], titles: AIMessage[] = []) {
   return createApp({
-    buildAgent: () => buildAgent(new ScriptedModel(replies)),
+    buildAgent: (_model, disabledTools) => buildAgent(new ScriptedModel(replies), disabledTools),
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
   });
 }
@@ -50,8 +50,66 @@ describe('conversation API', () => {
     await mongo.stop();
   });
 
+  it('saves initial tool settings and uses the saved settings on later replies', async () => {
+    const settings: string[][] = [];
+    const app = createApp({
+      buildAgent: (_model, disabledTools = []) => {
+        settings.push([...disabledTools]);
+        return buildAgent(new ScriptedModel(Array.from({ length: 4 }, () => new AIMessage('Hello'))), disabledTools);
+      },
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Greeting'), new AIMessage('Another')])),
+    });
+    const token = await register(app, 'tool-settings@example.com');
+    const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hi', disabledTools: ['calculator'] });
+    const chatId = conversationIdFrom(first.text);
+    expect(first.status).toBe(200);
+    expect((await ChatModel.findById(chatId))?.disabledTools).toEqual(['calculator']);
+    const other = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Another chat' });
+    const otherChatId = conversationIdFrom(other.text);
+    expect((await ChatModel.findById(otherChatId))?.disabledTools).toEqual([]);
+
+    const updated = await request(app).patch(`/api/conversation/${chatId}/tools`)
+      .set('Authorization', `Bearer ${token}`).send({ disabledTools: ['current_time'] });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.conversation.disabledTools).toEqual(['current_time']);
+    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Again', conversationId: chatId });
+    const continuedOther = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Continue', conversationId: otherChatId });
+    expect(second.text).toContain('event: done');
+    expect(continuedOther.text).toContain('event: done');
+    // The all-enabled agent is cached and reused for the second chat.
+    expect(settings).toEqual([['calculator'], [], ['current_time']]);
+  });
+
+  it('rejects unknown tool names and prevents changes to another user’s chat', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'tools-owner@example.com');
+    const otherToken = await register(app, 'tools-other@example.com');
+    const owner = await UserModel.findOne({ email: 'tools-owner@example.com' });
+    const chat = await ChatModel.create({ userId: owner?._id });
+    const invalid = await request(app).patch(`/api/conversation/${chat._id}/tools`)
+      .set('Authorization', `Bearer ${otherToken}`).send({ disabledTools: ['unknown_tool'] });
+    const forbidden = await request(app).patch(`/api/conversation/${chat._id}/tools`)
+      .set('Authorization', `Bearer ${otherToken}`).send({ disabledTools: ['calculator'] });
+    const invalidStart = await request(app).post('/api/conversation')
+      .set('Authorization', `Bearer ${otherToken}`).send({ content: 'Hi', disabledTools: ['unknown_tool'] });
+    expect(invalid.status).toBe(400);
+    expect(invalidStart.status).toBe(400);
+    expect(forbidden.status).toBe(404);
+    expect((await ChatModel.findById(chat._id))?.disabledTools).toEqual([]);
+  });
+
   it('starts a conversation, streams the reply, saves both messages, and saves the AI title', async () => {
-    const app = scriptedApp([new AIMessage('The answer is 42.')], [new AIMessage('"Title: The Ultimate Answer."')]);
+    const titleModel = new ScriptedModel([new AIMessage('"Title: The Ultimate Answer."')]);
+    const titleSpy = vi.spyOn(titleModel, '_generate');
+
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('The answer is 42.')])),
+      buildTitleAgent: () => buildTitleAgent(titleModel),
+    });
     const token = await register(app, 'stream@example.com');
     const response = await request(app)
       .post('/api/conversation')
@@ -69,6 +127,68 @@ describe('conversation API', () => {
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
     expect(messages[1].content).toBe('The answer is 42.');
     expect(savedChat?.title).toBe('The Ultimate Answer');
+    expect(titleSpy).toHaveBeenCalledTimes(1);
+
+    const titleMessages = titleSpy.mock.calls[0][0];
+
+    expect(titleMessages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          content: 'User: What is the answer?\nAssistant: The answer is 42.',
+        }),
+      ]),
+    );
+  });
+
+  it('generates a title from the first user message after a successful retry', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const titleModel = new ScriptedModel([new AIMessage('Docker Networking')]);
+
+    const titleSpy = vi.spyOn(titleModel, '_generate');
+
+    const replyModel = new ScriptedModel([new AIMessage('Docker containers communicate through networks.')]);
+
+    vi.spyOn(replyModel, '_generate').mockRejectedValueOnce(new Error('Simulated assistant failure'));
+
+    const app = createApp({
+      buildAgent: () => buildAgent(replyModel),
+      buildTitleAgent: () => buildTitleAgent(titleModel),
+    });
+
+    const token = await register(app, 'retry-title@example.com');
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Explain Docker networking.' });
+
+    const chatId = conversationIdFrom(first.text);
+    expect(first.text).toContain('event: error');
+    expect(first.text).not.toContain('event: done');
+    expect(first.text).not.toContain('event: title');
+    expect(titleSpy).not.toHaveBeenCalled();
+
+    expect((await ChatModel.findById(chatId))?.title).toBe('New chat');
+    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`).send({
+      content: 'Please try again.',
+      conversationId: chatId,
+    });
+
+    expect(second.text).toContain('event: done');
+    expect(second.text).toContain('event: title');
+    expect(titleSpy).toHaveBeenCalledTimes(1);
+
+    expect((await ChatModel.findById(chatId))?.title).toBe('Docker Networking');
+    const titleMessages = titleSpy.mock.calls[0][0];
+
+    expect(titleMessages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          content:
+            'User: Explain Docker networking.\nAssistant: Docker containers communicate through networks.',
+        }),
+      ]),
+    );
   });
 
   it('continues an existing conversation without creating or renaming one', async () => {
@@ -144,6 +264,62 @@ describe('conversation API', () => {
       title: 'Weekend plans',
     });
     expect((await ChatModel.findById(chat._id))?.title).toBe('Weekend plans');
+  });
+
+  it('does not overwrite a manual rename while automatic title generation is pending', async () => {
+    let markTitleStarted!: () => void;
+    const titleStarted = new Promise<void>((resolve) => {
+      markTitleStarted = resolve;
+    });
+
+    let releaseTitle!: () => void;
+    const titleGate = new Promise<void>((resolve) => {
+      releaseTitle = resolve;
+    });
+
+    const titleModel = new ScriptedModel([new AIMessage('Automatic Title')]);
+    const originalGenerate = titleModel._generate.bind(titleModel);
+    const titleSpy = vi.spyOn(titleModel, '_generate').mockImplementation(async (messages, options, runManager) => {
+      markTitleStarted();
+      await titleGate;
+      return originalGenerate(messages, options, runManager);
+    });
+
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('Here is your answer.')])),
+      buildTitleAgent: () => buildTitleAgent(titleModel),
+    });
+
+    const token = await register(app, 'delayed-title@example.com');
+
+    const responsePromise = request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Explain Docker.' })
+      .then((response) => response);
+
+    // Wait until automatic title generation has started.
+    await titleStarted;
+
+    const chatId = (await ChatModel.findOne({}))!._id.toString();
+
+    const rename = await request(app)
+      .patch(`/api/conversation/${chatId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ title: 'My Manual Title' });
+
+    expect(rename.status).toBe(200);
+
+    // Allow automatic title generation to finish.
+    releaseTitle();
+
+    const response = await responsePromise;
+    const savedChat = await ChatModel.findById(chatId);
+
+    expect(titleSpy).toHaveBeenCalledTimes(1);
+    expect(response.text).toContain('event: done');
+    expect(response.text).not.toContain('event: title');
+    expect(savedChat?.title).toBe('My Manual Title');
   });
 
   it('rejects an empty or overlong conversation title', async () => {
@@ -273,5 +449,58 @@ describe('conversation API', () => {
     expect(response.text).toContain('event: error');
     expect(updatedChat).not.toBeNull();
     expect(updatedChat!.updatedAt.getTime()).toBeGreaterThan(oldUpdatedAt.getTime());
+  });
+
+  it('persists and streams exact token usage when usage_metadata is present', async () => {
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: 'The answer is 42.',
+          usage_metadata: {
+            input_tokens: 12,
+            output_tokens: 5,
+            total_tokens: 17,
+          },
+        }),
+      ],
+      [new AIMessage('Exact Usage Test')],
+    );
+    const token = await register(app, 'usage-exact@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the answer?' });
+
+    const chatId = conversationIdFrom(response.text);
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+    const [userMessage, assistantMessage] = messages;
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('"usage":{"inputTokens":12,"outputTokens":5}');
+    expect(userMessage.usage).toBeUndefined();
+    expect(assistantMessage.usage).toMatchObject({
+      inputTokens: 12,
+      outputTokens: 5,
+    });
+  });
+
+  it('persists and streams estimated token usage when usage_metadata is absent', async () => {
+    const replyText = 'Hello without metadata.';
+    const app = scriptedApp([new AIMessage(replyText)], [new AIMessage('Estimated Usage Test')]);
+    const token = await register(app, 'usage-estimated@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Say hello' });
+
+    const chatId = conversationIdFrom(response.text);
+    const assistant = await MessageModel.findOne({ chatId, role: 'assistant' });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('"isEstimated":true');
+    expect(assistant?.usage).toMatchObject({
+      isEstimated: true,
+    });
+    expect(assistant?.usage?.outputTokens).toBe(Math.ceil(replyText.length / 4));
   });
 });

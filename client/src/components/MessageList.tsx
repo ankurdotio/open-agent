@@ -7,8 +7,20 @@ import { AvailableTools } from './AvailableTools.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
-type ActiveTool = { name: string; status: 'started' | 'finished' };
-type Props = { messages: Message[]; busy: boolean; activeTools: ActiveTool[]; onSuggestion: (text: string) => void };
+import { Skeleton } from './Skeleton.tsx';
+
+type ActiveTool = {
+  name: string;
+  status: 'started' | 'finished'
+};
+
+type Props = {
+  messages: Message[];
+  loading?: boolean;
+  busy: boolean;
+  activeTools: ActiveTool[];
+  onSuggestion: (text: string) => void
+};
 
 const suggestions = [
   'What time is it in Tokyo right now?',
@@ -17,7 +29,18 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({ messages, loading = false, busy, activeTools, onSuggestion }: Props) {
+  if (loading) {
+    return (
+      <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
+        <Skeleton className="ml-auto h-14 w-1/2 rounded-card" />
+        <Skeleton className="h-24 w-full rounded-card" />
+        <Skeleton className="ml-auto h-14 w-2/5 rounded-card" />
+        <Skeleton className="h-32 w-5/6 rounded-card" />
+      </div>
+    );
+  }
+  
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -57,7 +80,9 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
     <article>
       {(tools.length > 0 || thinking) && (
         <div className="mb-4 flex flex-wrap gap-2">
-          {tools.map((tool) => <ToolBadge key={tool.name} {...tool} />)}
+          {tools.map((tool) => (
+            <ToolBadge key={tool.name} {...tool} />
+          ))}
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
@@ -66,9 +91,7 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           <ReactMarkdown
             rehypePlugins={[rehypeHighlight]}
             components={{
-              pre: ({ children }) => (
-                <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
-              ),
+              pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
               img: () => null,
             }}
           >
@@ -76,7 +99,18 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           </ReactMarkdown>
         </div>
       )}
-      {!pending && message.content && <CopyButton text={message.content} />}
+      {!pending && message.content && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <CopyButton text={message.content} />
+          {message.usage && (
+            <span className="text-xs text-muted">
+              {message.usage.isEstimated ? '~' : ''}
+              {message.usage.inputTokens} in · {message.usage.outputTokens} out
+              {message.usage.isEstimated ? ' (est.)' : ''}
+            </span>
+          )}
+        </div>
+      )}
     </article>
   );
 }
@@ -93,7 +127,7 @@ function CopyButton({ text }: { text: string }) {
     }
   }
   return (
-    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 mt-2 size-9">
+    <IconButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()} className="-ml-2.5 size-9">
       <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
     </IconButton>
   );
