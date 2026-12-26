@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AIMessage } from '@langchain/core/messages';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -826,5 +828,200 @@ describe('conversation API', () => {
       isEstimated: true,
     });
     expect(assistant?.usage?.outputTokens).toBe(Math.ceil(replyText.length / 4));
+  });
+
+  it('aborts an in-flight network tool, stops the model after one call, and saves no assistant message or title on client disconnect', async () => {
+    const replyModel = new ScriptedModel([
+      new AIMessage({
+        content: '',
+        tool_calls: [
+          {
+            name: 'wikipedia_summary',
+            args: { topic: 'Alan Turing' },
+            id: 'wiki-call-1',
+            type: 'tool_call',
+          },
+        ],
+      }),
+      new AIMessage('Should never be generated after disconnect.'),
+    ]);
+    const replySpy = vi.spyOn(replyModel, '_generate');
+
+    const titleModel = new ScriptedModel([new AIMessage('Alan Turing Bio')]);
+    const titleSpy = vi.spyOn(titleModel, '_generate');
+
+    const app = createApp({
+      buildAgent: (_model, disabledTools) => buildAgent(replyModel, disabledTools),
+      buildTitleAgent: () => buildTitleAgent(titleModel),
+    });
+    const token = await register(app, 'tool-abort@example.com');
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    const realFetch = globalThis.fetch;
+    let toolSignal: AbortSignal | undefined;
+    let markToolStarted!: () => void;
+    const toolStarted = new Promise<void>((resolve) => {
+      markToolStarted = resolve;
+    });
+    let markToolAborted!: () => void;
+    const toolAborted = new Promise<void>((resolve) => {
+      markToolAborted = resolve;
+    });
+
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('https://en.wikipedia.org/')) {
+        toolSignal = init?.signal ?? undefined;
+        markToolStarted();
+        return new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (signal?.aborted) {
+            markToolAborted();
+            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+            return;
+          }
+          signal?.addEventListener(
+            'abort',
+            () => {
+              markToolAborted();
+              reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+            },
+            { once: true },
+          );
+        });
+      }
+      return realFetch(input, init);
+    }));
+
+    try {
+      const body = JSON.stringify({ content: 'Tell me about Alan Turing.' });
+      const clientReq = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/conversation',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+        },
+      });
+      clientReq.on('error', () => {
+        // Expected when the client destroys the socket mid-stream.
+      });
+      clientReq.write(body);
+      clientReq.end();
+
+      await toolStarted;
+      clientReq.destroy();
+
+      await Promise.race([
+        toolAborted,
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error('Timed out waiting for tool fetch to abort')), 2000),
+        ),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const chat = await ChatModel.findOne({});
+      const messages = await MessageModel.find({ chatId: chat?._id }).sort({ createdAt: 1 });
+
+      expect(toolSignal?.aborted).toBe(true);
+      expect(replySpy).toHaveBeenCalledTimes(1);
+      expect(titleSpy).not.toHaveBeenCalled();
+      expect(messages.map((message) => message.role)).toEqual(['user']);
+      expect(chat?.title).toBe('New chat');
+    } finally {
+      vi.unstubAllGlobals();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('aborts in-flight title generation on client disconnect and writes no fallback title', async () => {
+    let titleSignal: AbortSignal | undefined;
+    let markTitleStarted!: () => void;
+    const titleStarted = new Promise<void>((resolve) => {
+      markTitleStarted = resolve;
+    });
+    let markTitleAborted!: () => void;
+    const titleAborted = new Promise<void>((resolve) => {
+      markTitleAborted = resolve;
+    });
+
+    const titleModel = new ScriptedModel([new AIMessage('Should Never Save')]);
+    vi.spyOn(titleModel, '_generate').mockImplementation(async (_messages, options) => {
+      titleSignal = options?.signal;
+      markTitleStarted();
+      await new Promise<void>((_resolve, reject) => {
+        const signal = options?.signal;
+        if (signal?.aborted) {
+          markTitleAborted();
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        signal?.addEventListener(
+          'abort',
+          () => {
+            markTitleAborted();
+            reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          },
+          { once: true },
+        );
+      });
+      throw new Error('unreachable');
+    });
+
+    const app = createApp({
+      buildAgent: (_model, disabledTools) => buildAgent(new ScriptedModel([new AIMessage('Hello back!')]), disabledTools),
+      buildTitleAgent: () => buildTitleAgent(titleModel),
+    });
+    const token = await register(app, 'title-abort@example.com');
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const body = JSON.stringify({ content: 'Plan a quiet weekend trip to Kyoto.' });
+      const clientReq = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/conversation',
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+        },
+      });
+      clientReq.on('error', () => {
+        // Expected when the client destroys the socket mid-stream.
+      });
+      clientReq.write(body);
+      clientReq.end();
+
+      await titleStarted;
+      clientReq.destroy();
+
+      await Promise.race([
+        titleAborted,
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error('Timed out waiting for title generation to abort')), 2000),
+        ),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const chat = await ChatModel.findOne({});
+      const messages = await MessageModel.find({ chatId: chat?._id }).sort({ createdAt: 1 });
+
+      expect(titleSignal?.aborted).toBe(true);
+      expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+      expect(chat?.title).toBe('New chat');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

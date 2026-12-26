@@ -13,10 +13,12 @@ type VoiceControl = {
 type Props = {
   value: string;
   busy: boolean;
+  streaming?: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   voice?: VoiceControl;
   onChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onStop?: () => void;
 };
 
 const MESSAGE_LIMIT = 4_000;
@@ -29,7 +31,7 @@ const LISTENING_BARS = [
   { height: 'h-2.5', delay: '600ms' },
 ] as const;
 
-export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit }: Props) {
+export function MessageInput({ value, busy, streaming = false, inputRef, voice, onChange, onSubmit, onStop }: Props) {
   const counterId = useId();
   const length = Array.from(value.trim()).length;
   const showCounter = length >= 3_500;
@@ -46,7 +48,6 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
       ? 'Message exceeds the character limit.'
       : 'Message is back within the character limit.';
   }, [overLimit]);
-
   const voiceStatus = voice?.status ?? 'idle';
   const isListening = voiceStatus === 'listening';
   const isProcessing = voiceStatus === 'processing';
@@ -106,6 +107,11 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
     }
   }
 
+  function handleStopClick() {
+    onStop?.();
+    textareaRef.current?.focus();
+  }
+
   return (
     <>
       {isVoiceActive && (
@@ -162,10 +168,27 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
               )}
             </button>
           )}
-          <button type="submit" aria-label="Send message" disabled={busy || isVoiceActive || !length || overLimit}
-            className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40">
-            <Icon name="arrow-up" />
-          </button>
+          {streaming && onStop ? (
+            <button
+              key="stop"
+              type="button"
+              aria-label="Stop generating"
+              onClick={handleStopClick}
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <Icon name="square" />
+            </button>
+          ) : (
+            <button
+              key="send"
+              type="submit"
+              aria-label="Send message"
+              disabled={busy || isVoiceActive || !length || overLimit}
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40"
+            >
+              <Icon name="arrow-up" />
+            </button>
+          )}
         </div>
       </form>
     </>

@@ -41,7 +41,12 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
-export function streamMessage(content: string, conversationId?: string, disabledTools?: string[]): Promise<Response> {
+export function streamMessage(
+  content: string,
+  conversationId?: string,
+  disabledTools?: string[],
+  signal?: AbortSignal,
+): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
     body: JSON.stringify({
@@ -49,6 +54,7 @@ export function streamMessage(content: string, conversationId?: string, disabled
       conversationId,
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
     }),
+    signal,
   });
 }
 
