@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSpeech } from '../hooks/useSpeech.ts';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -15,6 +16,7 @@ type ActiveTool = {
 };
 
 type Props = {
+  chatId?: string;
   messages: Message[];
   loading?: boolean;
   busy: boolean;
@@ -29,7 +31,16 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, loading = false, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({ chatId, messages, loading = false, busy, activeTools, onSuggestion }: Props) {
+    const { supported, speakingMessageId, speak, stop } = useSpeech();
+
+  // Sending a new message stops the current reading.
+  useEffect(() => {
+    if (busy) stop();
+  }, [busy, stop]);
+
+  // The cleanup runs when the active chat changes and when the list unmounts.
+  useEffect(() => () => stop(), [chatId, stop]);
   if (loading) {
     return (
       <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
@@ -66,13 +77,24 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
           {message.content}
         </article>
       ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
+          <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools}
+          canSpeak={supported} speaking={speakingMessageId === message.id}
+          onToggleSpeech={() => speakingMessageId === message.id ? stop() : speak(message.id, message.content)} />
       ))}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+type AssistantMessageProps = {
+  message: Message;
+  busy: boolean;
+  activeTools: ActiveTool[];
+  canSpeak: boolean;
+  speaking: boolean;
+  onToggleSpeech: () => void;
+};
+
+function AssistantMessage({ message, busy, activeTools, canSpeak, speaking, onToggleSpeech }: AssistantMessageProps) {
   const pending = message.id === 'assistant-pending';
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
@@ -102,6 +124,11 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
+          {canSpeak && (
+            <IconButton label={speaking ? 'Stop reading' : 'Read aloud'} onClick={onToggleSpeech} className="-ml-2.5 size-9">
+              <Icon name={speaking ? 'square' : 'volume'} className="size-[18px]" />
+            </IconButton>
+          )}
           {message.usage && (
             <span className="text-xs text-muted">
               {message.usage.isEstimated ? '~' : ''}
