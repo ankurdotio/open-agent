@@ -80,9 +80,17 @@ async function currentUserFromGoogle(googleApp: typeof app, cookie: string) {
 
 describe('authentication API', () => {
   beforeAll(async () => {
+    const testMongoUri = process.env.TEST_MONGODB_URI;
+  
+    if (testMongoUri) {
+      await mongoose.connect(testMongoUri);
+      return;
+    }
+  
     mongo = await MongoMemoryServer.create();
     await mongoose.connect(mongo.getUri());
-  });
+  }, 120_000);
+  
 
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -91,7 +99,7 @@ describe('authentication API', () => {
 
   afterAll(async () => {
     await mongoose.disconnect();
-    await mongo.stop();
+    await mongo?.stop();
   });
 
   it('registers without returning password hashes and sets an httpOnly cookie', async () => {

@@ -34,7 +34,7 @@ export class ChatController {
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
-    const conversations = await this.chats.listByUser(req.userId!);
+    const conversations = await this.chats.listActiveByUser(req.userId!);
     sendSuccess(res, 200, 'Conversations retrieved', { conversations });
   };
 
@@ -59,6 +59,24 @@ export class ChatController {
     const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
     if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
+  };
+
+
+  /** Marks an owned conversation as deleted, then cleans up its messages. */
+  delete: RequestHandler = async (req, res) => {
+    const { conversationId } = matchedData<{ conversationId: string }>(req);
+    const userId = req.userId!;
+
+    const conversation = await this.chats.findForDeletion(conversationId, userId);
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
+    await this.chats.markDeleted(conversationId, userId);
+    await this.messages.deleteByChat(conversationId);
+
+    sendSuccess(res, 200, 'Conversation deleted', {});
   };
 
   /** Lists chronological messages after checking conversation ownership. */
@@ -119,6 +137,13 @@ export class ChatController {
     try {
       for await (const event of streamAgentReply(agent, history, abortController.signal)) {
         if (event.type === 'done') {
+
+          const activeChat = await this.chats.findActiveByIdForUser(chatId, userId);
+
+          if (!activeChat || abortController.signal.aborted) {
+           break;
+          }
+
           const assistantMessage = await this.messages.create({
             chatId,
             userId,
@@ -160,8 +185,12 @@ export class ChatController {
 
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
-    const chat = await this.chats.findByIdForUser(conversationId, userId);
-    if (!chat) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    const chat = await this.chats.findActiveByIdForUser(conversationId, userId);
+  
+    if (!chat) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+  
     return chat;
   }
 

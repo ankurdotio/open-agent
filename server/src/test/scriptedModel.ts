@@ -7,7 +7,10 @@ import type { ChatResult } from '@langchain/core/outputs';
 export class ScriptedModel extends BaseChatModel {
   private nextResponse = 0;
 
-  constructor(private readonly responses: BaseMessage[]) {
+  constructor(
+    private readonly responses: BaseMessage[],
+    private readonly beforeGenerate?: () => Promise<void>,
+) {
     super({});
   }
 
@@ -22,6 +25,7 @@ export class ScriptedModel extends BaseChatModel {
     _options: this['ParsedCallOptions'],
     _runManager?: CallbackManagerForLLMRun,
   ): Promise<ChatResult> {
+    await this.beforeGenerate?.();
     const message = this.responses[this.nextResponse];
     if (!message) throw new Error('ScriptedModel has no response left');
     this.nextResponse += 1;

@@ -53,7 +53,42 @@ export class ChatDAO {
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
   }
+
+  /** Deletes a chat only when it belongs to the supplied user. */
+  async deleteForUser(chatId: string, userId: string) {
+    return ChatModel.findOneAndDelete({ _id: chatId, userId }).exec();
+  }
+
+   /** Marks an owned conversation as deleted; safe to call repeatedly. */
+  async markDeleted(chatId: string, userId: string) {
+    return ChatModel.updateOne(
+      { _id: chatId, userId, deletedAt: null },
+      { $set: { deletedAt: new Date() } },
+    ).exec();
+  }
+
+  /** Finds a conversation, including deleted ones, for cleanup retries. */
+  async findForDeletion(chatId: string, userId: string) {
+    return ChatModel.findOne({ _id: chatId, userId }).exec();
+  }
+
+  async listActiveByUser(userId: string) {
+    return ChatModel.find({ userId, deletedAt: null })
+      .sort({ updatedAt: -1 })
+      .limit(50)
+      .exec();
+  }
+  
+  async findActiveByIdForUser(chatId: string, userId: string) {
+    return ChatModel.findOne({
+      _id: chatId,
+      userId,
+      deletedAt: null,
+    }).exec();
+  }
 }
+
+
 
 /** Shared chat persistence adapter. */
 export const chatDAO = new ChatDAO();

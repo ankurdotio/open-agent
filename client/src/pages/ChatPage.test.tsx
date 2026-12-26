@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation  } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FakeSpeechRecognition,
@@ -57,6 +57,11 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
   }
 });
 
+function LocationProbe() {
+  const location = useLocation();
+  return <p data-testid="current-location">{location.pathname}</p>;
+}
+
 describe('chat workspace', () => {
   const chats = [
     { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
@@ -67,6 +72,7 @@ describe('chat workspace', () => {
     return render(
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
+          <LocationProbe />
           <Routes>
             <Route path="/chats" element={<ChatPage />} />
             <Route path="/chats/:chatId" element={<ChatPage />} />
@@ -143,6 +149,9 @@ describe('chat workspace', () => {
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
     await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
+    await user.click(
+      screen.getByRole('button', { name: 'More options for Trip to Kyoto' }),
+    );
 
     await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
@@ -295,6 +304,9 @@ describe('chat workspace', () => {
     const user = userEvent.setup();
     renderChat('/chats');
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
+    await user.click(
+      screen.getByRole('button', { name: 'More options for Trip to Kyoto' }),
+    );
 
     await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
@@ -329,7 +341,9 @@ describe('chat workspace', () => {
     const user = userEvent.setup();
     renderChat('/chats');
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
-
+    await user.click(
+      screen.getByRole('button', { name: 'More options for Trip to Kyoto' }),
+    );
     await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);

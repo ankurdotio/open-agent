@@ -40,6 +40,13 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
   })).conversation;
 }
 
+/** Deletes a conversation. */
+export async function deleteChat(chatId: string): Promise<void> {
+  await request(`/conversation/${chatId}`, {
+    method: 'DELETE',
+  });
+}
+
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
 export function streamMessage(content: string, conversationId?: string, disabledTools?: string[]): Promise<Response> {
   return requestStream('/conversation', {

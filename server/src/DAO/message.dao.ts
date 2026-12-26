@@ -29,6 +29,11 @@ export class MessageDAO {
   async findFirstUserMessage(chatId: string) {
     return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: 1, _id: 1 }).exec();
   }
+
+  /** Deletes all messages belonging to a chat. */
+  async deleteByChat(chatId: string) {
+    return MessageModel.deleteMany({ chatId }).exec();
+  }
 }
 
 /** Shared message persistence adapter. */

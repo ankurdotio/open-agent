@@ -12,6 +12,7 @@ interface ChatFields {
   disabledTools: string[];
   createdAt: Date;
   updatedAt: Date;
+  deletedAt: Date | null;
 }
 
 const chatSchema = new Schema<ChatFields>(
@@ -19,6 +20,7 @@ const chatSchema = new Schema<ChatFields>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     title: { type: String, default: DEFAULT_CHAT_TITLE, maxlength: 80 },
     disabledTools: { type: [String], default: [] },
+    deletedAt: { type: Date, default: null },
   },
   {
     timestamps: true,

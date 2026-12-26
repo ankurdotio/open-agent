@@ -22,6 +22,7 @@ export function createChatRouter(controller: ChatController): Router {
   router.get('/', controller.list);
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
   router.patch('/:conversationId/tools', conversationToolsValidators, validate, controller.updateTools);
+  router.delete('/:conversationId', conversationIdValidators, validate, controller.delete);
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
   router.get('/:conversationId', conversationIdValidators, validate, controller.get);
   return router;
