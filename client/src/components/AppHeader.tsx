@@ -3,6 +3,8 @@ import { IconButton } from './IconButton.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import type { Message } from '../api/chats.ts';
 import { chatToMarkdown, chatTitleToFilename } from '../utils/chatMarkdown.ts';
+import TextSizeControl from './TextSizeControl';
+import type { TextSize } from '../hooks/useTextSize';
 
 type Props = {
   title: string;
@@ -10,9 +12,19 @@ type Props = {
   onMenuClick: () => void;
   messages?: readonly Message[];
   busy?: boolean;
+  textSize: TextSize;
+  onTextSizeChange: (size: TextSize) => void;
 };
 
-export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false }: Props) {
+export function AppHeader({
+  title,
+  sidebarCollapsed,
+  onMenuClick,
+  messages = [],
+  busy = false,
+  textSize,
+  onTextSizeChange,
+}: Props) {
   function exportChat() {
     if (messages.length === 0 || busy) return;
 
@@ -33,9 +45,16 @@ export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [],
         <Icon name="panel" />
       </IconButton>
       <p className="min-w-0 flex-1 truncate px-2 text-[15px] font-medium">{title}</p>
-      <IconButton label="Export chat as Markdown" onClick={exportChat} disabled={messages.length === 0 || busy}>
+      <IconButton
+        label="Export chat as Markdown"
+        onClick={exportChat}
+        disabled={messages.length === 0 || busy}
+      >
         <Icon name="download" />
       </IconButton>
+
+      <TextSizeControl value={textSize} onChange={onTextSizeChange} />
+
       <ThemeToggle />
     </header>
   );

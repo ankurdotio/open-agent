@@ -60,14 +60,18 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
   }
   return (
     <div className="mx-auto max-w-3xl space-y-10">
-      {messages.map((message) => message.role === 'user' ? (
-        <article key={message.id}
-          className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
-          {message.content}
-        </article>
-      ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
-      ))}
+      {messages.map((message) =>
+        message.role === 'user' ? (
+          <article
+            key={message.id}
+            className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text text-[1em]"
+          >
+            {message.content}
+          </article>
+        ) : (
+          <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
+        ),
+      )}
     </div>
   );
 }
