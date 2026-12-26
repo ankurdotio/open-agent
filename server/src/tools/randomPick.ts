@@ -1,3 +1,4 @@
+
 import { randomInt } from 'node:crypto';
 import { tool } from 'langchain';
 import { z } from 'zod';
@@ -30,7 +31,13 @@ const schema = z.object({
     .optional()
     .describe('Maximum allowed integer, inclusive. Example: 6'),
 
-  count: z.number().int().min(1).max(100).optional().describe('Number of results to generate. Example: 2'),
+  count: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe('Number of results to generate. Example: 2'),
 });
 
 // Fisher-Yates shuffle algorithm
@@ -54,10 +61,19 @@ const randomPick = tool(
           throw new Error('Items are required for pick mode.');
         }
 
+        // Reject duplicate items
+        const uniqueItems = new Set(input.items);
+
+        if (uniqueItems.size !== input.items.length) {
+          throw new Error('Duplicate items are not allowed in pick mode.');
+        }
+
         const count = input.count ?? 1;
 
-        if (count > input.items.length) {
-          throw new Error('Count cannot be greater than the number of items.');
+        if (count > uniqueItems.size) {
+          throw new Error(
+            'Count cannot be greater than the number of unique items.'
+          );
         }
 
         const shuffled = shuffleArray(input.items);
@@ -94,7 +110,10 @@ const randomPick = tool(
           throw new Error('Count cannot be greater than 20 for number mode.');
         }
 
-        const numbers = Array.from({ length: count }, () => randomInt(input.min!, input.max! + 1));
+        const numbers = Array.from(
+          { length: count },
+          () => randomInt(input.min!, input.max! + 1)
+        );
 
         return JSON.stringify({
           mode: 'number',
@@ -108,7 +127,7 @@ const randomPick = tool(
     description:
       'Use this tool whenever the user requests a fair random selection, picking items from a list without duplicates, shuffling a list, rolling dice, or generating random whole numbers. All randomness uses cryptographically secure random integers.',
     schema,
-  },
+  }
 );
 
 export default randomPick;
