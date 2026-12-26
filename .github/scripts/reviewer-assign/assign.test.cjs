@@ -145,3 +145,25 @@ test('a reviewer who only answered an older commit still counts as busy', async 
   const asked = written.comments.find((item) => item.number === 4);
   assert.match(asked.body, /@cy, please review/);
 });
+
+const spare = { ...config, reviewers: ['ann', 'bob', 'cy', 'dee'] };
+
+test('after maxRounds real assignments an overdue PR is left alone even though a spare reviewer exists', async () => {
+  const { github, written } = fakeGithub({
+    pulls: [pull({ head: { sha: 'x' } })],
+    issueComments: { 1: [assigned('ann', 200, 'x'), assigned('bob', 120, 'x'), assigned('cy', 49, 'x')] },
+  });
+  await run({ github, context, core, config: spare, now: T0 });
+  assert.equal(written.comments.length, 0);
+});
+
+test('refresh notes do not use up rounds, so two assignments plus a refresh still allow a third', async () => {
+  const { github, written } = fakeGithub({
+    pulls: [pull({ head: { sha: 'x' } })],
+    issueComments: { 1: [assigned('ann', 200, 'x'), assigned('bob', 120, 'x'), assigned('bob', 49, 'x', { refresh: true })] },
+  });
+  await run({ github, context, core, config: spare, now: T0 });
+  assert.equal(written.comments.length, 1);
+  assert.match(written.comments[0].body, /@bob has not had a chance/);
+  assert.match(written.comments[0].body, /@(cy|dee), please review/);
+});
