@@ -9,10 +9,11 @@ type Props = {
   sidebarCollapsed: boolean;
   onMenuClick: () => void;
   messages?: readonly Message[];
+  onShortcutsClick?: () => void;
   busy?: boolean;
 };
 
-export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false }: Props) {
+export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false, onShortcutsClick }: Props) {
   function exportChat() {
     if (messages.length === 0 || busy) return;
 
@@ -36,6 +37,11 @@ export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [],
       <IconButton label="Export chat as Markdown" onClick={exportChat} disabled={messages.length === 0 || busy}>
         <Icon name="download" />
       </IconButton>
+            {onShortcutsClick && (
+        <IconButton label="Keyboard shortcuts" onClick={onShortcutsClick}>
+          <Icon name="keyboard" />
+        </IconButton>
+      )}
       <ThemeToggle />
     </header>
   );

@@ -10,6 +10,8 @@ import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
+import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
+import { useShortcuts } from '../hooks/useShortcuts.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
@@ -39,6 +41,7 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
@@ -149,6 +152,18 @@ export function ChatPage() {
     setNewChatDisabledTools([]);
     navigate('/chats');
   }
+
+  useShortcuts({
+    onNewChat() {
+      newChat();
+      input.current?.focus();
+    },
+    onFocusInput: () => input.current?.focus(),
+    onOpenHelp: () => setShortcutsOpen(true),
+    },
+    input,
+    !shortcutsOpen,
+  );
 
   function storeChatTools(chat: Chat) {
     setChats((current) => {
@@ -311,7 +326,7 @@ export function ChatPage() {
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
+        <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} onShortcutsClick={() => setShortcutsOpen(true)} />
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -341,6 +356,7 @@ export function ChatPage() {
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
       </main>
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }
