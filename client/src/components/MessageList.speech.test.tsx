@@ -127,4 +127,15 @@ describe('MessageList read aloud', () => {
 
     expect(synthesis.cancel).toHaveBeenCalledTimes(1);
   });
+
+    it('resets the button when speak throws', async () => {
+    synthesis.speak.mockImplementationOnce(() => {
+      throw new Error('speak failed');
+    });
+
+    await readFirst();
+
+    expect(stopButtons()).toHaveLength(0);
+    expect(readButtons()).toHaveLength(2);
+  });
 });
