@@ -301,6 +301,54 @@ describe('conversation API', () => {
     expect(await MessageModel.countDocuments({ content: 'Let me in' })).toBe(0);
   });
 
+  it('searches messages across conversations and isolates results by user', async () => {
+    const app = scriptedApp([]);
+    const ownerToken = await register(app, 'search-owner@example.com');
+    await register(app, 'search-other@example.com');
+    const owner = await UserModel.findOne({ email: 'search-owner@example.com' });
+    const other = await UserModel.findOne({ email: 'search-other@example.com' });
+
+    const ownerChat = await ChatModel.create({
+      userId: owner!._id,
+      title: 'Owner Project',
+    });
+
+    const otherChat = await ChatModel.create({
+      userId: other!._id,
+      title: 'Other Project',
+    });
+
+    await MessageModel.create({
+      chatId: ownerChat._id,
+      userId: owner!._id,
+      role: 'user',
+      content: 'OpenAI integration needs testing',
+    });
+
+    await MessageModel.create({
+      chatId: otherChat._id,
+      userId: other!._id,
+      role: 'user',
+      content: 'OpenAI integration needs testing',
+    });
+
+    await MessageModel.init();
+
+    const response = await request(app)
+      .get('/api/conversation/search')
+      .query({ q: 'OpenAI (integration)!' })
+      .set('Authorization', `Bearer ${ownerToken}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.results).toHaveLength(1);
+    expect(response.body.data.results[0]).toMatchObject({
+      chatId: ownerChat._id.toString(),
+      chatTitle: 'Owner Project',
+      messageId: expect.any(String),
+      snippet: 'OpenAI integration needs testing',
+    });
+  });
+
   it('renames an owned conversation and returns the updated conversation', async () => {
     const app = scriptedApp([]);
     const token = await register(app, 'rename@example.com');

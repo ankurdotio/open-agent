@@ -18,13 +18,14 @@ describe('AppHeader export', () => {
 
     const { rerender } = render(
       <ThemeProvider>
-        <AppHeader
-          title="New chat"
-          sidebarCollapsed={false}
-          onMenuClick={vi.fn()}
-          messages={[]}
-          busy={false}
-        />
+      <AppHeader
+        title="New chat"
+        sidebarCollapsed={false}
+        onMenuClick={vi.fn()}
+        onSearchClick={vi.fn()}
+        messages={[]}
+        busy={false}
+      />
       </ThemeProvider>,
     );
     expect(screen.getByRole('button', { name: 'Export chat as Markdown' })).toBeDisabled();
@@ -32,7 +33,7 @@ describe('AppHeader export', () => {
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
     rerender(
       <ThemeProvider>
-        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy />
+        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} onSearchClick={vi.fn()} messages={messages} busy />
       </ThemeProvider>,
     );
     expect(screen.getByRole('button', { name: 'Export chat as Markdown' })).toBeDisabled();
@@ -67,7 +68,7 @@ describe('AppHeader export', () => {
 
     render(
       <ThemeProvider>
-        <AppHeader title="Trip to Kyoto" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} />
+        <AppHeader title="Trip to Kyoto" sidebarCollapsed={false} onMenuClick={vi.fn()} onSearchClick={vi.fn()} messages={messages} />
       </ThemeProvider>,
     );
 
@@ -113,7 +114,12 @@ describe('AppHeader account data export', () => {
 
     render(
       <ThemeProvider>
-        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} />
+        <AppHeader
+          title="New chat"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          onSearchClick={vi.fn()}
+        />
       </ThemeProvider>,
     );
 
@@ -159,7 +165,12 @@ describe('AppHeader account data export', () => {
 
     render(
       <ThemeProvider>
-        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} />
+        <AppHeader
+          title="New chat"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          onSearchClick={vi.fn()}
+        />
       </ThemeProvider>,
     );
 

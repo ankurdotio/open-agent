@@ -19,6 +19,7 @@ import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
+import { SearchDialog } from '../components/SearchDialog.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
@@ -68,6 +69,7 @@ export function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
   const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
@@ -184,7 +186,7 @@ export function ChatPage() {
     };
   }, [activeTitle]);
     const markResponseDone = useBackgroundDoneTitle(activeTitle);
-    
+
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
     abortVoice();
@@ -511,10 +513,10 @@ export function ChatPage() {
           title={title}
           sidebarCollapsed={sidebarCollapsed}
           onMenuClick={openSidebar}
+          onSearchClick={() => setSearchOpen(true)}
           messages={messages}
           busy={busy}
         />
-
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -575,6 +577,14 @@ export function ChatPage() {
           </p>
         </div>
       </main>
+      <SearchDialog
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(result) => {
+          setSearchOpen(false);
+          navigate(`/chats/${result.chatId}`);
+        }}
+      />
     </div>
   );
 }

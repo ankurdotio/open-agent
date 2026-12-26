@@ -78,6 +78,30 @@ export class ChatController {
     sendSuccess(res, 200, 'Messages retrieved', { messages });
   };
 
+  /** Searches messages belonging to the signed-in user across conversations. */
+  search: RequestHandler = async (req, res) => {
+    const { q } = matchedData<{ q: string }>(req);
+    const userId = req.userId!;
+
+    const messages = await this.messages.searchByUser(userId, q);
+
+    const results = messages.map((message) => {
+      const content = message.content;
+      const matchIndex = content.toLowerCase().indexOf(q.toLowerCase());
+
+      const start = matchIndex >= 0 ? Math.max(0, matchIndex - 60) : 0;
+
+      return {
+        chatId: message.chatId.toString(),
+        chatTitle: message.chatTitle,
+        messageId: message._id.toString(),
+        snippet: content.slice(start, start + 120),
+      };
+    });
+
+    sendSuccess(res, 200, 'Messages search completed', { results });
+  };
+
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
     const {

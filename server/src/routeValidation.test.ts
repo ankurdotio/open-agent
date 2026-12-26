@@ -49,6 +49,7 @@ function chatApp() {
     updateTools: spyHandler(),
     listMessages: spyHandler(),
     get: spyHandler(),
+    search: spyHandler(),
   };
   const app = express();
   app.use(express.json());

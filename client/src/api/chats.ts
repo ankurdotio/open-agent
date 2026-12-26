@@ -14,6 +14,13 @@ export type Message = {
   usage?: TokenUsage;
 };
 
+export type MessageSearchResult = {
+  chatId: string;
+  chatTitle: string;
+  messageId: string;
+  snippet: string;
+};
+
 export async function listChats(): Promise<Chat[]> {
   return (await request<{ conversations: Chat[] }>('/conversation')).conversations;
 }
@@ -24,6 +31,12 @@ export async function getChat(chatId: string): Promise<Chat> {
 
 export async function listMessages(chatId: string): Promise<Message[]> {
   return (await request<{ messages: Message[] }>(`/conversation/${chatId}/messages`)).messages;
+}
+
+export async function searchMessages(q: string): Promise<MessageSearchResult[]> {
+  return (
+    await request<{ results: MessageSearchResult[] }>(`/conversation/search?q=${encodeURIComponent(q)}`)
+  ).results;
 }
 
 export async function updateChatTools(chatId: string, disabledTools: string[]): Promise<Chat> {
@@ -41,7 +54,11 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
-export function streamMessage(content: string, conversationId?: string, disabledTools?: string[]): Promise<Response> {
+export function streamMessage(
+  content: string,
+  conversationId?: string,
+  disabledTools?: string[],
+): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
     body: JSON.stringify({
