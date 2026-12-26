@@ -4,6 +4,7 @@ import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge } from './ToolBadge.tsx';
 import { AvailableTools } from './AvailableTools.tsx';
+import { useSpeech } from '../hooks/useSpeech.ts';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReactNode } from 'react';
@@ -15,6 +16,7 @@ type ActiveTool = {
 };
 
 type Props = {
+  chatId?: string;
   messages: Message[];
   loading?: boolean;
   busy: boolean;
@@ -29,7 +31,9 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-export function MessageList({ messages, loading = false, busy, activeTools, onSuggestion }: Props) {
+export function MessageList({ chatId, messages, loading = false, busy, activeTools, onSuggestion }: Props) {
+  const speech = useSpeech(busy, chatId);
+
   if (loading) {
     return (
       <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
@@ -40,7 +44,6 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
       </div>
     );
   }
-  
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -66,14 +69,15 @@ export function MessageList({ messages, loading = false, busy, activeTools, onSu
           {message.content}
         </article>
       ) : (
-        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} />
+        <AssistantMessage key={message.id} message={message} busy={busy} activeTools={activeTools} speech={speech} />
       ))}
     </div>
   );
 }
 
-function AssistantMessage({ message, busy, activeTools }: { message: Message; busy: boolean; activeTools: ActiveTool[] }) {
+function AssistantMessage({ message, busy, activeTools, speech }: { message: Message; busy: boolean; activeTools: ActiveTool[]; speech: ReturnType<typeof useSpeech> }) {
   const pending = message.id === 'assistant-pending';
+  const reading = speech.readingId === message.id;
   const tools = pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
   return (
@@ -102,6 +106,11 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
+          {speech.supported && (
+            <IconButton label={reading ? 'Stop reading' : 'Read aloud'} onClick={() => speech.toggle(message.id, message.content)} className="size-9">
+              <Icon name={reading ? 'stop' : 'volume'} className="size-[18px]" />
+            </IconButton>
+          )}
           {message.usage && (
             <span className="text-xs text-muted">
               {message.usage.isEstimated ? '~' : ''}

@@ -327,8 +327,8 @@ export function ChatPage() {
             lastScrollTopRef.current = scrollTop;
           }}
         >
-          {messagesLoading && chatsStatus !== 'loading' && <p role="status" className="sr-only">Loading…</p>}
-          <MessageList messages={messages} loading={messagesLoading} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
+{messagesLoading && chatsStatus !== 'loading' && <p role="status" className="sr-only">Loading…</p>}
+<MessageList chatId={chatId} messages={messages} loading={messagesLoading} busy={busy} activeTools={activeTools} onSuggestion={applySuggestion} />
           <div ref={bottom} />
         </section>
         <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">

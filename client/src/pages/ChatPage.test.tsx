@@ -829,6 +829,162 @@ describe('chat workspace', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
+  function stubSpeech() {
+    class MockUtterance {
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+
+      text: string;
+
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    const speak = vi.fn<(utterance: MockUtterance) => void>();
+    const cancel = vi.fn();
+    vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance);
+    vi.stubGlobal('speechSynthesis', { speak, cancel });
+    return { speak, cancel };
+  }
+
+  it('reads completed answers, stops the previous answer, and resets when speech ends', async () => {
+    const { speak, cancel } = stubSpeech();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [
+            { id: 'user-1', role: 'user', content: 'Tell me about Kyoto.' },
+            { id: 'message-1', role: 'assistant', content: 'First answer.' },
+            { id: 'message-2', role: 'assistant', content: 'Second answer.' },
+          ] },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    const first = within((await screen.findByText('First answer.')).closest('article')!);
+    const second = within(screen.getByText('Second answer.').closest('article')!);
+    const userMessage = within(screen.getByText('Tell me about Kyoto.').closest('article')!);
+    expect(userMessage.queryByRole('button', { name: 'Read aloud' })).not.toBeInTheDocument();
+
+    await user.click(first.getByRole('button', { name: 'Read aloud' }));
+    const firstUtterance = speak.mock.calls[0]![0];
+    expect(firstUtterance.text).toBe('First answer.');
+    expect(first.getByRole('button', { name: 'Stop reading' })).toBeInTheDocument();
+
+    await user.click(second.getByRole('button', { name: 'Read aloud' }));
+    const secondUtterance = speak.mock.calls[1]![0];
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(secondUtterance.text).toBe('Second answer.');
+    expect(first.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
+
+    // A late callback from the cancelled first answer must not reset the second.
+    act(() => { firstUtterance.onend?.(); });
+    expect(second.getByRole('button', { name: 'Stop reading' })).toBeInTheDocument();
+
+    act(() => { secondUtterance.onend?.(); });
+    expect(second.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
+
+    await user.click(second.getByRole('button', { name: 'Read aloud' }));
+    await user.click(second.getByRole('button', { name: 'Stop reading' }));
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(second.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
+
+    await user.click(second.getByRole('button', { name: 'Read aloud' }));
+    act(() => { speak.mock.calls[3]![0].onerror?.(); });
+    expect(second.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
+  });
+
+  it('hides read aloud if speech synthesis is unavailable', async () => {
+    vi.stubGlobal('speechSynthesis', undefined);
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+    expect(screen.queryByRole('button', { name: 'Read aloud' })).not.toBeInTheDocument();
+  });
+
+  it('stops reading when switching to another chat', async () => {
+    const { cancel } = stubSpeech();
+    stubControlledConversation();
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+
+    await user.click(await screen.findByRole('button', { name: 'Read aloud' }));
+    expect(screen.getByRole('button', { name: 'Stop reading' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+    await screen.findByText('Tokyo is 3 hours ahead.');
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Stop reading' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
+  });
+
+  it('offers read aloud only once a streaming reply completes', async () => {
+    stubSpeech();
+    const controlled = stubControlledConversation();
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Streaming chunk."}\n\n');
+    });
+    const pending = within((await screen.findByText('Streaming chunk.')).closest('article')!);
+    expect(pending.queryByRole('button', { name: 'Read aloud' })).not.toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Finished answer.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+    const completed = within((await screen.findByText('Finished answer.')).closest('article')!);
+    expect(completed.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
+  });
+
+  it('stops reading when the user sends a new message', async () => {
+    const { cancel } = stubSpeech();
+    const controlled = stubControlledConversation();
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Read aloud' })
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'Stop reading' })
+    ).toBeInTheDocument();
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Message' }),
+      'Tell me more{Enter}'
+    );
+
+    await waitFor(() => {
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
+    expect(
+      screen.queryByRole('button', { name: 'Stop reading' })
+    ).not.toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push(
+        'event: done\ndata: {"messageId":"reply-1","text":"New answer.","toolsUsed":[]}\n\n'
+      );
+
+      controlled.close();
+    });
+
+    expect(
+      await screen.findByText('New answer.')
+    ).toBeInTheDocument();
+  });
   it('shows exact and estimated token usage for loaded messages', async () => {
     vi.stubGlobal(
       'fetch',

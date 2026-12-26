@@ -15,7 +15,9 @@ const paths = {
   plus: <path d="M12 5v14M5 12h14" />,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.4-4.4" /></>,
   square: <rect x="7" y="7" width="10" height="10" rx="2" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2m0 15v2M4.6 4.6 6 6m12 12 1.4 1.4M2.5 12h2m15 0h2M4.6 19.4 6 18M18 6l1.4-1.4" /></>,
+  volume: <><path d="M3 9v6h4l5 4V5L7 9H3Z" /><path d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;
