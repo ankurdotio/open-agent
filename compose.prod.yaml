@@ -1,0 +1,22 @@
+services:
+  mongo:
+    restart: unless-stopped
+
+  server:
+    build:
+      target: prod
+    environment:
+      NODE_ENV: production
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  client:
+    build:
+      target: prod
+    ports:
+      - "80:80"
+    restart: unless-stopped

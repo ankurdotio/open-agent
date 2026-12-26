@@ -11,11 +11,21 @@ An open-source AI chat assistant whose abilities come from tools (plugins), star
 3. Run `docker compose up --build`.
 4. Open `http://localhost:5173`. Edits to `server/` and `client/` reload automatically.
 
+### Run in production
+
+After setting up `server/.env` as above, start the production services with this command.
+
+```sh
+docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+```
+
+Open [http://localhost](http://localhost). Nginx serves the built client and forwards `/api` requests to the server. To stop the services and keep the database, run `docker compose -f compose.yaml -f compose.prod.yaml down`.
+
 ### Compose files
 
 - `compose.yaml` contains shared services and settings only.
 - `compose.override.yaml` is loaded automatically for development and contains dev commands, published ports, and bind mounts.
-- `compose.prod.yaml` will hold production-only settings; it is being added by the Production Docker setup issue.
+- `compose.prod.yaml` builds the production images and publishes only nginx on port 80.
 
 Compose merges lists such as `ports` and `volumes`, so keep environment-specific settings out of the shared base.
 
