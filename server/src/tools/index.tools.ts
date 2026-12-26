@@ -1,5 +1,5 @@
-// Register every tool here, one alphabetized export per tool file.
 
+// Register every tool here, one alphabetized export per tool file.
 export { default as airQuality } from './airQuality.js';
 export { default as arxivSearch } from './arxivSearch.js';
 export { default as bookSearch } from './bookSearch.js';
@@ -19,6 +19,7 @@ export { default as loanEmi } from './loanEmi.js';
 export { default as npmPackage } from './npmPackage.js';
 export { default as postalCodeLookup } from './postalCodeLookup.js';
 export { default as publicHolidays } from './publicHolidays.js';
+export { default as pypiPackageInfo } from './pypiPackageInfo.js';
 export { default as recentEarthquakes } from './recentEarthquakes.js';
 export { default as relatedWords } from './relatedWords.js';
 export { default as safeJoke } from './safeJoke.js';
