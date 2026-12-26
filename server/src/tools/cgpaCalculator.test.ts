@@ -69,4 +69,4 @@ describe('cgpa_calculator tool', () => {
 
     expect(result).toBe('CGPA 8.00 on a 10-point scale, total credits 1.01.');
   });
-}); 
+});
