@@ -3,6 +3,7 @@ import { IconButton } from './IconButton.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import type { Message } from '../api/chats.ts';
 import { chatToMarkdown, chatTitleToFilename } from '../utils/chatMarkdown.ts';
+import type { RefObject } from 'react';
 
 type Props = {
   title: string;
@@ -10,9 +11,10 @@ type Props = {
   onMenuClick: () => void;
   messages?: readonly Message[];
   busy?: boolean;
+  menuButtonRef : RefObject<HTMLButtonElement | null>
 };
 
-export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false }: Props) {
+export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false,menuButtonRef }: Props) {
   function exportChat() {
     if (messages.length === 0 || busy) return;
 
@@ -29,7 +31,7 @@ export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [],
 
   return (
     <header className="flex h-18 shrink-0 items-center gap-2 px-4 sm:px-6 lg:px-10">
-      <IconButton label="Open sidebar" onClick={onMenuClick} className={sidebarCollapsed ? '' : 'md:hidden'}>
+      <IconButton ref={menuButtonRef} label="Open sidebar" onClick={onMenuClick} className={sidebarCollapsed ? '' : 'md:hidden'}>
         <Icon name="panel" />
       </IconButton>
       <p className="min-w-0 flex-1 truncate px-2 text-[15px] font-medium">{title}</p>

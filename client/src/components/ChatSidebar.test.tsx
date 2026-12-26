@@ -1,3 +1,4 @@
+import { createRef } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -22,6 +23,7 @@ describe('ChatSidebar search', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
+          drawerRef={createRef<HTMLElement>()}
         />
       </MemoryRouter>,
     );
@@ -89,7 +91,9 @@ describe('ChatSidebar date groups', () => {
             onRenameChat={vi.fn().mockResolvedValue(undefined)}
             onSignOut={vi.fn()}
             onClose={vi.fn()}
-            onCollapse={vi.fn()}
+            onCollapse={vi.fn()
+            }
+            drawerRef={createRef<HTMLElement>()}
           />
         </MemoryRouter>,
       );
@@ -129,6 +133,7 @@ describe('ChatSidebar loading states', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
+          drawerRef={{ current: null }}
         />
       </MemoryRouter>,
     );
