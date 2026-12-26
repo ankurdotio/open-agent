@@ -23,6 +23,8 @@ import { createChatRouter } from './routes/chat.routes.js';
 import { createToolRouter } from './routes/tool.routes.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
 import { tools } from './agent/toolRegistry.js';
+import { createProjectRouter } from './routes/project.routes.js';
+import { ProjectController } from './controller/project.controller.js';
 
 /** Builds a value on first use, so the server starts before any LLM is needed. */
 function lazy<T>(create: () => T): () => T {
@@ -44,11 +46,25 @@ export function createApp(deps: {
   app.set('trust proxy', deps.trustedProxies ?? config.trustedProxies);
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
   const defaultAgent = lazy(() => buildReplyAgent());
-  const getAgent = (disabledTools: readonly string[]) =>
-    disabledTools.length ? buildReplyAgent(undefined, disabledTools) : defaultAgent();
+  const getAgent = (
+    disabledTools: readonly string[],
+    projectInstructions?: string,
+  ) => {
+    if (disabledTools.length || projectInstructions?.trim()) {
+      return buildReplyAgent(undefined, disabledTools, projectInstructions);
+    }
+
+    return defaultAgent();
+  };
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
+  app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
+  app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
+  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
+  app.use('/api/tools', createToolRouter(new ToolController(tools)));
+  app.use('/api/projects', createProjectRouter(new ProjectController()));
   // Registered before the rate limiter, so health checks are never limited.
   app.get('/api/health', (_req, res) => {
     if (mongoose.connection.readyState !== mongoose.STATES.connected) {

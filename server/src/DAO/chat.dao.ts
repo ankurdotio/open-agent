@@ -1,10 +1,50 @@
+import mongoose from 'mongoose';
 import { ChatModel } from '../models/chat.model.js';
+import { ProjectModel } from '../models/project.model.js';
 
 /** Provides chat persistence scoped to its owner. */
 export class ChatDAO {
   /** Creates an untitled chat for its owner. */
-  async create(userId: string, disabledTools: readonly string[] = []) {
-    return ChatModel.create({ userId, disabledTools: [...disabledTools] });
+  async create(
+    userId: string,
+    disabledTools: readonly string[] = [],
+    projectId?: string,
+  ) {
+    if (!projectId) {
+      return ChatModel.create({
+        userId,
+        disabledTools: [...disabledTools],
+      });
+    }
+
+    const session = await mongoose.startSession();
+
+    try {
+      const chat = await session.withTransaction(async () => {
+        const project = await ProjectModel.findOneAndUpdate(
+          { _id: projectId, userId },
+          { $inc: { assignmentRevision: 1 } },
+          { new: true, session },
+        ).exec();
+
+        if (!project) return null;
+
+        const [createdChat] = await ChatModel.create(
+          [{
+            userId,
+            disabledTools: [...disabledTools],
+            projectId: project._id,
+          }],
+          { session },
+        );
+
+        return createdChat;
+      });
+
+      return chat ?? null;
+    } finally {
+      await session.endSession();
+    }
   }
 
   /** Lists a user's newest chats first, capped at fifty. */
@@ -53,6 +93,86 @@ export class ChatDAO {
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
   }
+
+  /**
+ * Assigns a chat to a project owned by the supplied user.
+ */
+  async assignChatToProject(
+    chatId: string,
+    projectId: string,
+    userId: string
+  ) {
+    const session = await mongoose.startSession();
+
+    try {
+      const conversation = await session.withTransaction(async () => {
+        // Write to the project document to coordinate with deletion.
+        const project = await ProjectModel.findOneAndUpdate(
+          { _id: projectId, userId },
+          { $inc: { assignmentRevision: 1 } },
+          { new: true, session }
+        ).exec();
+
+        if (!project) return null;
+
+        return ChatModel.findOneAndUpdate(
+          { _id: chatId, userId },
+          { $set: { projectId: project._id } },
+          { new: true, runValidators: true, session }
+        ).exec();
+      });
+
+      return conversation ?? null;
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  /**
+   * Removes a chat from its currently assigned project.
+   */
+  async removeChatFromProject(chatId: string, userId: string) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { projectId: null } },
+      { new: true, runValidators: true }
+    ).exec();
+  }
+
+  /**
+  * Lists a paginated set of chats belonging to a specific project and user.
+  */
+  async listByProject(
+    projectId: string,
+    userId: string,
+    page: number,
+    limit: number,
+  ) {
+    const filter = { projectId, userId };
+
+    const [conversations, total] = await Promise.all([
+      ChatModel.find(filter)
+        .sort({ updatedAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .exec(),
+
+      ChatModel.countDocuments(filter).exec(),
+    ]);
+
+    return { conversations, total };
+  }
+
+  /**
+   * Removes project association from all chats belonging to a project.
+   */
+  async unassignAllFromProject(projectId: string, userId: string) {
+    return ChatModel.updateMany(
+      { projectId, userId },
+      { $set: { projectId: null } }
+    ).exec();
+  }
+
 
     /** Lists a bounded batch of a user's chats in creation order using an _id. */
   async listBatchByUser(userId: string, limit: number, afterId?: string) {

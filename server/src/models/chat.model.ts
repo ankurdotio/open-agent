@@ -1,4 +1,4 @@
-import { Schema, model } from 'mongoose';
+import mongoose, { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
 
 
@@ -10,6 +10,7 @@ interface ChatFields {
   userId: Types.ObjectId;
   title: string;
   disabledTools: string[];
+  projectId?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -19,6 +20,11 @@ const chatSchema = new Schema<ChatFields>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     title: { type: String, default: DEFAULT_CHAT_TITLE, maxlength: 80 },
     disabledTools: { type: [String], default: [] },
+    projectId: {
+      type: Schema.Types.ObjectId,
+      ref:'Project',
+      default: null
+    }
   },
   {
     timestamps: true,

@@ -19,8 +19,9 @@ export default function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/chats" element={<ProtectedChat />} />
         <Route path="/chats/:chatId" element={<ProtectedChat />} />
+        <Route path="/projects/:projectId" element={<ProtectedChat />} />
         <Route path="/" element={<Navigate to="/chats" replace />} />
-        <Route path='*' element={<NotFoundPage/>}/>
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>
   );

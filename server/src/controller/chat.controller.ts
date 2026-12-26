@@ -12,9 +12,10 @@ import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
-
+import { projectDAO } from '../DAO/project.dao.js';
+import type { ProjectDAO } from '../DAO/project.dao.js';
 type Agent = ReturnType<typeof buildAgent>;
-type AgentGetter = (disabledTools: readonly string[]) => Agent;
+type AgentGetter = (disabledTools: readonly string[],projectInstruction?:string) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
@@ -36,12 +37,52 @@ export class ChatController {
     private readonly getTitleAgent: TitleAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
+    private readonly projects: ProjectDAO = projectDAO,
   ) {}
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
     const conversations = await this.chats.listByUser(req.userId!);
     sendSuccess(res, 200, 'Conversations retrieved', { conversations });
+  };
+
+  /** Lists all conversations belonging to a project owned by the signed-in user. */
+  listByProject: RequestHandler = async (req, res) => {
+    const { projectId, page: requestedPage, limit: requestedLimit } =
+      matchedData<{
+        projectId: string;
+        page?: number;
+        limit?: number;
+      }>(req);
+
+    const page = Math.max(1, requestedPage ?? 1);
+    const limit = Math.min(100, Math.max(1, requestedLimit ?? 20));
+
+    const userId = req.userId!;
+
+    const project = await this.projects.findProjectById(projectId, userId);
+
+    if (!project) {
+      throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+    }
+
+    const { conversations, total } = await this.chats.listByProject(
+      projectId,
+      userId,
+      page,
+      limit,
+    );
+
+    sendSuccess(res, 200, 'Project conversations retrieved', {
+      conversations,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
+      },
+    });
   };
 
   /** Returns a conversation only when it belongs to the signed-in user. */
@@ -84,10 +125,12 @@ export class ChatController {
       content,
       conversationId,
       disabledTools: initialTools,
+      projectId,
     } = matchedData<{
       content: string;
       conversationId?: string;
       disabledTools?: string[];
+      projectId?: string;
     }>(req);
     const userId = req.userId!;
 
@@ -96,11 +139,39 @@ export class ChatController {
     }
 
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
+    if (existing && projectId) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Cannot assign a project when continuing an existing conversation',
+      );
+    }
+
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
 
+    let projectInstructions: string | undefined;
+
+    const activeProjectId = existing?.projectId?.toString() ?? projectId;
+
+    if (activeProjectId) {
+      const project = await this.projects.findProjectById(activeProjectId, userId);
+
+      if (!project) {
+        throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+      }
+
+      if (typeof project.instructions === 'string') {
+        projectInstructions = project.instructions;
+      }
+    }
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
-    const agent = this.getAgent(disabledTools);
-    const chat = existing ?? (await this.chats.create(userId, disabledTools));
+    const agent = this.getAgent(disabledTools, projectInstructions);
+    const chat = existing ?? await this.chats.create(userId, disabledTools, projectId);
+
+    if (!chat) {
+      throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+    }
+
     const chatId = chat._id.toString();
 
     // Acquire the in-process generation guard synchronously.
@@ -329,6 +400,64 @@ export class ChatController {
       // Always release the guard, even if validation or generation fails.
       activeGenerationChats.delete(conversationId);
     }
+  };
+
+  /**
+ * Assigns a conversation to a project owned by the signed-in user.
+ */
+  assignToProject: RequestHandler = async (req, res) => {
+    const { conversationId, projectId } = matchedData<{
+      conversationId: string;
+      projectId: string;
+    }>(req);
+
+    const userId = req.userId!;
+
+    // Verify conversation ownership.
+    await this.findOwned(conversationId, userId);
+
+    // Verify project ownership.
+    const project = await this.projects.findProjectById(projectId, userId);
+
+    if (!project) {
+      throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+    }
+
+    const conversation = await this.chats.assignChatToProject(
+      conversationId,
+      projectId,
+      userId
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
+    sendSuccess(res, 200, 'Conversation assigned to project', { conversation });
+  };
+
+  /**
+ * Removes a conversation from its assigned project.
+ */
+  removeFromProject: RequestHandler = async (req, res) => {
+    const { conversationId } = matchedData<{
+      conversationId: string;
+    }>(req);
+
+    const userId = req.userId!;
+
+    await this.findOwned(conversationId, userId);
+
+    const conversation = await this.chats.removeChatFromProject(
+      conversationId,
+      userId
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
+    sendSuccess(res, 200, 'Conversation removed from project', { conversation });
   };
 
   /** Finds the user's conversation; other users' conversations are reported as not found. */

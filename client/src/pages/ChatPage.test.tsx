@@ -15,6 +15,12 @@ vi.mock('../auth/AuthContext.tsx', () => ({
   useAuth: () => ({ user: { name: 'Student' }, logout: vi.fn() }),
 }));
 
+const projectsResponse = () =>
+  Response.json({
+    success: true,
+    data: [],
+  });
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -25,7 +31,10 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: [] } });
+      if (url === '/api/projects') return projectsResponse();
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: [] } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({
           success: true,
@@ -62,11 +71,7 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
 
 describe('chat workspace', () => {
   const chats = [
-    {
-      id: 'chat-1',
-      title: 'Trip to Kyoto',
-      updatedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-    },
+    { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
     {
       id: 'chat-2',
       title: 'Team time zones',
@@ -81,6 +86,7 @@ describe('chat workspace', () => {
           <Routes>
             <Route path="/chats" element={<ChatPage />} />
             <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/projects/:projectId" element={<ChatPage />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -93,8 +99,10 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -265,7 +273,8 @@ describe('chat workspace', () => {
     renderChat('/chats/chat-1');
     await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
 
-    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: /^Rename$/ }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);
     await user.type(titleInput, 'Spring in Kyoto');
@@ -285,17 +294,22 @@ describe('chat workspace', () => {
 
   it('sends selected tools with the first message of a new chat', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/tools') return Response.json({
-        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
-      });
+      if (url === '/api/projects') return projectsResponse();
+      if (url === '/api/tools')
+        return Response.json({
+          success: true,
+          data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+        });
       if (url === '/api/conversation' && init?.method === 'POST') {
         expect(JSON.parse(String(init.body))).toEqual({ content: 'Hello', disabledTools: ['calculator'] });
         return new Response(
-          'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
-          + 'event: done\ndata: {"messageId":"reply-1","text":"Hi","toolsUsed":[]}\n\n',
+          'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n' +
+            'event: done\ndata: {"messageId":"reply-1","text":"Hi","toolsUsed":[]}\n\n',
         );
       }
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -314,25 +328,42 @@ describe('chat workspace', () => {
   it('saves tool changes for the selected chat and reports failed saves', async () => {
     let failSave = false;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/tools') return Response.json({
-        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
-      });
+      if (url === '/api/projects') return projectsResponse();
+      if (url === '/api/tools')
+        return Response.json({
+          success: true,
+          data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+        });
       if (url === '/api/conversation/chat-1/tools' && init?.method === 'PATCH') {
-        if (failSave) return Response.json({
-          success: false, message: 'Unable to save tools', error: { code: 'FAILED', details: [] },
-        }, { status: 500 });
+        if (failSave) {
+          return Response.json(
+            {
+              success: false,
+              message: 'Unable to save tools',
+              error: { code: 'FAILED', details: [] },
+            },
+            { status: 500 },
+          );
+        }
         expect(JSON.parse(String(init.body))).toEqual({ disabledTools: ['calculator'] });
         return Response.json({
-          success: true, data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
         });
       }
-      if (url === '/api/conversation/chat-1') return Response.json({
-        success: true, data: { conversation: { ...chats[0], disabledTools: [] } },
-      });
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
-      if (url === '/api/conversation/chat-1/messages') return Response.json({
-        success: true, data: { messages: [] },
-      });
+      if (url === '/api/conversation/chat-1')
+        return Response.json({
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: [] } },
+        });
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages')
+        return Response.json({
+          success: true,
+          data: { messages: [] },
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -350,19 +381,30 @@ describe('chat workspace', () => {
 
   it('waits for tool settings to save before sending a message', async () => {
     let finishSave!: (response: Response) => void;
-    const saveResponse = new Promise<Response>((resolve) => { finishSave = resolve; });
+    const saveResponse = new Promise<Response>((resolve) => {
+      finishSave = resolve;
+    });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/tools') return Response.json({
-        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
-      });
+      if (url === '/api/projects') return projectsResponse();
+      if (url === '/api/tools')
+        return Response.json({
+          success: true,
+          data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+        });
       if (url === '/api/conversation/chat-1/tools' && init?.method === 'PATCH') return saveResponse;
-      if (url === '/api/conversation/chat-1') return Response.json({
-        success: true, data: { conversation: { ...chats[0], disabledTools: [] } },
-      });
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
-      if (url === '/api/conversation/chat-1/messages') return Response.json({
-        success: true, data: { messages: [] },
-      });
+      if (url === '/api/conversation/chat-1')
+        return Response.json({
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: [] } },
+        });
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages')
+        return Response.json({
+          success: true,
+          data: { messages: [] },
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -373,12 +415,18 @@ describe('chat workspace', () => {
     expect(await screen.findByText('Saving tools…')).toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-    expect(fetchMock).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/conversation',
+      expect.objectContaining({ method: 'POST' }),
+    );
 
     await act(async () => {
-      finishSave(Response.json({
-        success: true, data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
-      }));
+      finishSave(
+        Response.json({
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
+        }),
+      );
     });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
   });
@@ -399,6 +447,7 @@ describe('chat workspace', () => {
 
   it('renames a chat and updates its sidebar title without reloading', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
         expect(JSON.parse(String(init.body))).toEqual({ title: 'Spring in Kyoto' });
         return Response.json({
@@ -408,8 +457,9 @@ describe('chat workspace', () => {
           },
         });
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({ success: true, data: { messages: [] } });
       }
@@ -420,7 +470,8 @@ describe('chat workspace', () => {
     renderChat('/chats');
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
-    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Rename' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);
     await user.type(titleInput, 'Spring in Kyoto');
@@ -431,11 +482,12 @@ describe('chat workspace', () => {
       '/api/conversation/chat-1',
       expect.objectContaining({ method: 'PATCH' }),
     );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('validates a blank title and displays rename request errors accessibly', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
         return Response.json(
           {
@@ -446,8 +498,9 @@ describe('chat workspace', () => {
           { status: 500 },
         );
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({ success: true, data: { messages: [] } });
       }
@@ -458,13 +511,14 @@ describe('chat workspace', () => {
     renderChat('/chats');
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
-    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Rename' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(screen.getByRole('alert')).toHaveTextContent('Title must be 1–80 characters.');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     await user.type(titleInput, 'New title');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -488,12 +542,14 @@ describe('chat workspace', () => {
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         requests.push(`${init?.method ?? 'GET'} ${url}`);
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           sent.push(JSON.parse(String(init.body)));
           return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -533,6 +589,7 @@ describe('chat workspace', () => {
   it('stays on the selected chat when the first conversation event arrives late', async () => {
     let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation' && init?.method === 'POST') {
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -543,8 +600,9 @@ describe('chat workspace', () => {
           { headers: { 'Content-Type': 'text/event-stream' } },
         );
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({
           success: true,
@@ -585,6 +643,7 @@ describe('chat workspace', () => {
   it('shows the final reply when returning to a chat before its stream finishes', async () => {
     let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation' && init?.method === 'POST') {
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -595,8 +654,9 @@ describe('chat workspace', () => {
           { headers: { 'Content-Type': 'text/event-stream' } },
         );
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({
           success: true,
@@ -650,6 +710,7 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             new ReadableStream<Uint8Array>({
@@ -660,8 +721,9 @@ describe('chat workspace', () => {
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -715,6 +777,7 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             'event: conversation\ndata: {"conversationId":"chat-2","title":"Team time zones"}\n\n' +
@@ -722,10 +785,12 @@ describe('chat workspace', () => {
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
-        if (url === '/api/conversation/chat-2/messages')
+        }
+        if (url === '/api/conversation/chat-2/messages') {
           return Response.json({ success: true, data: { messages: [] } });
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -756,13 +821,16 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
-        if (url === '/api/conversation/chat-2/messages')
+        }
+        if (url === '/api/conversation/chat-2/messages') {
           return Response.json({ success: true, data: { messages: [] } });
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -951,6 +1019,7 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n' +
@@ -1003,6 +1072,7 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n' +
@@ -1066,8 +1136,10 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -1117,8 +1189,10 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') return chatAResponse;
         if (url === '/api/conversation/chat-2/messages') return chatBResponse;
         throw new Error(`Unexpected request: ${url}`);
@@ -1170,8 +1244,10 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') return chatAResponse;
         if (url === '/api/conversation/chat-2/messages') return chatBResponse;
         throw new Error(`Unexpected request: ${url}`);
@@ -1293,8 +1369,10 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -1369,11 +1447,13 @@ describe('chat workspace', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(controlled.stream, { headers: { 'Content-Type': 'text/event-stream' } });
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -1725,6 +1805,7 @@ describe('chat workspace', () => {
 
       // Abort on form submit (e.g. programmatic submit)
       const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response('event: done\ndata: {"messageId":"reply-3","text":"Done","toolsUsed":[]}\n\n', {
             headers: { 'Content-Type': 'text/event-stream' },
@@ -1817,6 +1898,7 @@ describe('chat workspace', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === '/api/projects') return projectsResponse();
           if (url === '/api/conversation' && init?.method === 'POST') {
             sent.push(JSON.parse(String(init.body)));
             return new Response(
@@ -1825,8 +1907,9 @@ describe('chat workspace', () => {
               { headers: { 'Content-Type': 'text/event-stream' } },
             );
           }
-          if (url === '/api/conversation')
+          if (url === '/api/conversation') {
             return Response.json({ success: true, data: { conversations: chats } });
+          }
           if (url === '/api/conversation/chat-1') {
             return Response.json({ success: true, data: { conversation: chats[0] } });
           }
@@ -1916,6 +1999,11 @@ describe('isNearBottom', () => {
 });
 
 describe('chat loading placeholders', () => {
+  const projectList = () =>
+    Response.json({
+      success: true,
+      data: [],
+    });
   const chats = [
     { id: 'chat-1', title: 'First', updatedAt: new Date().toISOString() },
     { id: 'chat-2', title: 'Second', updatedAt: new Date().toISOString() },
@@ -1928,7 +2016,13 @@ describe('chat loading placeholders', () => {
 
   function renderPage(path: string, respond: (url: string) => Response | Promise<Response>) {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => respond(url)));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/projects') return projectList();
+        return respond(url);
+      }),
+    );
     Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
     render(
       <MemoryRouter initialEntries={[path]}>

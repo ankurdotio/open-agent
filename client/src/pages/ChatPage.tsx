@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
 import {
   getChat,
@@ -7,6 +7,12 @@ import {
   listMessages,
   renameChat,
   streamMessage,
+  updateChatTools,
+  type Chat,
+  type Message,
+  assignChatToProject,
+  removeChatFromProject,
+  listProjectChats,
   streamRegenerate,
   updateChatTools,
   type Chat,
@@ -20,6 +26,14 @@ import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
+import {
+  createProject,
+  deleteProject,
+  listProjects,
+  renameProject,
+  updateProjectInstructions,
+  type Project,
+} from '../api/projects.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
@@ -55,9 +69,10 @@ export function isNearBottom(
 }
 
 export function ChatPage() {
-  const { chatId } = useParams();
+  const { chatId, projectId } = useParams();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatsStatus, setChatsStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [settledChatId, setSettledChatId] = useState<string>();
@@ -70,7 +85,30 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
-  const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectComposerOpen, setProjectComposerOpen] = useState(false);
+  const [editingInstructions, setEditingInstructions] = useState(false);
+  const [instructionsDraft, setInstructionsDraft] = useState('');
+  const [savingInstructions, setSavingInstructions] = useState(false);
+  const [instructionsError, setInstructionsError] = useState('');
+  const [projectChats, setProjectChats] = useState<Chat[]>([]);
+  const [projectChatsPage, setProjectChatsPage] = useState(1);
+  const [projectChatsHasMore, setProjectChatsHasMore] = useState(false);
+  const [projectChatsLoading, setProjectChatsLoading] = useState(false);
+  const [projectChatsError, setProjectChatsError] = useState('');
+  const [loadingMoreProjectChats, setLoadingMoreProjectChats] = useState(false);
+
+  const loadingMoreProjectChatsRef = useRef(false);
+  const currentProjectIdRef = useRef(projectId);
+  currentProjectIdRef.current = projectId;
+
+  const voice = useSpeechRecognition({
+    value: prompt,
+    onChange: setPrompt,
+    onError: setError,
+  });
+
   const abortVoice = voice.abort;
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
@@ -81,20 +119,113 @@ export function ChatPage() {
   const regenerationInProgress = useRef(false);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
+
   const messagesLoading = chatId !== undefined && settledChatId !== chatId;
   const activeTitle = chats.find((chat) => chat.id === chatId)?.title;
   const disabledTools = chatId
     ? (chats.find((chat) => chat.id === chatId)?.disabledTools ?? [])
     : newChatDisabledTools;
 
+  const activeProject = projectId ? projects.find((project) => project.id === projectId) : undefined;
+
   function resetAutoScroll() {
     isNearBottomRef.current = true;
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
   }
 
+  // Load the first page whenever the active project changes.
+  useEffect(() => {
+    let ignore = false;
+
+    setProjectChats([]);
+    setProjectChatsPage(1);
+    setProjectChatsHasMore(false);
+    setProjectChatsError('');
+    setProjectChatsLoading(!!projectId);
+    setLoadingMoreProjectChats(false);
+    loadingMoreProjectChatsRef.current = false;
+
+    if (!projectId) {
+      setProjectChatsLoading(false);
+      return;
+    }
+
+    listProjectChats(projectId, 1)
+      .then(({ conversations, pagination }) => {
+        if (ignore) return;
+
+        setProjectChats(conversations);
+        setProjectChatsPage(pagination.page);
+        setProjectChatsHasMore(pagination.hasMore);
+      })
+      .catch((reason: unknown) => {
+        if (!ignore) {
+          setProjectChatsError(reason instanceof ApiError ? reason.message : 'Unable to load project chats.');
+        }
+      })
+      .finally(() => {
+        if (!ignore) setProjectChatsLoading(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [projectId]);
+
+  // Append the next page without replacing already-loaded chats.
+  async function loadMoreProjectChats() {
+    if (!projectId || !projectChatsHasMore || loadingMoreProjectChatsRef.current) return;
+
+    const nextPage = projectChatsPage + 1;
+    loadingMoreProjectChatsRef.current = true;
+    setLoadingMoreProjectChats(true);
+    setProjectChatsError('');
+
+    try {
+      const { conversations, pagination } = await listProjectChats(projectId, nextPage);
+
+      if (currentProjectIdRef.current !== projectId) return;
+
+      setProjectChats((current) => {
+        const existingIds = new Set(current.map((chat) => chat.id));
+        const newChats = conversations.filter((chat) => !existingIds.has(chat.id));
+
+        return [...current, ...newChats];
+      });
+
+      setProjectChatsPage(pagination.page);
+      setProjectChatsHasMore(pagination.hasMore);
+    } catch (reason: unknown) {
+      if (currentProjectIdRef.current === projectId) {
+        setProjectChatsError(
+          reason instanceof ApiError ? reason.message : 'Unable to load more project chats.',
+        );
+      }
+    } finally {
+      if (currentProjectIdRef.current === projectId) {
+        loadingMoreProjectChatsRef.current = false;
+        setLoadingMoreProjectChats(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    setProjectComposerOpen(false);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!activeProject) return;
+
+    setInstructionsDraft(activeProject.data.instructions ?? '');
+    setEditingInstructions(false);
+    setInstructionsError('');
+  }, [activeProject?.id, activeProject?.data.instructions]);
+
   useEffect(() => {
     currentChatId.current = chatId;
+
     if (chatId) setNewChatDisabledTools([]);
   }, [chatId]);
 
@@ -108,6 +239,15 @@ export function ChatPage() {
         setChatsStatus('failed');
         setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.');
       });
+  }, []);
+
+  useEffect(() => {
+    listProjects()
+      .then(setProjects)
+      .catch((reason: unknown) => {
+        setError(reason instanceof ApiError ? reason.message : 'Unable to load projects.');
+      })
+      .finally(() => setProjectsLoading(false));
   }, []);
 
   useEffect(() => {
@@ -128,12 +268,12 @@ export function ChatPage() {
       setSettledChatId(undefined);
       setMessages([]);
     } else if (startedChatId.current === chatId) {
-      // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
       resetAutoScroll();
       setSettledChatId(undefined);
       setMessages([]);
+
       listMessages(chatId)
         .then((loadedMessages) => {
           if (!ignore) {
@@ -145,20 +285,26 @@ export function ChatPage() {
                   .filter((message) => message.role === 'assistant' && message.id !== 'assistant-pending')
                   .map((message) => [message.id, message]),
               );
+
               const loadedIds = new Set(loadedMessages.map((message) => message.id));
+
               const latestLoadedMessages = loadedMessages.map(
                 (message) => streamedAssistantById.get(message.id) ?? message,
               );
+
               const streamedAssistantMessages = [...streamedAssistantById.values()].filter(
                 (message) => !loadedIds.has(message.id),
               );
+
               const pendingMessages = current.filter((message) => message.id === 'assistant-pending');
+
               return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
             });
           }
         })
         .catch((reason: unknown) => {
           if (ignore) return;
+
           setSettledChatId(chatId);
           setError(reason instanceof ApiError ? reason.message : 'Unable to load messages.');
         });
@@ -175,10 +321,10 @@ export function ChatPage() {
     }
   }, [messages]);
 
-  // Show the open chat's title in the browser tab. The cleanup restores the default
-  // when the title changes and when this page unmounts, for example after sign-out.
+  // Show the open chat's title in the browser tab.
   useEffect(() => {
     document.title = activeTitle ? `${activeTitle} · QuietChat` : 'QuietChat';
+
     return () => {
       document.title = 'QuietChat';
     };
@@ -191,12 +337,15 @@ export function ChatPage() {
     setError('');
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
-    navigate('/chats');
+    setProjectComposerOpen(!!projectId);
+
+    navigate(projectId ? `/projects/${projectId}` : '/chats');
   }
 
-  function storeChatTools(chat: Chat) {
+  function storeChat(chat: Chat) {
     setChats((current) => {
       const existing = current.find((item) => item.id === chat.id);
+
       return existing
         ? current.map((item) => (item.id === chat.id ? { ...item, disabledTools: chat.disabledTools } : item))
         : [chat, ...current];
@@ -204,7 +353,7 @@ export function ChatPage() {
   }
 
   async function loadChatTools() {
-    if (chatId) storeChatTools(await getChat(chatId));
+    if (chatId) storeChat(await getChat(chatId));
   }
 
   async function changeChatTools(next: string[]) {
@@ -212,9 +361,11 @@ export function ChatPage() {
       setNewChatDisabledTools(next);
       return;
     }
+
     setSavingTools(true);
+
     try {
-      storeChatTools(await updateChatTools(chatId, next));
+      storeChat(await updateChatTools(chatId, next));
     } finally {
       setSavingTools(false);
     }
@@ -222,16 +373,84 @@ export function ChatPage() {
 
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
+
     setChats((current) => current.map((chat) => (chat.id === id ? updatedChat : chat)));
+  }
+
+  async function handleCreateProject(title: string, instructions: string) {
+    const project = await createProject(title, instructions);
+
+    setProjects((current) => [...current, project]);
+
+    return project;
+  }
+
+  async function handleRenameProject(projectId: string, title: string) {
+    const updatedProject = await renameProject(projectId, title);
+
+    setProjects((current) => current.map((project) => (project.id === projectId ? updatedProject : project)));
+  }
+
+  async function handleUpdateProjectInstructions(projectId: string, instructions: string) {
+    const updatedProject = await updateProjectInstructions(projectId, instructions);
+
+    setProjects((current) => current.map((project) => (project.id === projectId ? updatedProject : project)));
+  }
+
+  async function saveProjectInstructions() {
+    if (!activeProject || savingInstructions) return;
+
+    setSavingInstructions(true);
+    setInstructionsError('');
+
+    try {
+      await handleUpdateProjectInstructions(activeProject.id, instructionsDraft.trim());
+
+      setEditingInstructions(false);
+    } catch (reason) {
+      setInstructionsError(reason instanceof Error ? reason.message : 'Unable to save instructions.');
+    } finally {
+      setSavingInstructions(false);
+    }
+  }
+
+  async function handleDeleteProject(projectId: string) {
+    await deleteProject(projectId);
+
+    setProjects((current) => current.filter((project) => project.id !== projectId));
+
+    setChats((current) =>
+      current.map((chat) => (chat.projectId === projectId ? { ...chat, projectId: null } : chat)),
+    );
+  }
+
+  async function handleAssignChatToProject(targetChatId: string, projectId: string | null) {
+    const updatedChat = projectId
+      ? await assignChatToProject(targetChatId, projectId)
+      : await removeChatFromProject(targetChatId);
+
+    storeChat(updatedChat);
+
+    setProjectChats((current) => {
+      if (updatedChat.projectId !== projectId) {
+        return current.filter((chat) => chat.id !== targetChatId);
+      }
+
+      return [updatedChat, ...current.filter((chat) => chat.id !== targetChatId)];
+    });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
     const content = prompt.trim();
+
     if (!content || busy || savingTools) return;
+
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
     let responseChatId = chatId;
+
     abortVoice();
     setPrompt('');
     setError('');
@@ -243,12 +462,25 @@ export function ChatPage() {
       { id: crypto.randomUUID(), role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
+
     try {
-      const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
-      if (!response.body) throw new Error('The server did not start a response stream.');
+      const response = await streamMessage(
+        content,
+        chatId,
+        chatId ? undefined : submittedDisabledTools,
+        !chatId ? projectId : undefined,
+      );
+
+      if (!response.body) {
+        throw new Error('The server did not start a response stream.');
+      }
+
       for await (const streamEvent of readSseStream(response.body)) {
         applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools);
-        if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
+
+        if (streamEvent.type === 'conversation') {
+          responseChatId = streamEvent.conversationId;
+        }
       }
     } catch (reason) {
       const responseIsVisible =
@@ -386,9 +618,17 @@ export function ChatPage() {
 
   function refreshChat(chatId: string) {
     getChat(chatId)
-      .then((updatedChat) =>
-        setChats((current) => current.map((chat) => (chat.id === chatId ? updatedChat : chat))),
-      )
+      .then((updatedChat) => {
+        setChats((current) => current.map((chat) => (chat.id === chatId ? updatedChat : chat)));
+
+        setProjectChats((current) => {
+          if (updatedChat.projectId !== projectId) {
+            return current.filter((chat) => chat.id !== chatId);
+          }
+
+          return [updatedChat, ...current.filter((chat) => chat.id !== chatId)];
+        });
+      })
       .catch(() => {});
   }
 
@@ -408,8 +648,10 @@ export function ChatPage() {
         // for the reply, which can be slow or fail. Use the id the server sent back, and do this
         // even when another chat is selected, so the sidebar always matches the server's order.
         const sentChatId = event.conversationId;
+
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
+
           return sentChat
             ? [
                 { ...sentChat, updatedAt: new Date().toISOString() },
@@ -417,6 +659,7 @@ export function ChatPage() {
               ]
             : current;
         });
+
         refreshChat(sentChatId);
         return;
       }
@@ -430,11 +673,13 @@ export function ChatPage() {
         ...current,
       ]);
       refreshChat(event.conversationId);
+
       if (!responseIsVisible) return;
 
       // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
+
       navigate(`/chats/${event.conversationId}`, { replace: true });
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
@@ -451,6 +696,7 @@ export function ChatPage() {
 
       setActiveTools((current) => {
         const existing = current.filter((tool) => tool.name !== event.name);
+
         return [...existing, { name: event.name, status: event.status }];
       });
     } else if (event.type === 'done') {
@@ -486,7 +732,9 @@ export function ChatPage() {
       if (!responseIsVisible) return;
 
       setError(event.message);
+
       setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+
       setActiveTools([]);
     }
   }
@@ -505,75 +753,249 @@ export function ChatPage() {
         onSignOut={() => void logout()}
         onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar}
+        projects={projects}
+        projectsLoading={projectsLoading}
+        onCreateProject={handleCreateProject}
+        onRenameProject={handleRenameProject}
+        onUpdateProjectInstructions={handleUpdateProjectInstructions}
+        onDeleteProject={handleDeleteProject}
+        onAssignChatToProject={handleAssignChatToProject}
       />
+
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <AppHeader
-          title={title}
-          sidebarCollapsed={sidebarCollapsed}
-          onMenuClick={openSidebar}
-          messages={messages}
-          busy={busy}
-        />
-
-        <section
-          ref={scrollContainerRef}
-          className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
-          onScroll={(event) => {
-            const container = event.currentTarget;
-            const { scrollHeight, scrollTop, clientHeight } = container;
-            const distance = scrollHeight - scrollTop - clientHeight;
-
-            if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
-              isNearBottomRef.current = false;
-            } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
-              isNearBottomRef.current = true;
-            }
-
-            lastScrollTopRef.current = scrollTop;
-          }}
-        >
-          {messagesLoading && chatsStatus !== 'loading' && (
-            <p role="status" className="sr-only">
-              Loading…
-            </p>
-          )}
-          <MessageList
-            messages={messages}
-            loading={messagesLoading}
-            busy={busy}
-            activeTools={activeTools}
-            onSuggestion={applySuggestion}
-            onRegenerate={regenerate}
-          />
-          <div ref={bottom} />
-        </section>
-        <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
-          {error && (
-            <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">
-              {error}
-            </p>
-          )}
-          <div className="mx-auto mb-2 max-w-3xl">
-            <ChatToolsMenu
-              key={chatId ?? 'new'}
-              disabledTools={disabledTools}
-              busy={busy}
-              onLoad={loadChatTools}
-              onChange={changeChatTools}
+        {projectId && !projectComposerOpen ? (
+          <>
+            <AppHeader
+              title={activeProject?.data.title ?? 'Project'}
+              sidebarCollapsed={sidebarCollapsed}
+              onMenuClick={openSidebar}
+              messages={[]}
+              busy={false}
             />
-          </div>
-          <MessageInput
-            value={prompt}
-            busy={busy || savingTools}
-            inputRef={input}
-            voice={voice}
-            onChange={setPrompt}
-            onSubmit={submit}
-          />
-          <p className="mt-3 text-center text-xs text-muted">
-            AI can make mistakes. Check important information.
-          </p>
-        </div>
+
+            <section className="min-h-0 flex-1 overflow-y-auto px-5 py-8 sm:px-10">
+              {projectsLoading ? (
+                <p className="text-sm text-muted">Loading project...</p>
+              ) : !activeProject ? (
+                <p className="text-sm text-muted">Project not found.</p>
+              ) : (
+                <div className="mx-auto max-w-3xl space-y-8">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <h1 className="truncate text-2xl font-semibold text-text">
+                        {activeProject.data.title}
+                      </h1>
+                      <p className="mt-1 text-sm text-muted">Project workspace</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={newChat}
+                      className="shrink-0 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+                    >
+                      New chat
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <h2 className="text-sm font-semibold text-text">Project instructions</h2>
+
+                      {!editingInstructions && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingInstructions(true)}
+                          className="text-sm text-accent hover:underline"
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
+
+                    {editingInstructions ? (
+                      <div className="space-y-3">
+                        <textarea
+                          value={instructionsDraft}
+                          onChange={(event) => setInstructionsDraft(event.target.value)}
+                          maxLength={4000}
+                          rows={6}
+                          placeholder="Add instructions for chats in this project..."
+                          className="w-full resize-y rounded-lg border border-border bg-surface px-3 py-3 text-sm text-text outline-none focus:border-accent"
+                        />
+
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-xs text-muted">
+                            {instructionsDraft.length}/4000 characters
+                          </span>
+
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={savingInstructions}
+                              onClick={() => {
+                                setInstructionsDraft(activeProject.data.instructions ?? '');
+                                setEditingInstructions(false);
+                                setInstructionsError('');
+                              }}
+                              className="rounded-lg border border-border px-3 py-2 text-sm text-text hover:bg-surface disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={savingInstructions || instructionsDraft.length > 4000}
+                              onClick={() => void saveProjectInstructions()}
+                              className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                              {savingInstructions ? 'Saving...' : 'Save instructions'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {instructionsError && (
+                          <p role="alert" className="text-sm text-danger">
+                            {instructionsError}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-border bg-surface px-4 py-3">
+                        {activeProject.data.instructions?.trim() ? (
+                          <p className="whitespace-pre-wrap text-sm text-text">
+                            {activeProject.data.instructions}
+                          </p>
+                        ) : (
+                          <p className="text-sm text-muted">No project instructions added yet.</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <h2 className="text-sm font-semibold text-text">Project chats</h2>
+
+                    {projectChatsError && (
+                      <p role="alert" className="text-sm text-danger">
+                        {projectChatsError}
+                      </p>
+                    )}
+
+                    {projectChatsLoading ? (
+                      <p role="status" className="text-sm text-muted">
+                        Loading project chats...
+                      </p>
+                    ) : projectChats.length === 0 ? (
+                      <p className="text-sm text-muted">No chats in this project yet.</p>
+                    ) : (
+                      <>
+                        <div className="divide-y divide-border rounded-lg border border-border">
+                          {projectChats.map((chat) => (
+                            <Link
+                              key={chat.id}
+                              to={`/chats/${chat.id}`}
+                              className="block px-4 py-3 text-sm text-text hover:bg-surface"
+                            >
+                              {chat.title}
+                            </Link>
+                          ))}
+                        </div>
+
+                        {projectChatsHasMore && (
+                          <div className="flex justify-center">
+                            <button
+                              type="button"
+                              onClick={() => void loadMoreProjectChats()}
+                              disabled={loadingMoreProjectChats}
+                              className="rounded-lg border border-border px-4 py-2 text-sm text-text hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {loadingMoreProjectChats ? 'Loading...' : 'Load more'}
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          </>
+        ) : (
+          <>
+            <AppHeader
+              title={title}
+              sidebarCollapsed={sidebarCollapsed}
+              onMenuClick={openSidebar}
+              messages={messages}
+              busy={busy}
+            />
+
+            <section
+              ref={scrollContainerRef}
+              className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
+              onScroll={(event) => {
+                const container = event.currentTarget;
+                const { scrollHeight, scrollTop, clientHeight } = container;
+                const distance = scrollHeight - scrollTop - clientHeight;
+
+                if (scrollTop < lastScrollTopRef.current && distance > SCROLL_UP_TOLERANCE) {
+                  isNearBottomRef.current = false;
+                } else if (isNearBottom(container, RESUME_AUTOSCROLL_THRESHOLD)) {
+                  isNearBottomRef.current = true;
+                }
+
+                lastScrollTopRef.current = scrollTop;
+              }}
+            >
+              {messagesLoading && chatsStatus !== 'loading' && (
+                <p role="status" className="sr-only">
+                  Loading…
+                </p>
+              )}
+
+              <MessageList
+                messages={messages}
+                loading={messagesLoading}
+                busy={busy}
+                activeTools={activeTools}
+                onSuggestion={applySuggestion}
+              />
+
+              <div ref={bottom} />
+            </section>
+
+            <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
+              {error && (
+                <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">
+                  {error}
+                </p>
+              )}
+
+              <div className="mx-auto mb-2 max-w-3xl">
+                <ChatToolsMenu
+                  key={chatId ?? 'new'}
+                  disabledTools={disabledTools}
+                  busy={busy}
+                  onLoad={loadChatTools}
+                  onChange={changeChatTools}
+                />
+              </div>
+
+              <MessageInput
+                value={prompt}
+                busy={busy || savingTools}
+                inputRef={input}
+                voice={voice}
+                onChange={setPrompt}
+                onSubmit={submit}
+              />
+
+              <p className="mt-3 text-center text-xs text-muted">
+                AI can make mistakes. Check important information.
+              </p>
+            </div>
+          </>
+        )}
       </main>
     </div>
   );

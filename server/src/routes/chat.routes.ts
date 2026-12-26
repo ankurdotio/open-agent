@@ -3,11 +3,13 @@ import type { ChatController } from '../controller/chat.controller.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
+  assignProjectValidators,
   conversationIdValidators,
   conversationToolsValidators,
   renameConversationValidators,
   sendMessageValidators,
 } from '../validators/chat.validators.js';
+import { projectIdValidator, projectPaginationValidator } from '../validators/project.validators.js';
 
 /** Creates the authenticated conversation route group. */
 export function createChatRouter(controller: ChatController): Router {
@@ -21,9 +23,12 @@ export function createChatRouter(controller: ChatController): Router {
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
   router.post('/:conversationId/regenerate', conversationIdValidators, validate, controller.regenerate);
   router.get('/', controller.list);
+  router.get('/project/:projectId', projectIdValidator, projectPaginationValidator, validate, controller.listByProject);
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
   router.patch('/:conversationId/tools', conversationToolsValidators, validate, controller.updateTools);
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
   router.get('/:conversationId', conversationIdValidators, validate, controller.get);
+  router.patch("/:conversationId/project", assignProjectValidators, validate, controller.assignToProject);
+  router.delete("/:conversationId/project", conversationIdValidators, validate, controller.removeFromProject);
   return router;
 }

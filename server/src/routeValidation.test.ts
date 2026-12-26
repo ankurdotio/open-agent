@@ -49,6 +49,9 @@ function chatApp() {
     updateTools: spyHandler(),
     listMessages: spyHandler(),
     get: spyHandler(),
+    assignToProject: spyHandler(),
+    removeFromProject: spyHandler(),
+    listByProject:spyHandler()
   };
   const app = express();
   app.use(express.json());
@@ -178,6 +181,34 @@ describe('chat route validation', () => {
       expect(
         [controller.rename, controller.get, controller.listMessages].flatMap((handler) => handler.received),
       ).toHaveLength(0);
+    },
+  );
+
+  it('rejects an invalid project id before the controller runs', async () => {
+    const { app, controller } = chatApp();
+
+    const response = await request(app)
+      .get('/api/conversation/project/not-an-id')
+      .set('Authorization', bearer);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    expect(response.body.error.details[0].field).toBe('projectId');
+    expect(controller.listByProject.received).toHaveLength(0);
+  });
+
+  it.each(['0', '-1', 'abc', '101', '1.5'])(
+    'rejects invalid project limit %s before the controller runs',
+    async (limit) => {
+      const { app, controller } = chatApp();
+
+      const response = await request(app)
+        .get(`/api/conversation/project/${OBJECT_ID}?limit=${limit}`)
+        .set('Authorization', bearer);
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('VALIDATION_ERROR');
+      expect(controller.listByProject.received).toHaveLength(0);
     },
   );
 
