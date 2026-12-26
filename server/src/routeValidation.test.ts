@@ -44,6 +44,7 @@ function chatApp() {
   const controller = {
     branchMessage: spyHandler(),
     sendMessage: spyHandler(),
+    regenerate: spyHandler(),
     list: spyHandler(),
     rename: spyHandler(),
     updateTools: spyHandler(),
