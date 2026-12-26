@@ -26,6 +26,12 @@ export interface PublicUser {
   email: string;
 }
 
+/** Optional text a user saves to shape every assistant reply. */
+export interface CustomInstructions {
+  about: string;
+  style: string;
+}
+
 export interface TokenPair {
   accessToken: string;
   refreshToken: string;

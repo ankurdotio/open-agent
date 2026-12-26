@@ -244,6 +244,66 @@ describe('authentication API', () => {
     expect(await UserModel.countDocuments({ email: 'unverified@example.com' })).toBe(0);
   });
 
+  it('reads empty custom instructions by default and saves them for the signed-in user only', async () => {
+    // A separate app gets its own auth rate limiter, so these registrations don't affect other tests.
+    const prefsApp = createApp();
+    const register = async (email: string) => {
+      const response = await request(prefsApp).post('/api/auth/register').send({
+        name: 'Student',
+        email,
+        password: 'valid-pass-123',
+      });
+      return `Bearer ${response.body.data.accessToken}`;
+    };
+    const owner = await register('prefs@example.com');
+    const otherUser = await register('other-prefs@example.com');
+
+    const empty = await request(prefsApp).get('/api/auth/me/instructions').set('Authorization', owner);
+    const saved = await request(prefsApp)
+      .put('/api/auth/me/instructions')
+      .set('Authorization', owner)
+      .send({ about: '  I am a student in Pune.  ', style: 'Keep answers short.' });
+    const readBack = await request(prefsApp).get('/api/auth/me/instructions').set('Authorization', owner);
+    const otherUsersInstructions = await request(prefsApp)
+      .get('/api/auth/me/instructions')
+      .set('Authorization', otherUser);
+
+    expect(empty.status).toBe(200);
+    expect(empty.body.data.instructions).toEqual({ about: '', style: '' });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.instructions).toEqual({ about: 'I am a student in Pune.', style: 'Keep answers short.' });
+    expect(readBack.body.data.instructions).toEqual(saved.body.data.instructions);
+    expect(otherUsersInstructions.body.data.instructions).toEqual({ about: '', style: '' });
+  });
+
+  it('validates custom instructions and requires a signed-in user', async () => {
+    const prefsApp = createApp();
+    const registration = await request(prefsApp).post('/api/auth/register').send({
+      name: 'Student',
+      email: 'limits@example.com',
+      password: 'valid-pass-123',
+    });
+    const owner = `Bearer ${registration.body.data.accessToken}`;
+    const save = (body: object) =>
+      request(prefsApp).put('/api/auth/me/instructions').set('Authorization', owner).send(body);
+
+    const atLimit = await save({ about: 'a'.repeat(1500) });
+    const tooLong = await save({ about: '', style: 'a'.repeat(1501) });
+    const notText = await save({ about: 42, style: '' });
+    const afterRejected = await request(prefsApp).get('/api/auth/me/instructions').set('Authorization', owner);
+    const noTokenRead = await request(prefsApp).get('/api/auth/me/instructions');
+    const noTokenSave = await request(prefsApp).put('/api/auth/me/instructions').send({ about: 'Hi', style: '' });
+
+    expect(atLimit.status).toBe(200);
+    expect(atLimit.body.data.instructions).toEqual({ about: 'a'.repeat(1500), style: '' });
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.code).toBe('VALIDATION_ERROR');
+    expect(notText.status).toBe(400);
+    expect(afterRejected.body.data.instructions).toEqual({ about: 'a'.repeat(1500), style: '' });
+    expect(noTokenRead.status).toBe(401);
+    expect(noTokenSave.status).toBe(401);
+  });
+
   it('authenticates /me, rotates refresh tokens, and rejects reuse', async () => {
     const registration = await request(app).post('/api/auth/register').send({
       name: 'Student',

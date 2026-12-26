@@ -8,6 +8,7 @@ import { createGoogleOAuth } from '../middleware/googleOAuth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
   googleCallbackValidators,
+  instructionsValidators,
   loginValidators,
   registerValidators,
 } from '../validators/auth.validators.js';
@@ -20,7 +21,7 @@ export function createAuthRouter(controller: AuthController = authController): R
   // POST /register: body name, email, password. POST /login: body email, password.
   // GET /google: none. GET /google/callback: query code, state (and the state cookie).
   // POST /refresh, POST /logout: the refresh cookie only, checked in the controller so a bad cookie stays a 401.
-  // GET /me: Authorization header only.
+  // GET /me, GET /me/instructions: Authorization header only. PUT /me/instructions: body about, style.
   router.post('/register', rateLimit, registerValidators, validate, controller.register);
   router.post('/login', rateLimit, loginValidators, validate, controller.login);
   const google = createGoogleOAuth();
@@ -36,6 +37,14 @@ export function createAuthRouter(controller: AuthController = authController): R
   router.post('/refresh', controller.refresh);
   router.post('/logout', controller.logout);
   router.get('/me', requireAuth, controller.me);
+  router.get('/me/instructions', requireAuth, controller.getInstructions);
+  router.put(
+    '/me/instructions',
+    requireAuth,
+    instructionsValidators,
+    validate,
+    controller.updateInstructions,
+  );
   router.get('/me/export', requireAuth, exportController.exportMyData);
   return router;
 }

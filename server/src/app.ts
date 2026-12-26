@@ -44,8 +44,10 @@ export function createApp(deps: {
   app.set('trust proxy', deps.trustedProxies ?? config.trustedProxies);
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
   const defaultAgent = lazy(() => buildReplyAgent());
-  const getAgent = (disabledTools: readonly string[]) =>
-    disabledTools.length ? buildReplyAgent(undefined, disabledTools) : defaultAgent();
+  // Chats with disabled tools or users with saved preferences get an agent built for this request,
+  // so settings and prompts never leak across chats or users.
+  const getAgent = (disabledTools: readonly string[], extraPrompt = '') =>
+    disabledTools.length || extraPrompt ? buildReplyAgent(undefined, disabledTools, extraPrompt) : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());

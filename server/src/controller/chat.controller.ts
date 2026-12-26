@@ -4,7 +4,10 @@ import { chatDAO } from '../DAO/chat.dao.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
 import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
+import { userDAO } from '../DAO/user.dao.js';
+import type { UserDAO } from '../DAO/user.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
+import { buildUserPreferencesPrompt } from '../agent/agent.js';
 import type { buildAgent } from '../agent/agent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
@@ -14,7 +17,7 @@ import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
 
 type Agent = ReturnType<typeof buildAgent>;
-type AgentGetter = (disabledTools: readonly string[]) => Agent;
+type AgentGetter = (disabledTools: readonly string[], extraPrompt?: string) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
@@ -36,6 +39,7 @@ export class ChatController {
     private readonly getTitleAgent: TitleAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
+    private readonly users: UserDAO = userDAO,
   ) {}
 
   /** Lists the signed-in user's recent conversations. */
@@ -97,9 +101,10 @@ export class ChatController {
 
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
+    const instructions = await this.users.findInstructions(userId);
 
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
-    const agent = this.getAgent(disabledTools);
+    const agent = this.getAgent(disabledTools, buildUserPreferencesPrompt(instructions));
     const chat = existing ?? (await this.chats.create(userId, disabledTools));
     const chatId = chat._id.toString();
 
@@ -235,7 +240,8 @@ export class ChatController {
       }
 
       const [userMessage, assistantMessage] = latestPair;
-      const agent = this.getAgent(chat.disabledTools);
+      const instructions = await this.users.findInstructions(userId);
+      const agent = this.getAgent(chat.disabledTools, buildUserPreferencesPrompt(instructions));
 
       // Keep the latest user prompt in history, but exclude its old assistant answer.
       const history = recentMessages.slice(0, -1).map((message) => ({

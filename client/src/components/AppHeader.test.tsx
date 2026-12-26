@@ -82,6 +82,24 @@ describe('AppHeader export', () => {
     expect(click).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:chat-export');
   });
+
+  it('opens the custom instructions dialog from the header', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      success: true,
+      message: 'Loaded',
+      data: { instructions: { about: '', style: '' } },
+    })));
+
+    render(
+      <ThemeProvider>
+        <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} />
+      </ThemeProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Custom instructions' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Custom instructions' })).toBeInTheDocument();
+  });
 });
 
 describe('AppHeader account data export', () => {

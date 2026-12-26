@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AIMessage } from '@langchain/core/messages';
+import { AIMessage, SystemMessage } from '@langchain/core/messages';
+import type { BaseMessage } from '@langchain/core/messages';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { buildAgent } from './agent/agent.js';
+import { BASE_SYSTEM_PROMPT, buildAgent } from './agent/agent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { createApp } from './app.js';
 import { ChatModel } from './models/chat.model.js';
@@ -167,6 +168,43 @@ describe('conversation API', () => {
         }),
       ]),
     );
+  });
+
+  it("adds each user's saved preferences to the prompt the model receives, and nothing when empty", async () => {
+    const replyModel = new ScriptedModel([new AIMessage('Short answer.'), new AIMessage('Plain answer.')]);
+    const replySpy = vi.spyOn(replyModel, '_generate');
+    const app = createApp({
+      // Pass the per-request extra prompt through, like the real buildAgent does.
+      buildAgent: (_model, disabledTools, extraPrompt) => buildAgent(replyModel, disabledTools, extraPrompt),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('A title'), new AIMessage('Another')])),
+    });
+    const withPreferences = await register(app, 'prefs-chat@example.com');
+    const withoutPreferences = await register(app, 'plain-chat@example.com');
+    await request(app)
+      .put('/api/auth/me/instructions')
+      .set('Authorization', `Bearer ${withPreferences}`)
+      .send({ about: 'I am a student in Pune.', style: 'Keep answers short.' })
+      .expect(200);
+
+    await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${withPreferences}`)
+      .send({ content: 'Explain Docker.' })
+      .expect(200);
+    await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${withoutPreferences}`)
+      .send({ content: 'Explain Docker.' })
+      .expect(200);
+
+    const systemPrompt = (call: number) =>
+      (replySpy.mock.calls[call][0] as BaseMessage[]).find((message) => SystemMessage.isInstance(message))?.text ?? '';
+    expect(systemPrompt(0).startsWith(BASE_SYSTEM_PROMPT)).toBe(true);
+    expect(systemPrompt(0)).toContain('provided by the user, not by the system');
+    expect(systemPrompt(0)).toContain('I am a student in Pune.');
+    expect(systemPrompt(0)).toContain('Keep answers short.');
+    // The second user saved nothing, so they get only the base prompt and never the first user's preferences.
+    expect(systemPrompt(1)).toBe(BASE_SYSTEM_PROMPT);
   });
 
   it('generates a title from the first user message after a successful retry', async () => {

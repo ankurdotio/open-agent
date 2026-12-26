@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
+import { SettingsDialog } from './SettingsDialog.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import type { Message } from '../api/chats.ts';
 import { chatToMarkdown, chatTitleToFilename } from '../utils/chatMarkdown.ts';
@@ -15,6 +16,7 @@ type Props = {
 };
 
 export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false }: Props) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
@@ -70,7 +72,11 @@ export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [],
       >
         <Icon name="download" />
       </IconButton>
+      <IconButton label="Custom instructions" onClick={() => setSettingsOpen(true)}>
+        <Icon name="settings" />
+      </IconButton>
       <ThemeToggle />
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </header>
   );
 }

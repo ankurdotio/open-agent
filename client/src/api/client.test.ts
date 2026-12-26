@@ -40,6 +40,33 @@ describe('API client refresh handling', () => {
     expect(retryHeaders.get('Authorization')).toBe('Bearer fresh');
   });
 
+  it('refreshes and retries signed-in profile requests under /auth/me/', async () => {
+    const saved = { instructions: { about: 'I study CS.', style: '' } };
+    setAccessToken('expired');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(failure(401))
+      .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+      .mockResolvedValueOnce(success(saved));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(request('/auth/me/instructions')).resolves.toEqual(saved);
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+      '/api/auth/me/instructions',
+      '/api/auth/refresh',
+      '/api/auth/me/instructions',
+    ]);
+    const retryHeaders = fetchMock.mock.calls[2]?.[1]?.headers as Headers;
+    expect(retryHeaders.get('Authorization')).toBe('Bearer fresh');
+  });
+
+  it('does not refresh after a failed login', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(failure(401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(request('/auth/login', { method: 'POST' })).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('shares one refresh request between parallel 401 responses', async () => {
     let resolveRefresh!: (response: Response) => void;
     let chatCalls = 0;

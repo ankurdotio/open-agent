@@ -32,6 +32,8 @@ function authApp() {
     refresh: spyHandler(),
     logout: spyHandler(),
     me: spyHandler(),
+    getInstructions: spyHandler(),
+    updateInstructions: spyHandler(),
   };
   const app = express();
   app.use(express.json());
@@ -116,6 +118,44 @@ describe('auth route validation', () => {
     expect(controller.register.received).toEqual([
       { name: 'Student', email: 'student@example.com', password: 'valid-pass-123' },
     ]);
+  });
+});
+
+describe('custom instructions route validation', () => {
+  it.each([
+    ['about is too long', { about: 'a'.repeat(1501), style: '' }],
+    ['style is too long', { about: '', style: 'a'.repeat(1501) }],
+    ['about is not text', { about: 42, style: '' }],
+    ['style is an object', { about: '', style: { tone: 'short' } }],
+  ])('rejects when %s before the controller runs', async (_case, body) => {
+    const { app, controller } = authApp();
+    const response = await request(app).put('/api/auth/me/instructions').set('Authorization', bearer).send(body);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    expect(controller.updateInstructions.received).toHaveLength(0);
+  });
+
+  it('passes only trimmed about and style to the controller, filling a missing field with empty text', async () => {
+    const { app, controller } = authApp();
+    await request(app)
+      .put('/api/auth/me/instructions')
+      .set('Authorization', bearer)
+      .send({ about: '  I study CS.  ', userId: 'someone-else' })
+      .expect(200);
+
+    expect(controller.updateInstructions.received).toEqual([{ about: 'I study CS.', style: '' }]);
+  });
+
+  it('requires authentication to read or save instructions', async () => {
+    const { app, controller } = authApp();
+    const read = await request(app).get('/api/auth/me/instructions');
+    const save = await request(app).put('/api/auth/me/instructions').send({ about: 'Hi', style: '' });
+
+    expect(read.status).toBe(401);
+    expect(save.status).toBe(401);
+    expect(controller.getInstructions.received).toHaveLength(0);
+    expect(controller.updateInstructions.received).toHaveLength(0);
   });
 });
 

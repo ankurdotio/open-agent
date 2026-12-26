@@ -1,5 +1,5 @@
 import { UserModel } from '../models/user.model.js';
-import type { User } from '../types/user.js';
+import type { CustomInstructions, User } from '../types/user.js';
 
 interface FindOptions {
   includePassword?: boolean;
@@ -53,6 +53,24 @@ export class UserDAO {
   /** Replaces the persisted refresh-token hash. */
   async updateRefreshToken(id: string, hash: string): Promise<void> {
     await UserModel.updateOne({ _id: id }, { $set: { refreshTokenHash: hash } }).exec();
+  }
+
+  /** Reads an account's custom instructions, or empty fields when none are saved. */
+  async findInstructions(id: string): Promise<CustomInstructions | null> {
+    const user = await UserModel.findById(id).select('instructions').lean().exec();
+    if (!user) return null;
+    return { about: user.instructions?.about ?? '', style: user.instructions?.style ?? '' };
+  }
+
+  /** Replaces an account's custom instructions and returns the saved values. */
+  async updateInstructions(id: string, instructions: CustomInstructions): Promise<CustomInstructions | null> {
+    const user = await UserModel.findByIdAndUpdate(
+      id,
+      { $set: { instructions } },
+      { new: true, runValidators: true },
+    ).select('instructions').lean().exec();
+    if (!user) return null;
+    return { about: user.instructions?.about ?? '', style: user.instructions?.style ?? '' };
   }
 
   /** Invalidates an account's persisted refresh token. */
