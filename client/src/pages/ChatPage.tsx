@@ -10,6 +10,10 @@ import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
+import useOnlineStatus from '../hooks/useOnlineStatus.ts';
+import OfflineBanner from '../components/OfflineBanner.tsx';
+
+
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
@@ -24,6 +28,8 @@ export function isNearBottom(
 }
 
 export function ChatPage() {
+
+  const online = useOnlineStatus();
   const { chatId } = useParams();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -182,9 +188,10 @@ export function ChatPage() {
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
+
     event.preventDefault();
     const content = prompt.trim();
-    if (!content || busy || savingTools) return;
+    if (!content || busy || savingTools || !online) return;
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
     let responseChatId = chatId;
@@ -195,8 +202,8 @@ export function ChatPage() {
     setBusy(true);
     resetAutoScroll();
     setMessages((current) => [...current,
-      { id: crypto.randomUUID(), role: 'user', content },
-      { id: 'assistant-pending', role: 'assistant', content: '' },
+    { id: crypto.randomUUID(), role: 'user', content },
+    { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
       const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools);
@@ -235,7 +242,7 @@ export function ChatPage() {
   function refreshChat(chatId: string) {
     getChat(chatId)
       .then((updatedChat) => setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat)))
-      .catch(() => {});
+      .catch(() => { });
   }
 
   function applyEvent(event: StreamEvent, submittedChatId?: string, responseChatId?: string, initialTools: string[] = []) {
@@ -310,8 +317,11 @@ export function ChatPage() {
       <ChatSidebar chats={chats} status={chatsStatus} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
         onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar} />
+
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
+        {!online && <OfflineBanner />}
+
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -337,7 +347,7 @@ export function ChatPage() {
             <ChatToolsMenu key={chatId ?? 'new'} disabledTools={disabledTools} busy={busy}
               onLoad={loadChatTools} onChange={changeChatTools} />
           </div>
-          <MessageInput value={prompt} busy={busy || savingTools} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
+          <MessageInput value={prompt} busy={busy || savingTools || !online} inputRef={input} voice={voice} onChange={setPrompt} onSubmit={submit} />
           <p className="mt-3 text-center text-xs text-muted">AI can make mistakes. Check important information.</p>
         </div>
       </main>
