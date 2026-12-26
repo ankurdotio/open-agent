@@ -13,6 +13,10 @@ import {
   assignChatToProject,
   removeChatFromProject,
   listProjectChats,
+  streamRegenerate,
+  updateChatTools,
+  type Chat,
+  type Message,
 } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
@@ -30,11 +34,32 @@ import {
   updateProjectInstructions,
   type Project,
 } from '../api/projects.ts';
+import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
 const SCROLL_UP_TOLERANCE = 4;
 const RESUME_AUTOSCROLL_THRESHOLD = 24;
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'quietchat:sidebar-collapsed';
+const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+
+function readSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveSidebarCollapsed(value: boolean) {
+  if (!window.matchMedia(DESKTOP_MEDIA_QUERY).matches) return;
+
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(value));
+  } catch {
+    // Storage may be unavailable, but collapsing the sidebar should still work.
+  }
+}
 
 export function isNearBottom(
   element: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>,
@@ -56,7 +81,7 @@ export function ChatPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
@@ -90,6 +115,8 @@ export function ChatPage() {
   const input = useRef<HTMLTextAreaElement>(null);
   const startedChatId = useRef<string | null>(null);
   const currentChatId = useRef(chatId);
+  const regenerationId = useRef(0);
+  const regenerationInProgress = useRef(false);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
 
@@ -225,6 +252,14 @@ export function ChatPage() {
 
   useEffect(() => {
     let ignore = false;
+    regenerationId.current += 1;
+
+    if (regenerationInProgress.current) {
+      regenerationInProgress.current = false;
+      setBusy(false);
+    }
+
+    setActiveTools([]);
     abortVoice();
     setError('');
 
@@ -294,8 +329,9 @@ export function ChatPage() {
       document.title = 'QuietChat';
     };
   }, [activeTitle]);
-
-  // The server creates a conversation with the first message.
+    const markResponseDone = useBackgroundDoneTitle(activeTitle);
+    
+  // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
     abortVoice();
     setError('');
@@ -311,7 +347,7 @@ export function ChatPage() {
       const existing = current.find((item) => item.id === chat.id);
 
       return existing
-        ? current.map((item) => (item.id === chat.id ? { ...item, ...chat } : item))
+        ? current.map((item) => (item.id === chat.id ? { ...item, disabledTools: chat.disabledTools } : item))
         : [chat, ...current];
     });
   }
@@ -421,7 +457,6 @@ export function ChatPage() {
     setActiveTools([]);
     setBusy(true);
     resetAutoScroll();
-
     setMessages((current) => [
       ...current,
       { id: crypto.randomUUID(), role: 'user', content },
@@ -456,7 +491,6 @@ export function ChatPage() {
         setError(
           reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.',
         );
-
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
     } finally {
@@ -464,14 +498,117 @@ export function ChatPage() {
     }
   }
 
+  async function regenerate(messageId: string) {
+    if (!chatId || busy) return;
+
+    const messageIndex = messages.findIndex((message) => message.id === messageId);
+    const targetMessage = messages[messageIndex];
+
+    if (
+      !targetMessage ||
+      targetMessage.role !== 'assistant' ||
+      messageIndex !== messages.length - 1 ||
+      messages[messageIndex - 1]?.role !== 'user'
+    ) {
+      return;
+    }
+
+    const temporaryId = 'assistant-regenerating';
+    const requestId = ++regenerationId.current;
+    regenerationInProgress.current = true;
+
+    setError('');
+    setActiveTools([]);
+    setBusy(true);
+    setMessages((current) => [...current, { id: temporaryId, role: 'assistant', content: '' }]);
+
+    let completed = false;
+
+    try {
+      const response = await streamRegenerate(chatId);
+
+      if (requestId !== regenerationId.current) return;
+
+      if (!response.body) {
+        throw new Error('The server did not start a response stream.');
+      }
+
+      for await (const event of readSseStream(response.body)) {
+        if (requestId !== regenerationId.current) break;
+        if (event.type === 'token') {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === temporaryId ? { ...message, content: message.content + event.text } : message,
+            ),
+          );
+        } else if (event.type === 'tool') {
+          setActiveTools((current) => {
+            const existing = current.filter((tool) => tool.name !== event.name);
+            return [...existing, { name: event.name, status: event.status }];
+          });
+        } else if (event.type === 'done') {
+          completed = true;
+
+          setMessages((current) =>
+            current
+              .filter((message) => message.id !== temporaryId)
+              .map((message) =>
+                message.id === messageId
+                  ? {
+                      ...message,
+                      id: event.messageId,
+                      content: event.text,
+                      toolsUsed: event.toolsUsed,
+                      usage: event.usage,
+                    }
+                  : message,
+              ),
+          );
+
+          setActiveTools([]);
+          break;
+        } else if (event.type === 'error') {
+          completed = true;
+          setError(event.message);
+          setMessages((current) => current.filter((message) => message.id !== temporaryId));
+          setActiveTools([]);
+          break;
+        }
+      }
+
+      if (!completed) {
+        throw new Error('The response stream ended before regeneration completed.');
+      }
+    } catch (reason) {
+      if (requestId === regenerationId.current) {
+        setError(
+          reason instanceof ApiError
+            ? reason.message
+            : 'The assistant could not regenerate its answer. Please try again.',
+        );
+
+        setMessages((current) => current.filter((message) => message.id !== temporaryId));
+
+        setActiveTools([]);
+      }
+    } finally {
+      if (requestId === regenerationId.current) {
+        regenerationInProgress.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
   function openSidebar() {
     setSidebarOpen(true);
     setSidebarCollapsed(false);
+    saveSidebarCollapsed(false);
   }
 
   function collapseSidebar() {
     setSidebarOpen(false);
     setSidebarCollapsed(true);
+    saveSidebarCollapsed(true);
   }
 
   function applySuggestion(text: string) {
@@ -507,6 +644,9 @@ export function ChatPage() {
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
+        // The server has saved the message, so move this chat to the top instead of waiting
+        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
+        // even when another chat is selected, so the sidebar always matches the server's order.
         const sentChatId = event.conversationId;
 
         setChats((current) => {
@@ -523,7 +663,6 @@ export function ChatPage() {
         refreshChat(sentChatId);
         return;
       }
-
       setChats((current) => [
         {
           id: event.conversationId,
@@ -533,11 +672,11 @@ export function ChatPage() {
         },
         ...current,
       ]);
-
       refreshChat(event.conversationId);
 
       if (!responseIsVisible) return;
 
+      // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
 
@@ -561,6 +700,7 @@ export function ChatPage() {
         return [...existing, { name: event.name, status: event.status }];
       });
     } else if (event.type === 'done') {
+      markResponseDone();
       if (!responseIsVisible) return;
 
       setMessages((current) => {

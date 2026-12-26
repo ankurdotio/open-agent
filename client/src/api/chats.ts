@@ -96,4 +96,7 @@ export async function removeChatFromProject(chatId: string): Promise<Chat> {
   return (await request<{ conversation: Chat }>(`/conversation/${chatId}/project`, {
     method: 'DELETE',
   })).conversation;
+/** Streams a replacement for the latest assistant answer in a conversation. */
+export function streamRegenerate(chatId: string): Promise<Response> {
+  return requestStream(`/conversation/${chatId}/regenerate`, { method: 'POST' });
 }

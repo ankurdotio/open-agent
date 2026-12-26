@@ -49,12 +49,8 @@ const paths = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
-  search: (
-    <>
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="m20 20-4.4-4.4" />
-    </>
-  ),
+  refresh: <path d="M20 7v5h-5M4 17v-5h5m11-5a8 8 0 0 0-14.5 2M4 17a8 8 0 0 0 14.5-2" />,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.4-4.4" /></>,
   square: <rect x="7" y="7" width="10" height="10" rx="2" />,
   sun: (
     <>

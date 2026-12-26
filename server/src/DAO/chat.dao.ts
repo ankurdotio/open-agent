@@ -174,6 +174,12 @@ export class ChatDAO {
   }
 
 
+    /** Lists a bounded batch of a user's chats in creation order using an _id. */
+  async listBatchByUser(userId: string, limit: number, afterId?: string) {
+    const filter = afterId ? { userId, _id: { $gt: afterId } } : { userId };
+    return ChatModel.find(filter).sort({ _id: 1 }).limit(limit).exec();
+  }
+
 }
 
 /** Shared chat persistence adapter. */
