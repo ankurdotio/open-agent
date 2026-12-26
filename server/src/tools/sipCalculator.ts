@@ -44,7 +44,7 @@ function calculateSip(
 
   return (
     monthlyAmount *
-    ((Math.pow(1 + monthlyRate, totalMonths) - 1) / monthlyRate) *
+    (Math.expm1(totalMonths * Math.log1p(monthlyRate)) / monthlyRate) *
     (1 + monthlyRate)
   );
 }

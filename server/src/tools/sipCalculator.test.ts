@@ -25,6 +25,18 @@ describe('sip_calculator tool', () => {
     expect(result).toContain('₹0.00');
   });
 
+  it('handles an extremely small positive return rate', async () => {
+    const result = await sipCalculator.invoke({
+      monthlyAmount: 5000,
+      annualReturnPercent: 1e-14,
+      years: 10,
+    });
+
+    expect(result).toContain('₹6,00,000.00');
+    expect(result).not.toContain('NaN');
+    expect(result).not.toContain('Infinity');
+  });
+
   it('rejects inputs outside the accepted ranges', async () => {
     await expect(
       sipCalculator.invoke({
