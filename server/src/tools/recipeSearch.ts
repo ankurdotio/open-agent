@@ -41,10 +41,17 @@ export default tool(
         throw new Error(`TheMealDB request failed with status ${response.status}.`);
       }
 
-      data = await response.json();
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error('TheMealDB returned invalid JSON.');
+      }
     } catch (error) {
       if (error instanceof Error && error.name === 'TimeoutError') {
         throw new Error('TheMealDB request timed out after 10 seconds.');
+      }
+      if (error instanceof TypeError) {
+        throw new Error('TheMealDB request failed due to a network error.');
       }
       throw error;
     }

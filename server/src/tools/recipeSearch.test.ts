@@ -143,6 +143,22 @@ describe('recipe_search tool', () => {
     );
   });
 
+  it('throws a clear error when the response is not valid JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('not json', { status: 200 })));
+
+    await expect(recipeSearch.invoke({ dish: 'Arrabiata' })).rejects.toThrow(
+      'TheMealDB returned invalid JSON.',
+    );
+  });
+
+  it('throws a clear error when the network request fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+
+    await expect(recipeSearch.invoke({ dish: 'Arrabiata' })).rejects.toThrow(
+      'TheMealDB request failed due to a network error.',
+    );
+  });
+
   it('throws a clear error when the request times out', async () => {
     const timeoutError = new DOMException('Timed out', 'TimeoutError');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(timeoutError));
