@@ -1,6 +1,11 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
 
+/** Rounds to 2 decimals, first removing floating-point noise such as 999.4999999999999. */
+function roundToTwo(value: number) {
+  return Math.round(Number((value * 100).toPrecision(12))) / 100;
+}
+
 /** Works out a credit-weighted grade average from course or semester grade points. */
 export default tool(
   ({ courses, scale }) => {
@@ -17,9 +22,8 @@ export default tool(
       totalPoints += credits * gradePoint;
     }
 
-    const average = totalPoints / totalCredits;
-    const roundedAverage = Math.round((average + Number.EPSILON) * 100) / 100;
-    const roundedCredits = Math.round(totalCredits * 100) / 100;
+    const roundedAverage = roundToTwo(totalPoints / totalCredits);
+    const roundedCredits = roundToTwo(totalCredits);
 
     return `CGPA ${roundedAverage.toFixed(2)} on a ${scale}-point scale, total credits ${roundedCredits}.`;
   },

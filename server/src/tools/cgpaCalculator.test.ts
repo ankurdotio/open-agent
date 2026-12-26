@@ -50,4 +50,23 @@ describe('cgpa_calculator tool', () => {
   it('rejects an empty list', async () => {
     await expect(cgpaCalculator.invoke({ courses: [] })).rejects.toThrow();
   });
-});
+
+  it('rounds a half-way average up', async () => {
+    const result = await cgpaCalculator.invoke({
+      courses: [
+        { credits: 1, gradePoint: 9.99 },
+        { credits: 1, gradePoint: 10 },
+      ],
+    });
+
+    expect(result).toBe('CGPA 10.00 on a 10-point scale, total credits 2.');
+  });
+
+  it('rounds half-way total credits up', async () => {
+    const result = await cgpaCalculator.invoke({
+      courses: [{ credits: 1.005, gradePoint: 8 }],
+    });
+
+    expect(result).toBe('CGPA 8.00 on a 10-point scale, total credits 1.01.');
+  });
+}); 
