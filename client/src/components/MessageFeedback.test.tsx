@@ -8,6 +8,7 @@ import { MessageFeedback } from './MessageFeedback.tsx';
 vi.mock('../api/chats.ts', () => ({ rateMessage: vi.fn() }));
 
 const rateMessageMock = vi.mocked(rateMessage);
+const scrollIntoView = vi.fn();
 const answer: Message = { id: 'answer-1', role: 'assistant', content: 'Hello!' };
 
 /** Renders the feedback buttons inside a chat page URL, which is where the chat id comes from. */
@@ -24,6 +25,9 @@ function renderFeedback(message: Message = answer) {
 describe('MessageFeedback', () => {
   beforeEach(() => {
     rateMessageMock.mockReset();
+    scrollIntoView.mockReset();
+    // jsdom has no layout, so it does not provide scrollIntoView.
+    Element.prototype.scrollIntoView = scrollIntoView;
     // The fake server returns the rating it was sent, like the real API does.
     rateMessageMock.mockImplementation(async (_chatId, _messageId, rating, reason) =>
       ({ ...answer, rating, ratingReason: reason }));
@@ -49,6 +53,10 @@ describe('MessageFeedback', () => {
 
     await user.click(screen.getByRole('button', { name: 'Bad answer' }));
     expect(rateMessageMock).toHaveBeenLastCalledWith('chat-1', 'answer-1', 'down', undefined);
+    // The box can open below the visible chat, so it takes focus and the whole form scrolls into view.
+    const reasonBox = screen.getByLabelText('What went wrong? (optional)');
+    expect(reasonBox).toHaveFocus();
+    expect(scrollIntoView.mock.contexts).toEqual([reasonBox.closest('form')]);
     // Send stays disabled until a reason is typed; spaces alone don't count.
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     await user.type(screen.getByLabelText('What went wrong? (optional)'), '   ');
@@ -61,6 +69,7 @@ describe('MessageFeedback', () => {
     expect(rateMessageMock).toHaveBeenLastCalledWith('chat-1', 'answer-1', 'down', 'It was wrong');
     expect(screen.queryByLabelText('What went wrong? (optional)')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveFocus();
   });
 
   it('closes the reason box without sending when Skip is pressed', async () => {
@@ -72,6 +81,7 @@ describe('MessageFeedback', () => {
 
     expect(rateMessageMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByLabelText('What went wrong? (optional)')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveFocus();
   });
 
   it('shows a rating that was saved before the page was reloaded', () => {

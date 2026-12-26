@@ -1,4 +1,4 @@
-import { useId, useState, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { rateMessage, type Message, type MessageRating } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
@@ -21,6 +21,30 @@ export function MessageFeedback({ message }: { message: Message }) {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const formRef = useRef<HTMLFormElement>(null);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const thumbsDownRef = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+
+  // A regenerated answer arrives as a new message object with the same id, so start its feedback again.
+  useEffect(() => {
+    setRating(message.rating ?? null);
+    setAskReason(false);
+  }, [message]);
+
+  // The box can open below the visible chat, so scroll all of it (with its buttons) into view and focus it.
+  useEffect(() => {
+    if (!askReason) return;
+    reasonRef.current?.focus({ preventScroll: true });
+    formRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [askReason]);
+
+  // After Send or Skip removes the box, give focus back to the button that opened it.
+  useEffect(() => {
+    if (askReason || saving || !returnFocus.current) return;
+    returnFocus.current = false;
+    thumbsDownRef.current?.focus();
+  }, [askReason, saving]);
 
   // Without a chat id there is nowhere to save the rating.
   if (!chatId) return null;
@@ -50,9 +74,14 @@ export function MessageFeedback({ message }: { message: Message }) {
     }
   };
 
+  const closeReason = () => {
+    returnFocus.current = true;
+    setAskReason(false);
+  };
+
   const sendReason = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (await save('down', reason.trim())) setAskReason(false);
+    if (await save('down', reason.trim())) closeReason();
   };
 
   return (
@@ -62,24 +91,25 @@ export function MessageFeedback({ message }: { message: Message }) {
           onClick={() => void choose('up')} className={thumbClassName}>
           <Icon name="thumbs-up" className={iconClassName(rating === 'up')} />
         </IconButton>
-        <IconButton label="Bad answer" aria-pressed={rating === 'down'} disabled={saving}
+        <IconButton ref={thumbsDownRef} label="Bad answer" aria-pressed={rating === 'down'} disabled={saving}
           onClick={() => void choose('down')} className={thumbClassName}>
           <Icon name="thumbs-down" className={iconClassName(rating === 'down')} />
         </IconButton>
       </div>
       {askReason && (
         // order-last keeps the reason box on its own line below the buttons.
-        <form onSubmit={(event) => void sendReason(event)} className="order-last flex w-full flex-col gap-2">
+        <form ref={formRef} onSubmit={(event) => void sendReason(event)}
+          className="order-last flex w-full scroll-mb-4 flex-col gap-2">
           <label htmlFor={reasonId} className="text-sm text-muted">What went wrong? (optional)</label>
-          <textarea id={reasonId} value={reason} onChange={(event) => setReason(event.target.value)}
+          <textarea ref={reasonRef} id={reasonId} value={reason} onChange={(event) => setReason(event.target.value)}
             maxLength={500} rows={2} className="w-full resize-none rounded-card bg-field px-4 py-3 text-sm" />
           <div className="flex gap-2">
             <button type="submit" disabled={saving || !reason.trim()}
               className="rounded-full bg-accent px-4 py-2 text-sm text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40">
               Send
             </button>
-            <button type="button" onClick={() => setAskReason(false)}
-              className="rounded-full px-4 py-2 text-sm text-muted transition-colors hover:bg-hover hover:text-text">
+            <button type="button" disabled={saving} onClick={closeReason}
+              className="rounded-full px-4 py-2 text-sm text-muted transition-colors hover:bg-hover hover:text-text disabled:opacity-40">
               Skip
             </button>
           </div>

@@ -1,6 +1,7 @@
 
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
@@ -159,5 +160,34 @@ describe('MessageList Markdown rendering', () => {
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
+  });
+});
+
+describe('MessageList feedback', () => {
+  it('shows feedback buttons only under finished answers', () => {
+    render(
+      <MemoryRouter initialEntries={['/chats/chat-1']}>
+        <Routes>
+          <Route
+            path="/chats/:chatId"
+            element={
+              <MessageList
+                messages={[
+                  userMessage('Hi'),
+                  assistantMessage('Hello!'),
+                  { id: 'assistant-pending', role: 'assistant', content: 'Still wri' },
+                ]}
+                busy
+                activeTools={[]}
+                onSuggestion={vi.fn()}
+                onRegenerate={vi.fn()}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByRole('button', { name: 'Good answer' })).toHaveLength(1);
   });
 });
