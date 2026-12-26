@@ -6,6 +6,16 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
+import {
+  checkpointOf,
+  fitHistoryToTokenBudget,
+  MAX_CONCURRENT_SUMMARIES,
+  PROMPT_MESSAGE_LIMIT,
+  PROMPT_TOKEN_BUDGET,
+  refreshChatSummary,
+  withSummaryContext,
+} from '../agent/summaryAgent.js';
+import type { SummaryAgent } from '../agent/summaryAgent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
@@ -16,6 +26,7 @@ import { startSsePing, writeSseEvent } from '../utils/sse.js';
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[]) => Agent;
 type TitleAgentGetter = () => TitleAgent;
+type SummaryAgentGetter = () => SummaryAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
 
@@ -34,9 +45,14 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
+    private readonly getSummaryAgent: SummaryAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
+    private readonly maxConcurrentSummaries = MAX_CONCURRENT_SUMMARIES,
   ) {}
+
+  /** Global count of summary jobs currently running on this server instance. */
+  private activeSummaries = 0;
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -123,12 +139,29 @@ export class ChatController {
       // Update chat activity as soon as the user's message is saved.
       await this.chats.touch(chatId);
 
-      const recentMessages = await this.messages.findRecentForChat(chatId, 20);
+      // Load up to PROMPT_MESSAGE_LIMIT newest unsummarized messages and enforce PROMPT_TOKEN_BUDGET.
+      // If the backlog exceeds either bound, disclose the omitted count explicitly in the prompt.
+      const checkpoint = checkpointOf(chat);
+      const recentMessages = await this.messages.findRecentForChat(
+        chatId,
+        PROMPT_MESSAGE_LIMIT,
+        checkpoint,
+      );
+      const omittedByLimit =
+        recentMessages.length === PROMPT_MESSAGE_LIMIT
+          ? Math.max(0, (await this.messages.countAfter(chatId, checkpoint)) - recentMessages.length)
+          : 0;
+      const budgeted = fitHistoryToTokenBudget(
+        recentMessages.map((message) => ({
+          role: message.role,
+          content: message.content,
+        })),
+        PROMPT_TOKEN_BUDGET,
+      );
 
-      const history = recentMessages.map((message) => ({
-        role: message.role,
-        content: message.content,
-      }));
+      const history = withSummaryContext(budgeted.messages, chat.summary, {
+        omittedCount: omittedByLimit + budgeted.omittedCount,
+      });
 
       res.status(200).set({
         'Content-Type': 'text/event-stream',
@@ -171,6 +204,7 @@ export class ChatController {
               toolsUsed: event.toolsUsed,
               ...(event.usage ? { usage: event.usage } : {}),
             });
+            this.startSummaryUpdate(chatId, userId);
             break;
           }
 
@@ -330,6 +364,31 @@ export class ChatController {
       activeGenerationChats.delete(conversationId);
     }
   };
+
+  /**
+   * Starts a summary update in the background after the reply is saved; the reply never waits for it.
+   * Global concurrency is bounded per process, and cross-instance deduplication uses a durable MongoDB lease.
+   */
+  private startSummaryUpdate(chatId: string, userId: string): void {
+    if (this.activeSummaries >= this.maxConcurrentSummaries) return;
+    this.activeSummaries += 1;
+    void (async () => {
+      try {
+        await refreshChatSummary({
+          chats: this.chats,
+          messages: this.messages,
+          agent: this.getSummaryAgent(),
+          chatId,
+          userId,
+        });
+      } catch {
+        // Building the agent can fail (for example without an API key); the previous summary stays.
+        console.error('Chat summary update failed; keeping the previous summary.');
+      } finally {
+        this.activeSummaries -= 1;
+      }
+    })();
+  }
 
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
