@@ -124,6 +124,7 @@ module.exports = async function run({ github, context, core, config, now = Date.
         owner, repo, issue_number: pull.number,
         body: `New commits were pushed. @${current.login}, please take another look when you can, within ${settings.reviewHours} hours.\n\n${marker({ login: current.login, time: new Date(now).toISOString(), round: current.round, sha: pull.head.sha, refresh: true })}`,
       });
+      lastAssigned[current.login] = now;
       continue;
     }
     if (assignments.filter((item) => !item.refresh).length >= settings.maxRounds) continue;

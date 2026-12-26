@@ -167,3 +167,17 @@ test('refresh notes do not use up rounds, so two assignments plus a refresh stil
   assert.match(written.comments[0].body, /@bob has not had a chance/);
   assert.match(written.comments[0].body, /@(cy|dee), please review/);
 });
+
+test('refreshing a request moves that reviewer to the back of the line for the rest of the sweep', async () => {
+  const { github, written } = fakeGithub({
+    pulls: [
+      pull({ number: 1, head: { sha: 'new' } }), // ann was asked long ago about an older commit, so she gets a refresh
+      pull({ number: 2, head: { sha: 'h' } }), // bob is busy with this one
+      pull({ number: 3, labels: [], head: { sha: 'h' } }), // new PR that needs a reviewer
+    ],
+    issueComments: { 1: [assigned('ann', 8, 'old')], 2: [assigned('bob', 6, 'h')] },
+  });
+  await run({ github, context, core, config: { ...config, reviewers: ['ann', 'bob'] }, now: T0 });
+  const asked = written.comments.find((item) => item.number === 3);
+  assert.match(asked.body, /@bob, please review/);
+});
