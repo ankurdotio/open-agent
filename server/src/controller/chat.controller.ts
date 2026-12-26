@@ -156,6 +156,7 @@ export class ChatController {
               role: 'assistant',
               content: event.text,
               toolsUsed: event.toolsUsed,
+              toolSteps: event.toolSteps,
               ...(event.usage ? { usage: event.usage } : {}),
             });
 
@@ -169,6 +170,7 @@ export class ChatController {
               messageId: assistantMessage._id.toString(),
               text: event.text,
               toolsUsed: event.toolsUsed,
+              toolSteps: event.toolSteps,
               ...(event.usage ? { usage: event.usage } : {}),
             });
             break;
@@ -282,6 +284,7 @@ export class ChatController {
               userId,
               content: event.text,
               toolsUsed: event.toolsUsed,
+              toolSteps: event.toolSteps,
               usage: event.usage,
             });
 
@@ -304,6 +307,7 @@ export class ChatController {
               messageId: updatedMessage._id.toString(),
               text: event.text,
               toolsUsed: event.toolsUsed,
+              toolSteps: event.toolSteps,
               ...(updatedMessage.usage ? { usage: updatedMessage.usage } : {}),
             });
             break;

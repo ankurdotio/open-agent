@@ -161,3 +161,81 @@ describe('MessageList Markdown rendering', () => {
     expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
   });
 });
+
+describe('MessageList tool steps', () => {
+  it('shows saved tool steps collapsed by default and expands them on click', async () => {
+    const user = userEvent.setup();
+    renderMessages([
+      {
+        ...assistantMessage('The result is 4.'),
+        toolsUsed: ['calculator', 'get_current_weather'],
+        toolSteps: [
+          { name: 'calculator', input: 'expression: 2 + 2' },
+          { name: 'get_current_weather', input: 'place: Pune' },
+        ],
+      },
+    ]);
+
+    const toggle = screen.getByRole('button', { name: 'Used 2 tools' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('expression: 2 + 2')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Calculator')).toBeInTheDocument();
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('Get current weather')).toBeInTheDocument();
+    expect(screen.getByText('place: Pune')).toBeInTheDocument();
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toHaveClass('tool-steps-panel');
+  });
+
+  it('toggles the tool steps panel with the keyboard', async () => {
+    const user = userEvent.setup();
+    renderMessages([
+      {
+        ...assistantMessage('Ready.'),
+        toolSteps: [{ name: 'calculator', input: 'expression: 7 * 6' }],
+      },
+    ]);
+
+    const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('expression: 7 * 6')).toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('expression: 7 * 6')).not.toBeInTheDocument();
+  });
+
+  it('shows a spinner on a tool step while it is running', async () => {
+    const user = userEvent.setup();
+    render(
+      <MessageList
+        messages={[{ id: 'assistant-pending', role: 'assistant', content: '' }]}
+        busy
+        activeTools={[{ id: 'call-1', name: 'get_current_weather', status: 'started' }]}
+        onSuggestion={vi.fn()}
+        onRegenerate={vi.fn()}
+      />,
+    );
+
+    const toggle = screen.getByRole('button', { name: 'Using 1 tool' });
+    await user.click(toggle);
+
+    expect(screen.getByText('Get current weather')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Get current weather running' })).toBeInTheDocument();
+  });
+
+  it('keeps rendering legacy messages that only have toolsUsed', () => {
+    renderMessages([
+      { ...assistantMessage('Old answer.'), toolsUsed: ['calculator'] },
+    ]);
+
+    expect(screen.getByText('Calculator · done')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Used 1 tool' })).not.toBeInTheDocument();
+  });
+});

@@ -1,12 +1,23 @@
 import { AIMessage, AIMessageChunk, ToolMessage } from '@langchain/core/messages';
 import type { buildAgent } from './agent.js';
-import type { TokenUsage } from '../models/message.model.js';
+import { MAX_TOOL_STEPS, summarizeToolInput } from './toolSteps.js';
+import type { TokenUsage, ToolStep } from '../models/message.model.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 export type AgentReplyEvent =
   | { type: 'token'; text: string }
-  | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; text: string; toolsUsed: string[]; usage?: TokenUsage };
+  | { type: 'tool'; id: string; name: string; status: 'started' | 'finished'; input?: string }
+  | { type: 'done'; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; usage?: TokenUsage };
+
+type ToolCallState = {
+  id: string;
+  providerId?: string;
+  name: string;
+  args?: unknown;
+  argsText: string;
+  started: boolean;
+  finished: boolean;
+};
 
 /** Reads the plain text from string or multi-part message content. */
 export function extractText(content: unknown): string {
@@ -36,13 +47,76 @@ export async function* streamAgentReply(
   const stream = await agent.stream({ messages: history }, options);
   const finalParts: string[] = [];
   const toolsUsed: string[] = [];
-  const startedIds = new Set<string>();
+  const toolSteps: ToolStep[] = [];
+  const calls = new Map<string, ToolCallState>();
+  const activeCalls = new Map<string, ToolCallState>();
+  const callsByIndex = new Map<number, ToolCallState>();
   let inputTokens = 0;
   let outputTokens = 0;
   let hasAnyUsageMetadata = false;
   let turnHasActivity = false;
   let turnHasUsage = false;
   let allTurnsHaveUsage = true;
+
+  function createUniqueId(base: string): string {
+    if (!calls.has(base)) return base;
+    let suffix = 1;
+    while (calls.has(`${base}-${suffix}`)) suffix += 1;
+    return `${base}-${suffix}`;
+  }
+
+  function createFallbackId(name: string, index: number): string {
+    return createUniqueId(`${name || 'tool'}-${index}`);
+  }
+
+  function ensureCall(
+    entry: { id?: string | null; name?: string | null },
+    index: number,
+    byIndex: Map<number, ToolCallState>,
+  ): ToolCallState {
+    const entryId = typeof entry.id === 'string' && entry.id ? entry.id : null;
+    let call = (entryId ? activeCalls.get(entryId) : undefined) ?? byIndex.get(index);
+    if (!call) {
+      // Reused provider call ids get a fresh unique id so earlier steps stay distinct.
+      const id = entryId ? createUniqueId(entryId) : createFallbackId(entry.name ?? '', index);
+      call = {
+        id,
+        ...(entryId ? { providerId: entryId } : {}),
+        name: '',
+        argsText: '',
+        started: false,
+        finished: false,
+      };
+      calls.set(call.id, call);
+      if (entryId) activeCalls.set(entryId, call);
+    } else if (entryId && call.providerId !== entryId) {
+      // Providers sometimes send the call id on a later chunk than the first partial arguments.
+      if (!call.started && !calls.has(entryId) && !activeCalls.has(entryId)) {
+        calls.delete(call.id);
+        call.id = entryId;
+        calls.set(entryId, call);
+      }
+      call.providerId = entryId;
+      if (!activeCalls.has(entryId) || activeCalls.get(entryId) === call) {
+        activeCalls.set(entryId, call);
+      }
+    }
+    if (typeof entry.name === 'string' && entry.name && !call.name) call.name = entry.name;
+    byIndex.set(index, call);
+    return call;
+  }
+
+  function findCallForToolMessage(message: ToolMessage): ToolCallState | undefined {
+    const byProviderId = message.tool_call_id ? activeCalls.get(message.tool_call_id) : undefined;
+    if (byProviderId) return byProviderId;
+    const unfinished = [...calls.values()].filter((call) => !call.finished);
+    if (message.tool_call_id) {
+      const byCallId = unfinished.find((call) => call.id === message.tool_call_id);
+      if (byCallId) return byCallId;
+    }
+    return unfinished.find((call) => Boolean(message.name) && call.name === message.name)
+      ?? unfinished.find((call) => !call.name);
+  }
 
   for await (const [message] of stream) {
     if (message instanceof ToolMessage) {
@@ -52,9 +126,50 @@ export async function* streamAgentReply(
         turnHasUsage = false;
       }
 
-      if (!message.name) continue;
-      if (!toolsUsed.includes(message.name)) toolsUsed.push(message.name);
-      yield { type: 'tool', name: message.name, status: 'finished' };
+      let call = findCallForToolMessage(message);
+      const name = call?.name || message.name;
+      if (!name) continue;
+      if (!call) {
+        const base = message.tool_call_id || name;
+        call = {
+          id: createUniqueId(base),
+          ...(message.tool_call_id ? { providerId: message.tool_call_id } : {}),
+          name,
+          argsText: '',
+          started: false,
+          finished: false,
+        };
+        calls.set(call.id, call);
+        if (message.tool_call_id) activeCalls.set(message.tool_call_id, call);
+      } else if (!call.name) {
+        call.name = name;
+      }
+
+      if (!toolsUsed.includes(name)) toolsUsed.push(name);
+      if (!call.started) {
+        call.started = true;
+        finalParts.length = 0;
+        yield { type: 'tool', id: call.id, name, status: 'started' };
+      }
+
+      let args = call.args;
+      if (args === undefined && call.argsText) {
+        try {
+          args = JSON.parse(call.argsText) as unknown;
+        } catch {
+          args = undefined;
+        }
+      }
+      const input = summarizeToolInput(name, args);
+      if (!call.finished) {
+        call.finished = true;
+        if (call.providerId && activeCalls.get(call.providerId) === call) {
+          activeCalls.delete(call.providerId);
+        }
+        if (toolSteps.length < MAX_TOOL_STEPS) toolSteps.push({ name, input });
+      }
+      yield { type: 'tool', id: call.id, name, status: 'finished', input };
+      callsByIndex.clear();
       continue;
     }
 
@@ -68,17 +183,37 @@ export async function* streamAgentReply(
         outputTokens += message.usage_metadata.output_tokens ?? 0;
       }
 
-      const calls = (message instanceof AIMessageChunk ? message.tool_call_chunks : message.tool_calls) ?? [];
-      const hasToolCall = calls.some((call) => Boolean(call.name));
-      for (const [index, call] of calls.entries()) {
-        if (!call.name) continue;
-        const id = 'id' in call && call.id ? call.id : `${call.name}-${index}`;
-        if (startedIds.has(id)) continue;
-        startedIds.add(id);
-        finalParts.length = 0;
-        yield { type: 'tool', name: call.name, status: 'started' };
+      if (message instanceof AIMessageChunk) {
+        for (const [position, part] of (message.tool_call_chunks ?? []).entries()) {
+          const index = typeof part.index === 'number' ? part.index : position;
+          const call = ensureCall(part, index, callsByIndex);
+          if (call.name && !call.started) {
+            call.started = true;
+            finalParts.length = 0;
+            yield { type: 'tool', id: call.id, name: call.name, status: 'started' };
+          }
+          if (typeof part.args === 'string') {
+            if (part.args) call.argsText += part.args;
+          } else if (part.args && typeof part.args === 'object') {
+            call.args = part.args;
+          }
+        }
+      } else {
+        for (const [position, toolCall] of (message.tool_calls ?? []).entries()) {
+          const call = ensureCall(toolCall, position, callsByIndex);
+          if (toolCall.args !== undefined) call.args = toolCall.args;
+          if (call.name && !call.started) {
+            call.started = true;
+            finalParts.length = 0;
+            yield { type: 'tool', id: call.id, name: call.name, status: 'started' };
+          }
+        }
       }
 
+      const callsInMessage = message instanceof AIMessageChunk
+        ? (message.tool_call_chunks ?? [])
+        : (message.tool_calls ?? []);
+      const hasToolCall = callsInMessage.some((call) => Boolean(call.name));
       const text = extractText(message.content);
       if (text) {
         if (!hasToolCall) finalParts.push(text);
@@ -108,5 +243,5 @@ export async function* streamAgentReply(
     };
   }
 
-  yield { type: 'done', text, toolsUsed, ...(usage ? { usage } : {}) };
+  yield { type: 'done', text, toolsUsed, toolSteps, ...(usage ? { usage } : {}) };
 }

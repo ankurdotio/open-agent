@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 const paths = {
   'arrow-up': <path d="M12 19V5m-6 6 6-6 6 6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7" />,
+  'chevron-down': <path d="m6 9 6 6 6-6" />,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2.5" /><path d="M15 5H7.5A2.5 2.5 0 0 0 5 7.5V15" /></>,
   download: <><path d="M12 3v12m-5-5 5 5 5-5" /><path d="M5 21h14" /></>,
   edit: <><path d="m15 5 4 4" /><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4Z" /></>,
@@ -15,6 +16,7 @@ const paths = {
   plus: <path d="M12 5v14M5 12h14" />,
   refresh: <path d="M20 7v5h-5M4 17v-5h5m11-5a8 8 0 0 0-14.5 2M4 17a8 8 0 0 0 14.5-2" />,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.4-4.4" /></>,
+  sparkles: <><path d="m12 3.5 1.7 4.8 4.8 1.7-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7L12 3.5Z" /><path d="m18.5 15.5.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" /></>,
   square: <rect x="7" y="7" width="10" height="10" rx="2" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2m0 15v2M4.6 4.6 6 6m12 12 1.4 1.4M2.5 12h2m15 0h2M4.6 19.4 6 18M18 6l1.4-1.4" /></>,
 } satisfies Record<string, ReactNode>;

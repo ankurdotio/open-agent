@@ -834,7 +834,9 @@ describe('chat workspace', () => {
         if (url === '/api/conversation/chat-1/regenerate' && init?.method === 'POST') {
           return new Response(
             'event: token\ndata: {"text":"Regenerated answer."}\n\n' +
-              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":[],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
+              'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"started"}\n\n' +
+              'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n' +
+              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":["calculator"],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
@@ -854,6 +856,11 @@ describe('chat workspace', () => {
     expect(screen.queryByText('Original answer.')).not.toBeInTheDocument();
     expect(await screen.findByText(/20 in.*8 out/)).toBeInTheDocument();
     expect(screen.queryByText(/12 in.*5 out/)).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('Calculator')).toBeInTheDocument();
 
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(requests).toContainEqual({
@@ -1340,6 +1347,29 @@ describe('chat workspace', () => {
     expect(await screen.findByText('Streamed reply')).toBeInTheDocument();
     expect(await screen.findByText(/12 in.*6 out/)).toBeInTheDocument();
   });
+
+  it('shows expandable tool steps from the done SSE event', async () => {
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+      + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n'
+      + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n'
+      + 'event: done\ndata: {"messageId":"reply-1","text":"The answer is 4.","toolsUsed":["calculator"],'
+      + '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What is 2 + 2?{Enter}');
+
+    expect(await screen.findByText('The answer is 4.')).toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('expression: 2 + 2')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('Calculator')).toBeInTheDocument();
+  });
   function setScrollMetrics(
     element: HTMLElement,
     metrics: { scrollHeight: number; clientHeight: number; scrollTop: number },
@@ -1393,6 +1423,55 @@ describe('chat workspace', () => {
     );
     return controlled;
   }
+
+  it('correlates live tool steps by id and shows a spinner until each step finishes', async () => {
+    const controlled = stubControlledConversation();
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Check two things{Enter}');
+
+    await act(async () => {
+      controlled.push('event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n');
+    });
+    const firstToggle = await screen.findByRole('button', { name: 'Using 1 tool' });
+    await user.click(firstToggle);
+    expect(screen.getByRole('status', { name: 'Calculator running' })).toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push(
+        'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n',
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Used 1 tool' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push('event: tool\ndata: {"id":"call-2","name":"calculator","status":"started"}\n\n');
+    });
+    expect(await screen.findByRole('button', { name: 'Using 2 tools' })).toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push(
+        'event: tool\ndata: {"id":"call-2","name":"calculator","status":"finished","input":"expression: 3 + 3"}\n\n',
+      );
+      controlled.push(
+        'event: done\ndata: {"messageId":"reply-1","text":"Both are even.","toolsUsed":["calculator"],'
+        + '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"},'
+        + '{"name":"calculator","input":"expression: 3 + 3"}]}\n\n',
+      );
+      controlled.close();
+    });
+
+    expect(await screen.findByText('Both are even.')).toBeInTheDocument();
+    const doneToggle = screen.getByRole('button', { name: 'Used 2 tools' });
+    expect(doneToggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(doneToggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('expression: 3 + 3')).toBeInTheDocument();
+  });
 
   it('auto-scrolls when a streaming chunk arrives while near the bottom', async () => {
     const controlled = stubControlledConversation();

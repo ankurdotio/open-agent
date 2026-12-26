@@ -9,6 +9,7 @@ import {
   streamMessage,
   streamRegenerate,
   updateChatTools,
+  type ActiveTool,
   type Chat,
   type Message,
 } from '../api/chats.ts';
@@ -21,8 +22,6 @@ import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
-
-type ActiveTool = { name: string; status: 'started' | 'finished' };
 
 const SCROLL_UP_TOLERANCE = 4;
 const RESUME_AUTOSCROLL_THRESHOLD = 24;
@@ -183,8 +182,8 @@ export function ChatPage() {
       document.title = 'QuietChat';
     };
   }, [activeTitle]);
-    const markResponseDone = useBackgroundDoneTitle(activeTitle);
-    
+  const markResponseDone = useBackgroundDoneTitle(activeTitle);
+
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
   function newChat() {
     abortVoice();
@@ -311,8 +310,17 @@ export function ChatPage() {
           );
         } else if (event.type === 'tool') {
           setActiveTools((current) => {
-            const existing = current.filter((tool) => tool.name !== event.name);
-            return [...existing, { name: event.name, status: event.status }];
+            const existing = current.find((tool) => tool.id === event.id);
+            const input = event.input ?? existing?.input;
+            const updated: ActiveTool = {
+              id: event.id,
+              name: event.name,
+              status: event.status,
+              ...(input !== undefined ? { input } : {}),
+            };
+            return existing
+              ? current.map((tool) => (tool.id === event.id ? updated : tool))
+              : [...current, updated];
           });
         } else if (event.type === 'done') {
           completed = true;
@@ -327,6 +335,7 @@ export function ChatPage() {
                       id: event.messageId,
                       content: event.text,
                       toolsUsed: event.toolsUsed,
+                      toolSteps: event.toolSteps ?? [],
                       usage: event.usage,
                     }
                   : message,
@@ -450,8 +459,17 @@ export function ChatPage() {
       if (!responseIsVisible) return;
 
       setActiveTools((current) => {
-        const existing = current.filter((tool) => tool.name !== event.name);
-        return [...existing, { name: event.name, status: event.status }];
+        const existing = current.find((tool) => tool.id === event.id);
+        const input = event.input ?? existing?.input;
+        const updated: ActiveTool = {
+          id: event.id,
+          name: event.name,
+          status: event.status,
+          ...(input !== undefined ? { input } : {}),
+        };
+        return existing
+          ? current.map((tool) => (tool.id === event.id ? updated : tool))
+          : [...current, updated];
       });
     } else if (event.type === 'done') {
       markResponseDone();
@@ -463,6 +481,7 @@ export function ChatPage() {
           role: 'assistant',
           content: event.text,
           toolsUsed: event.toolsUsed,
+          toolSteps: event.toolSteps ?? [],
           ...(event.usage ? { usage: event.usage } : {}),
         };
 

@@ -1,10 +1,11 @@
 import type { Response } from 'express';
 import type { AgentReplyEvent } from '../agent/streamAgentReply.js';
+import type { TokenUsage, ToolStep } from '../models/message.model.js';
 
 type SseEvent =
-  | AgentReplyEvent
+  | Exclude<AgentReplyEvent, { type: 'done' }>
+  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; usage?: TokenUsage }
   | { type: 'conversation'; conversationId: string; title: string }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[] }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 
