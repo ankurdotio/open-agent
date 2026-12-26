@@ -7,6 +7,9 @@ export interface TokenUsage {
   isEstimated?: boolean;
 }
 
+/** A user's feedback on an assistant answer; null means not rated. */
+export type MessageRating = 'up' | 'down' | null;
+
 interface MessageFields {
   chatId: Types.ObjectId;
   userId: Types.ObjectId;
@@ -14,6 +17,8 @@ interface MessageFields {
   content: string;
   toolsUsed: string[];
   usage?: TokenUsage;
+  rating: MessageRating;
+  ratingReason?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -35,6 +40,8 @@ const messageSchema = new Schema<MessageFields>(
     content: { type: String, required: true },
     toolsUsed: { type: [String], default: [] },
     usage: { type: tokenUsageSchema, required: false },
+    rating: { type: String, enum: ['up', 'down', null], default: null },
+    ratingReason: { type: String, maxlength: 500 },
   },
   {
     timestamps: true,

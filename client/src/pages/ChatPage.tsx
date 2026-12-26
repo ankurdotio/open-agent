@@ -328,6 +328,8 @@ export function ChatPage() {
                       content: event.text,
                       toolsUsed: event.toolsUsed,
                       usage: event.usage,
+                      // The server clears the old rating because it was about the old answer.
+                      rating: null,
                     }
                   : message,
               ),

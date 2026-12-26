@@ -825,6 +825,7 @@ describe('chat workspace', () => {
                   role: 'assistant',
                   content: 'Original answer.',
                   usage: { inputTokens: 12, outputTokens: 5 },
+                  rating: 'down',
                 },
               ],
             },
@@ -848,6 +849,8 @@ describe('chat workspace', () => {
 
     expect(await screen.findByText('Original answer.')).toBeInTheDocument();
 
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'true');
+
     await user.click(screen.getByRole('button', { name: 'Regenerate answer' }));
 
     expect(await screen.findByText('Regenerated answer.')).toBeInTheDocument();
@@ -855,6 +858,8 @@ describe('chat workspace', () => {
     expect(await screen.findByText(/20 in.*8 out/)).toBeInTheDocument();
     expect(screen.queryByText(/12 in.*5 out/)).not.toBeInTheDocument();
 
+    // The old rating was about the old answer, so it is gone.
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(requests).toContainEqual({
       url: '/api/conversation/chat-1/regenerate',

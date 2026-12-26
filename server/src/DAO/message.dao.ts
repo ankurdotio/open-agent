@@ -1,4 +1,4 @@
-import { MessageModel, type TokenUsage } from '../models/message.model.js';
+import { MessageModel, type MessageRating, type TokenUsage } from '../models/message.model.js';
 
 /** Provides persistence for a chat's messages. */
 export class MessageDAO {
@@ -25,7 +25,10 @@ export class MessageDAO {
     return messages.reverse();
   }
 
-  /** Replaces an assistant message when it belongs to the specified user and chat. */
+  /**
+   * Replaces an assistant message when it belongs to the specified user and chat.
+   * The old feedback was about the old answer, so it is cleared too.
+   */
   async updateAssistantForRegeneration(input: {
     messageId: string;
     chatId: string;
@@ -45,9 +48,10 @@ export class MessageDAO {
         $set: {
           content: input.content,
           toolsUsed: input.toolsUsed,
+          rating: null,
           ...(input.usage ? { usage: input.usage } : {}),
         },
-        ...(!input.usage ? { $unset: { usage: 1 } } : {}),
+        $unset: { ratingReason: 1, ...(!input.usage ? { usage: 1 } : {}) },
       },
       { new: true, runValidators: true },
     ).exec();
@@ -56,6 +60,20 @@ export class MessageDAO {
   /** Retrieves the earliest user message in a chat. */
   async findFirstUserMessage(chatId: string) {
     return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: 1, _id: 1 }).exec();
+  }
+
+  /**
+   * Saves the rating on an assistant message in this chat and returns it, or null when no such message exists.
+   * Each call replaces the old feedback, so a missing reason removes the saved one.
+   */
+  async updateRating(chatId: string, messageId: string, rating: MessageRating, reason?: string) {
+    const update = rating && reason
+      ? { $set: { rating, ratingReason: reason } }
+      : { $set: { rating }, $unset: { ratingReason: 1 } };
+    return MessageModel.findOneAndUpdate({ _id: messageId, chatId, role: 'assistant' }, update, {
+      new: true,
+      runValidators: true,
+    }).exec();
   }
 
   /** Lists a bounded batch of a chat's messages for its owner, oldest first. */

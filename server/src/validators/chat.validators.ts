@@ -36,3 +36,15 @@ export const conversationToolsValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   disabledToolsValidator(),
 ];
+
+/** Validates a rating ('up', 'down', or null to clear it) and an optional reason for an assistant message. */
+export const messageFeedbackValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation id'),
+  param('messageId').isMongoId().withMessage('Invalid message id'),
+  // A custom check because isIn() rejects null, which is how the client clears a rating.
+  body('rating')
+    .custom((rating) => rating === 'up' || rating === 'down' || rating === null)
+    .withMessage("Rating must be 'up', 'down' or null"),
+  body('reason').optional().isString().bail().trim().isLength({ max: 500 })
+    .withMessage('Reason must be at most 500 characters'),
+];

@@ -17,6 +17,8 @@ const paths = {
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.4-4.4" /></>,
   square: <rect x="7" y="7" width="10" height="10" rx="2" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2m0 15v2M4.6 4.6 6 6m12 12 1.4 1.4M2.5 12h2m15 0h2M4.6 19.4 6 18M18 6l1.4-1.4" /></>,
+  'thumbs-down': <><path d="M7 13V4H4.5A1.5 1.5 0 0 0 3 5.5v6A1.5 1.5 0 0 0 4.5 13H7Z" /><path d="m7 13 4 7.5a2 2 0 0 0 2.9-2.1L13 14h5.3a2 2 0 0 0 2-2.4l-1.3-6A2 2 0 0 0 17 4H7" /></>,
+  'thumbs-up': <><path d="M7 11v9H4.5A1.5 1.5 0 0 1 3 18.5v-6A1.5 1.5 0 0 1 4.5 11H7Z" /><path d="m7 11 4-7.5a2 2 0 0 1 2.9 2.1L13 10h5.3a2 2 0 0 1 2 2.4l-1.3 6A2 2 0 0 1 17 20H7" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

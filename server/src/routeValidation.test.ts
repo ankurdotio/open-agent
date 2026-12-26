@@ -48,6 +48,7 @@ function chatApp() {
     rename: spyHandler(),
     updateTools: spyHandler(),
     listMessages: spyHandler(),
+    rateMessage: spyHandler(),
     get: spyHandler(),
   };
   const app = express();

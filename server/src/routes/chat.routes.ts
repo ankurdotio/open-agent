@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate.middleware.js';
 import {
   conversationIdValidators,
   conversationToolsValidators,
+  messageFeedbackValidators,
   renameConversationValidators,
   sendMessageValidators,
 } from '../validators/chat.validators.js';
@@ -17,6 +18,7 @@ export function createChatRouter(controller: ChatController): Router {
   // PATCH /:conversationId: param conversationId, body title.
   // PATCH /:conversationId/tools: param conversationId, body disabledTools.
   // GET /:conversationId and GET /:conversationId/messages: param conversationId.
+  // PATCH /:conversationId/messages/:messageId/feedback: params conversationId, messageId; body rating, reason.
   router.use(requireAuth);
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
   router.post('/:conversationId/regenerate', conversationIdValidators, validate, controller.regenerate);
@@ -24,6 +26,7 @@ export function createChatRouter(controller: ChatController): Router {
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
   router.patch('/:conversationId/tools', conversationToolsValidators, validate, controller.updateTools);
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
+  router.patch('/:conversationId/messages/:messageId/feedback', messageFeedbackValidators, validate, controller.rateMessage);
   router.get('/:conversationId', conversationIdValidators, validate, controller.get);
   return router;
 }
