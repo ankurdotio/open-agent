@@ -24,6 +24,7 @@ function renderMessages(messages: Message[]) {
       busy={false}
       activeTools={[]}
       onSuggestion={vi.fn()}
+      onRegenerate={vi.fn()}
     />,
   );
 }
@@ -218,6 +219,7 @@ describe('MessageList tool steps', () => {
         busy
         activeTools={[{ id: 'call-1', name: 'get_current_weather', status: 'started' }]}
         onSuggestion={vi.fn()}
+        onRegenerate={vi.fn()}
       />,
     );
 

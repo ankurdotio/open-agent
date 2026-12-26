@@ -62,3 +62,8 @@ export function streamMessage(content: string, conversationId?: string, disabled
     }),
   });
 }
+
+/** Streams a replacement for the latest assistant answer in a conversation. */
+export function streamRegenerate(chatId: string): Promise<Response> {
+  return requestStream(`/conversation/${chatId}/regenerate`, { method: 'POST' });
+}
