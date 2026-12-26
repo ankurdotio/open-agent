@@ -1,7 +1,8 @@
+
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
+import { archiveChat, getChat, listChats, listMessages, renameChat, streamMessage, updateChatTools, type Chat, type Message } from '../api/chats.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -28,6 +29,10 @@ export function ChatPage() {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [chats, setChats] = useState<Chat[]>([]);
+  const [archivedChats, setArchivedChats] = useState<Chat[]>([]);
+  const [chatsLoaded, setChatsLoaded] = useState(false);
+  const [archivedLoaded, setArchivedLoaded] = useState(false);
+  const [viewedChat, setViewedChat] = useState<Chat | null>(null);
   const [chatsStatus, setChatsStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [settledChatId, setSettledChatId] = useState<string>();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -46,9 +51,15 @@ export function ChatPage() {
   const input = useRef<HTMLTextAreaElement>(null);
   const startedChatId = useRef<string | null>(null);
   const currentChatId = useRef(chatId);
+  const archivedChatsRef = useRef(archivedChats);
+  const viewedChatRef = useRef(viewedChat);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
-  const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
+
+  const currentChat = chats.find((chat) => chat.id === chatId)
+    ?? archivedChats.find((chat) => chat.id === chatId)
+    ?? (viewedChat?.id === chatId ? viewedChat : undefined);
+  const title = currentChat?.title || 'New chat';
   const messagesLoading = chatId !== undefined && settledChatId !== chatId;
   const activeTitle = chats.find((chat) => chat.id === chatId)?.title;
   const disabledTools = chatId
@@ -66,9 +77,18 @@ export function ChatPage() {
   }, [chatId]);
 
   useEffect(() => {
+    archivedChatsRef.current = archivedChats;
+  }, [archivedChats]);
+
+  useEffect(() => {
+    viewedChatRef.current = viewedChat;
+  }, [viewedChat]);
+
+  useEffect(() => {
     listChats()
       .then((loadedChats) => {
         setChats(loadedChats);
+        setChatsLoaded(true);
         setChatsStatus('loaded');
       })
       .catch((reason: unknown) => {
@@ -76,6 +96,22 @@ export function ChatPage() {
         setError(reason instanceof ApiError ? reason.message : 'Unable to load chats.');
       });
   }, []);
+
+  useEffect(() => {
+    if (!chatId || !chatsLoaded) return;
+    if (chats.some((chat) => chat.id === chatId) || archivedChats.some((chat) => chat.id === chatId)) {
+      return;
+    }
+    let ignore = false;
+    getChat(chatId)
+      .then((loadedChat) => {
+        if (!ignore) setViewedChat(loadedChat);
+      })
+      .catch(() => {});
+    return () => {
+      ignore = true;
+    };
+  }, [archivedChats, chatId, chats, chatsLoaded]);
 
   useEffect(() => {
     let ignore = false;
@@ -87,7 +123,6 @@ export function ChatPage() {
       setSettledChatId(undefined);
       setMessages([]);
     } else if (startedChatId.current === chatId) {
-      // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
       resetAutoScroll();
@@ -179,6 +214,38 @@ export function ChatPage() {
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
     setChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
+    setArchivedChats((current) => current.map((chat) => chat.id === id ? updatedChat : chat));
+    setViewedChat((current) => current?.id === id ? updatedChat : current);
+  }
+
+  async function handleLoadArchivedChats() {
+    if (archivedLoaded) return;
+    try {
+      const loaded = await listChats(true);
+      setArchivedChats((current) => {
+        const loadedIds = new Set(loaded.map((chat) => chat.id));
+        return [...current.filter((chat) => !loadedIds.has(chat.id)), ...loaded];
+      });
+      setArchivedLoaded(true);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : 'Unable to load archived chats.');
+    }
+  }
+
+  async function handleArchiveChat(id: string, archived: boolean) {
+    try {
+      const updatedChat = await archiveChat(id, archived);
+      if (archived) {
+        setChats((current) => current.filter((chat) => chat.id !== id));
+        setArchivedChats((current) => [updatedChat, ...current.filter((chat) => chat.id !== id)]);
+      } else {
+        setArchivedChats((current) => current.filter((chat) => chat.id !== id));
+        setChats((current) => [updatedChat, ...current.filter((chat) => chat.id !== id)]);
+      }
+      setViewedChat((current) => current?.id === id ? updatedChat : current);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : `Unable to ${archived ? 'archive' : 'unarchive'} chat.`);
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -234,7 +301,10 @@ export function ChatPage() {
 
   function refreshChat(chatId: string) {
     getChat(chatId)
-      .then((updatedChat) => setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat)))
+      .then((updatedChat) => {
+        setChats((current) => current.map((chat) => chat.id === chatId ? updatedChat : chat));
+        setViewedChat((current) => current?.id === chatId ? updatedChat : current);
+      })
       .catch(() => {});
   }
 
@@ -244,14 +314,17 @@ export function ChatPage() {
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
-        // The server has saved the message, so move this chat to the top now instead of waiting
-        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
-        // even when another chat is selected, so the sidebar always matches the server's order.
         const sentChatId = event.conversationId;
+        const archivedChat = archivedChatsRef.current.find((chat) => chat.id === sentChatId)
+          ?? (viewedChatRef.current?.id === sentChatId ? viewedChatRef.current : undefined);
+        if (archivedChat?.archivedAt) {
+          setArchivedChats((current) => current.filter((chat) => chat.id !== sentChatId));
+          setViewedChat((current) => current?.id === sentChatId ? { ...current, archivedAt: null } : current);
+        }
         setChats((current) => {
-          const sentChat = current.find((chat) => chat.id === sentChatId);
+          const sentChat = current.find((chat) => chat.id === sentChatId) ?? archivedChat;
           return sentChat
-            ? [{ ...sentChat, updatedAt: new Date().toISOString() }, ...current.filter((chat) => chat.id !== sentChatId)]
+            ? [{ ...sentChat, archivedAt: null, updatedAt: new Date().toISOString() }, ...current.filter((chat) => chat.id !== sentChatId)]
             : current;
         });
         refreshChat(sentChatId);
@@ -260,7 +333,6 @@ export function ChatPage() {
       setChats((current) => [{ id: event.conversationId, title: event.title, updatedAt: new Date().toISOString(), disabledTools: initialTools }, ...current]);
       refreshChat(event.conversationId);
       if (!responseIsVisible) return;
-      // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
       navigate(`/chats/${event.conversationId}`, { replace: true });
@@ -307,11 +379,24 @@ export function ChatPage() {
 
   return (
     <div className="flex h-dvh min-h-120 bg-background">
-      <ChatSidebar chats={chats} status={chatsStatus} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
-        onNewChat={newChat} onRenameChat={handleRenameChat} onSignOut={() => void logout()} onClose={() => setSidebarOpen(false)}
-        onCollapse={collapseSidebar} />
+      <ChatSidebar chats={chats} archivedChats={archivedChats} chatId={chatId} userName={user?.name} open={sidebarOpen} collapsed={sidebarCollapsed}
+        onNewChat={newChat} onRenameChat={handleRenameChat} onArchiveChat={handleArchiveChat}
+        status={chatsStatus} onLoadArchivedChats={handleLoadArchivedChats} onSignOut={() => void logout()}
+        onClose={() => setSidebarOpen(false)} onCollapse={collapseSidebar} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <AppHeader title={title} sidebarCollapsed={sidebarCollapsed} onMenuClick={openSidebar} messages={messages} busy={busy} />
+        {currentChat?.archivedAt && (
+          <div role="status" className="flex items-center justify-between gap-3 border-b border-border/60 bg-surface px-5 py-2.5 text-sm sm:px-10">
+            <span className="text-muted">This conversation is archived.</span>
+            <button
+              type="button"
+              onClick={() => void handleArchiveChat(currentChat.id, false)}
+              className="rounded-full bg-accent px-3.5 py-1 text-xs font-medium text-accent-text transition-colors hover:bg-accent-hover"
+            >
+              Unarchive
+            </button>
+          </div>
+        )}
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"

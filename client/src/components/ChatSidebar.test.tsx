@@ -112,6 +112,49 @@ describe('ChatSidebar date groups', () => {
   });
 });
 
+describe('ChatSidebar archiving', () => {
+  it('calls onArchiveChat when archiving an active chat or unarchiving from the Archived section', async () => {
+    const user = userEvent.setup();
+    const onArchiveChat = vi.fn().mockResolvedValue(undefined);
+    const onLoadArchivedChats = vi.fn().mockResolvedValue(undefined);
+    render(
+      <MemoryRouter>
+        <ChatSidebar
+          chats={[{ id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(2026, 11, 21, 10, 0).toISOString() }]}
+          archivedChats={[
+            {
+              id: 'chat-old',
+              title: 'Old notes',
+              updatedAt: new Date(2026, 11, 19, 10, 0).toISOString(),
+              archivedAt: new Date(2026, 11, 20, 10, 0).toISOString(),
+            },
+          ]}
+          open={false}
+          collapsed={false}
+          onNewChat={vi.fn()}
+          onRenameChat={vi.fn().mockResolvedValue(undefined)}
+          onArchiveChat={onArchiveChat}
+          onLoadArchivedChats={onLoadArchivedChats}
+          onSignOut={vi.fn()}
+          onClose={vi.fn()}
+          onCollapse={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Archive Trip to Kyoto' }));
+    expect(onArchiveChat).toHaveBeenCalledWith('chat-1', true);
+
+    expect(screen.queryByRole('link', { name: 'Old notes' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Archived' }));
+    expect(onLoadArchivedChats).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('link', { name: 'Old notes' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Unarchive Old notes' }));
+    expect(onArchiveChat).toHaveBeenCalledWith('chat-old', false);
+  });
+});
+
 describe('ChatSidebar loading states', () => {
   function renderWithStatus(
     status: 'loading' | 'loaded' | 'failed',

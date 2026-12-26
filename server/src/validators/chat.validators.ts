@@ -1,4 +1,4 @@
-import { body, param } from 'express-validator';
+import { body, param, query } from 'express-validator';
 import { tools } from '../agent/toolRegistry.js';
 
 const toolNames = new Set(tools.map((tool) => tool.name));
@@ -35,4 +35,18 @@ export const renameConversationValidators = [
 export const conversationToolsValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   disabledToolsValidator(),
+];
+
+/** Validates the conversation id and boolean archive flag. */
+export const archiveConversationValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation id'),
+  body('archived')
+    .custom((value) => typeof value === 'boolean')
+    .withMessage('archived must be a boolean'),
+];
+
+/** Validates the optional archived filter for conversation listing. */
+export const listConversationsValidators = [
+  query('archived').optional().isIn(['true', 'false'])
+    .withMessage('archived must be "true" or "false"'),
 ];

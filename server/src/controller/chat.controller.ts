@@ -1,3 +1,4 @@
+
 import type { RequestHandler, Response } from 'express';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
@@ -32,9 +33,10 @@ export class ChatController {
     private readonly messages: MessageDAO = messageDAO,
   ) {}
 
-  /** Lists the signed-in user's recent conversations. */
+  /** Lists the signed-in user's recent conversations, excluding archived ones by default. */
   list: RequestHandler = async (req, res) => {
-    const conversations = await this.chats.listByUser(req.userId!);
+    const { archived } = matchedData<{ archived?: 'true' | 'false' }>(req);
+    const conversations = await this.chats.listByUserAndArchiveState(req.userId!, archived === 'true');
     sendSuccess(res, 200, 'Conversations retrieved', { conversations });
   };
 
@@ -61,6 +63,16 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
   };
 
+  /** Archives or unarchives a conversation owned by the signed-in user. */
+  archive: RequestHandler = async (req, res) => {
+    const { conversationId, archived } = matchedData<{ conversationId: string; archived: boolean }>(req);
+    const conversation = archived
+      ? await this.chats.archiveForUser(conversationId, req.userId!)
+      : await this.chats.unarchiveForUser(conversationId, req.userId!);
+    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    sendSuccess(res, 200, archived ? 'Conversation archived' : 'Conversation unarchived', { conversation });
+  };
+
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
@@ -82,15 +94,16 @@ export class ChatController {
     }
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
-    // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools);
     const chat = existing ?? await this.chats.create(userId, disabledTools);
     const chatId = chat._id.toString();
 
     await this.messages.create({ chatId, userId, role: 'user', content });
 
-    // Update chat activity as soon as the user's message is saved.
     await this.chats.touch(chatId);
+    if (chat.archivedAt) {
+      await this.chats.unarchiveForUser(chatId, userId);
+    }
 
     const recentMessages = await this.messages.findRecentForChat(chatId, 20);
 
@@ -98,7 +111,6 @@ export class ChatController {
       role: message.role,
       content: message.content,
     }));
-    // Generate the conversation title after the first successful assistant reply.
     let titleTask: Promise<string | undefined> | undefined;
 
     res.status(200).set({
@@ -190,7 +202,7 @@ export class ChatController {
       title = fallbackTitle(firstMessage);
     }
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
       return updatedChat?.title;
     } catch (error) {
       console.error(error);

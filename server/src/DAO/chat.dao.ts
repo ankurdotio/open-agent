@@ -53,6 +53,34 @@ export class ChatDAO {
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
   }
+
+  /** Updates archivedAt only when the chat belongs to the supplied user. */
+  private async setArchivedAtForUser(chatId: string, userId: string, archivedAt: Date | null) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { archivedAt } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Archives a chat owned by the supplied user. */
+  async archiveForUser(chatId: string, userId: string) {
+    return this.setArchivedAtForUser(chatId, userId, new Date());
+  }
+
+  /** Unarchives a chat owned by the supplied user. */
+  async unarchiveForUser(chatId: string, userId: string) {
+    return this.setArchivedAtForUser(chatId, userId, null);
+  }
+
+  /** Lists a user's active or archived chats newest first, capped at fifty. */
+  async listByUserAndArchiveState(userId: string, archived: boolean) {
+    const filter = archived
+      ? { userId, archivedAt: { $ne: null } }
+      : { userId, archivedAt: null };
+
+    return ChatModel.find(filter).sort({ updatedAt: -1 }).limit(50).exec();
+  }
 }
 
 /** Shared chat persistence adapter. */

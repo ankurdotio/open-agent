@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react';
 
 const paths = {
+  archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>,
+  'archive-restore': <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M12 17v-5m-2.5 2.5L12 12l2.5 2.5" /></>,
   'arrow-up': <path d="M12 19V5m-6 6 6-6 6 6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7" />,
+  'chevron-down': <path d="m6 9 6 6 6-6" />,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2.5" /><path d="M15 5H7.5A2.5 2.5 0 0 0 5 7.5V15" /></>,
   download: <><path d="M12 3v12m-5-5 5 5 5-5" /><path d="M5 21h14" /></>,
   edit: <><path d="m15 5 4 4" /><path d="M4 20h4l11-11a2.8 2.8 0 0 0-4-4L4 16v4Z" /></>,

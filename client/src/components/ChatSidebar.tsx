@@ -8,6 +8,7 @@ import { Skeleton } from './Skeleton.tsx';
 
 type Props = {
   chats: Chat[];
+  archivedChats?: Chat[];
   status?: 'loading' | 'loaded' | 'failed';
   chatId?: string;
   userName?: string;
@@ -15,6 +16,8 @@ type Props = {
   collapsed: boolean;
   onNewChat: () => void;
   onRenameChat: (chatId: string, title: string) => Promise<void>;
+  onArchiveChat?: (chatId: string, archived: boolean) => Promise<void>;
+  onLoadArchivedChats?: () => Promise<void>;
   onSignOut: () => void;
   onClose: () => void;
   onCollapse: () => void;
@@ -26,6 +29,7 @@ function initials(name = '') {
 
 export function ChatSidebar({
   chats,
+  archivedChats = [],
   status = 'loaded',
   chatId,
   userName,
@@ -33,6 +37,8 @@ export function ChatSidebar({
   collapsed,
   onNewChat,
   onRenameChat,
+  onArchiveChat,
+  onLoadArchivedChats,
   onSignOut,
   onClose,
   onCollapse,
@@ -42,9 +48,27 @@ export function ChatSidebar({
   const [titleDraft, setTitleDraft] = useState('');
   const [renameError, setRenameError] = useState('');
   const [savingRename, setSavingRename] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [loadingArchived, setLoadingArchived] = useState(false);
   const search = query.trim().toLowerCase();
   const visibleChats = search ? chats.filter((chat) => (chat.title || 'New chat').toLowerCase().includes(search)) : chats;
+  const visibleArchivedChats = search
+    ? archivedChats.filter((chat) => (chat.title || 'New chat').toLowerCase().includes(search))
+    : archivedChats;
   const chatGroups = groupChatsByDate(visibleChats, new Date());
+
+  async function toggleArchived() {
+    const nextOpen = !archivedOpen;
+    setArchivedOpen(nextOpen);
+    if (nextOpen && onLoadArchivedChats) {
+      setLoadingArchived(true);
+      try {
+        await onLoadArchivedChats();
+      } finally {
+        setLoadingArchived(false);
+      }
+    }
+  }
 
   function startRename(chat: Chat) {
     setEditingChatId(chat.id);
@@ -151,10 +175,19 @@ export function ChatSidebar({
                       <IconButton
                         label={`Rename ${chatTitle}`}
                         onClick={() => startRename(chat)}
-                        className="mr-1 size-8 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                        className="size-8 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
                       >
                         <Icon name="edit" className="size-4" />
                       </IconButton>
+                      {onArchiveChat && (
+                        <IconButton
+                          label={`Archive ${chatTitle}`}
+                          onClick={() => void onArchiveChat(chat.id, true)}
+                          className="mr-1 size-8 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                        >
+                          <Icon name="archive" className="size-4" />
+                        </IconButton>
+                      )}
                     </div>
                   );
                 })}
@@ -173,6 +206,62 @@ export function ChatSidebar({
           )}
           {status === 'loaded' && visibleChats.length === 0 && (
             <p className="px-4 py-2 text-sm text-muted">{search ? 'No matching chats' : 'No chats yet'}</p>
+          )}
+          {(onLoadArchivedChats || archivedChats.length > 0) && (
+            <section className="mt-6 border-t border-border/60 pt-3">
+              <button
+                type="button"
+                aria-expanded={archivedOpen}
+                onClick={() => void toggleArchived()}
+                className="flex w-full items-center justify-between rounded-full px-4 py-2 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-text"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="archive" className="size-4" />
+                  Archived
+                </span>
+                <Icon
+                  name="chevron-down"
+                  className={`size-4 transition-transform ${archivedOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {archivedOpen && (
+                <div className="mt-1 space-y-1">
+                  {loadingArchived && archivedChats.length === 0 && (
+                    <p className="px-4 py-2 text-xs text-muted">Loading archived chats…</p>
+                  )}
+                  {!loadingArchived && visibleArchivedChats.length === 0 && (
+                    <p className="px-4 py-2 text-xs text-muted">
+                      {search ? 'No matching archived chats' : 'No archived chats'}
+                    </p>
+                  )}
+                  {visibleArchivedChats.map((chat) => {
+                    const active = chatId === chat.id;
+                    const chatTitle = chat.title || 'New chat';
+                    return (
+                      <div key={chat.id} className="group flex items-center rounded-full hover:bg-hover">
+                        <Link
+                          to={`/chats/${chat.id}`}
+                          onClick={onClose}
+                          aria-current={active ? 'page' : undefined}
+                          className={`min-w-0 flex-1 truncate rounded-full px-4 py-2 text-sm transition-colors ${active ? 'bg-surface font-medium text-text' : 'text-muted hover:text-text'}`}
+                        >
+                          {chatTitle}
+                        </Link>
+                        {onArchiveChat && (
+                          <IconButton
+                            label={`Unarchive ${chatTitle}`}
+                            onClick={() => void onArchiveChat(chat.id, false)}
+                            className="mr-1 size-8 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                          >
+                            <Icon name="archive-restore" className="size-4" />
+                          </IconButton>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           )}
         </nav>
         <div className="mt-4 flex items-center gap-3 pl-1">
