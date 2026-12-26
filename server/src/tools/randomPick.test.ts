@@ -7,7 +7,6 @@ vi.mock("node:crypto", () => ({
     randomInt: vi.fn<(min: number, max: number) => number>(),
 }));
 
-
 describe("random_pick tool", () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -25,9 +24,11 @@ describe("random_pick tool", () => {
 
         expect(output.result).toHaveLength(2);
         expect(new Set(output.result).size).toBe(2);
-        expect(output.result.every((item: string) =>
-            ["Apple", "Mango", "Banana"].includes(item)
-        )).toBe(true);
+        expect(
+            output.result.every((item: string) =>
+                ["Apple", "Mango", "Banana"].includes(item)
+            )
+        ).toBe(true);
     });
 
     it("should default pick count to 1", async () => {
@@ -65,6 +66,34 @@ describe("random_pick tool", () => {
             count: 2,
         });
 
+        expect(items).toEqual(original);
+    });
+
+    it("should reject duplicate items in pick mode", async () => {
+        await expect(
+            randomPick.invoke({
+                mode: "pick",
+                items: ["A", "A"],
+                count: 2,
+            })
+        ).rejects.toThrow(
+            "Duplicate items are not allowed in pick mode."
+        );
+    });
+
+    it("should allow duplicate items in shuffle mode", async () => {
+        const items = ["A", "A", "B"];
+        const original = [...items];
+
+        const result = await randomPick.invoke({
+            mode: "shuffle",
+            items,
+        });
+
+        const output = JSON.parse(result);
+
+        expect(output.result).toHaveLength(3);
+        expect([...output.result].sort()).toEqual(["A", "A", "B"]);
         expect(items).toEqual(original);
     });
 
