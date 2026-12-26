@@ -13,9 +13,9 @@ interface MessageFields {
   role: 'user' | 'assistant';
   content: string;
   toolsUsed: string[];
+  usage?: TokenUsage;
   createdAt: Date;
   updatedAt: Date;
-  usage?: TokenUsage;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -49,7 +49,7 @@ const messageSchema = new Schema<MessageFields>(
 );
 
 messageSchema.index({ chatId: 1, createdAt: 1, _id: 1 });
-
+messageSchema.index({ chatId: 1, userId: 1, createdAt: 1, _id: 1 });
 /** Mongoose model for persisted chat messages. */
 export const MessageModel = model('Message', messageSchema);
 export type MessageRecord = InferSchemaType<typeof messageSchema>;

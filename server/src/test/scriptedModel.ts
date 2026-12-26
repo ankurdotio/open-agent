@@ -10,7 +10,10 @@ export class ScriptedModel extends BaseChatModel {
   /** The messages each model call received, so tests can inspect prompts. */
   readonly calls: BaseMessage[][] = [];
 
-  constructor(private readonly responses: BaseMessage[]) {
+  constructor(
+    private readonly responses: BaseMessage[],
+    private readonly beforeGenerate?: (responseIndex: number) => Promise<void>,
+  ) {
     super({});
   }
 
@@ -26,9 +29,12 @@ export class ScriptedModel extends BaseChatModel {
     _runManager?: CallbackManagerForLLMRun,
   ): Promise<ChatResult> {
     this.calls.push(_messages);
-    const message = this.responses[this.nextResponse];
+    const responseIndex = this.nextResponse;
+    const message = this.responses[responseIndex];
     if (!message) throw new Error('ScriptedModel has no response left');
+
     this.nextResponse += 1;
+    await this.beforeGenerate?.(responseIndex);
     return {
       generations: [
         {
