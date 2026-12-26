@@ -118,4 +118,16 @@ it('handles empty language', () => {
     expect(codeFilename('')).toBe('code.txt');
 });
 
+it('handles constructor as unknown language', () => {
+    expect(codeFilename('constructor')).toBe('code.txt');
+});
+
+it('handles __proto__ as unknown language', () => {
+    expect(codeFilename('__proto__')).toBe('code.txt');
+});
+
+it('handles proto as unknown language', () => {
+    expect(codeFilename('proto')).toBe('code.txt');
+});
+
 });
