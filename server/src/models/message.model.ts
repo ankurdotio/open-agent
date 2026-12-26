@@ -19,6 +19,8 @@ interface MessageFields {
   usage?: TokenUsage;
   rating: MessageRating;
   ratingReason?: string;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -53,8 +55,7 @@ const messageSchema = new Schema<MessageFields>(
   },
 );
 
-messageSchema.index({ chatId: 1, createdAt: 1 });
-
+messageSchema.index({ chatId: 1, userId: 1, createdAt: 1, _id: 1 });
 /** Mongoose model for persisted chat messages. */
 export const MessageModel = model('Message', messageSchema);
 export type MessageRecord = InferSchemaType<typeof messageSchema>;
