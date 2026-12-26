@@ -33,6 +33,9 @@ jobs:
       - name: Claim bot tests
         run: node --test ".github/scripts/claim-bot/*.test.cjs"
 
+      - name: Reviewer assignment tests
+        run: node --test ".github/scripts/reviewer-assign/*.test.cjs"
+
       - name: Reject generated files and environment secrets
         run: |
           forbidden="$(git ls-files | grep -E '(^|/)(dist|build|node_modules)/|(^|/)\.env$' || true)"
