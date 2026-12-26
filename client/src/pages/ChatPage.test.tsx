@@ -353,6 +353,69 @@ describe('chat workspace', () => {
     expect(fetch).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
   });
 
+  it('clears the unsent draft when clicking New chat while already on /chats', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    await user.type(composer, 'Unsent new chat prompt');
+    expect(composer).toHaveValue('Unsent new chat prompt');
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(composer).toHaveValue('');
+  });
+
+  it('preserves a draft when switching between chats', async () => {
+  stubConversation('');
+  const user = userEvent.setup();
+
+  renderChat('/chats/chat-1');
+  await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+  await user.type(
+    screen.getByRole('textbox', { name: 'Message' }),
+    'Draft for chat A',
+  );
+
+  await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+
+  await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+  expect(screen.getByRole('textbox', { name: 'Message' }))
+    .toHaveValue('Draft for chat A');
+  });
+
+  it('clears only the current chat draft after sending', async () => {
+  const { sent } = stubConversation(
+    'event: done\ndata: {"messageId":"reply-1","text":"Hello","toolsUsed":[]}\n\n',
+  );
+  const user = userEvent.setup();
+
+  renderChat('/chats/chat-1');
+  await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+  await user.type(
+    screen.getByRole('textbox', { name: 'Message' }),
+    'Draft for chat A',
+  );
+
+  await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+  await user.type(
+    screen.getByRole('textbox', { name: 'Message' }),
+    'Message for chat B{Enter}',
+  );
+
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+  expect(sent).toEqual([
+    { conversationId: 'chat-2', content: 'Message for chat B' },
+  ]);
+
+  await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+  expect(screen.getByRole('textbox', { name: 'Message' }))
+    .toHaveValue('Draft for chat A');
+  });
+
   function stubConversation(stream: string) {
     const requests: string[] = [];
     const sent: unknown[] = [];
@@ -369,6 +432,12 @@ describe('chat workspace', () => {
           data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
         });
       }
+      if (url === '/api/conversation/chat-2/messages') {
+          return Response.json({
+           success: true,
+           data: { messages: [] },
+         });
+        }
       throw new Error(`Unexpected request: ${url}`);
     }));
     return { requests, sent };
@@ -1386,7 +1455,7 @@ describe('chat workspace', () => {
       expect(rec.abort).toHaveBeenCalledOnce();
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Start voice input' })).toBeInTheDocument();
-      expect(input).toHaveValue('Keep draft');
+      expect(input).toHaveValue('');
       expect(input).not.toHaveAttribute('readonly');
       expect(newChatButton).toHaveFocus();
     });
