@@ -1,11 +1,20 @@
+
 import { request, requestStream } from './client.ts';
 
-export type Chat = { id: string; title: string; updatedAt?: string; disabledTools?: string[] };
+export type Chat = {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  pinnedAt?: string | null;
+  disabledTools?: string[];
+};
+
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
   isEstimated?: boolean;
 };
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
@@ -34,14 +43,29 @@ export async function updateChatTools(chatId: string, disabledTools: string[]): 
 }
 
 export async function renameChat(chatId: string, title: string): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ title }),
-  })).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    })
+  ).conversation;
+}
+
+export async function pinChat(chatId: string, pinned: boolean): Promise<Chat> {
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify({ pinned }),
+    })
+  ).conversation;
 }
 
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
-export function streamMessage(content: string, conversationId?: string, disabledTools?: string[]): Promise<Response> {
+export function streamMessage(
+  content: string,
+  conversationId?: string,
+  disabledTools?: string[],
+): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
     body: JSON.stringify({

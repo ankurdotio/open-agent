@@ -53,11 +53,35 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
+  /** Pins or unpins a conversation owned by the signed-in user. */
+  pin: RequestHandler = async (req, res) => {
+    const { conversationId, pinned } = matchedData<{
+      conversationId: string;
+      pinned: boolean;
+    }>(req);
+
+    const conversation = await this.chats.updatePinForUser(conversationId, req.userId!, pinned);
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
+    sendSuccess(res, 200, pinned ? 'Conversation pinned' : 'Conversation unpinned', { conversation });
+  };
+
   /** Replaces the tool settings for a conversation owned by the caller. */
   updateTools: RequestHandler = async (req, res) => {
-    const { conversationId, disabledTools } = matchedData<{ conversationId: string; disabledTools: string[] }>(req);
+    const { conversationId, disabledTools } = matchedData<{
+      conversationId: string;
+      disabledTools: string[];
+    }>(req);
+
     const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
-    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
   };
 
@@ -71,7 +95,11 @@ export class ChatController {
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
-    const { content, conversationId, disabledTools: initialTools } = matchedData<{
+    const {
+      content,
+      conversationId,
+      disabledTools: initialTools,
+    } = matchedData<{
       content: string;
       conversationId?: string;
       disabledTools?: string[];
@@ -84,7 +112,7 @@ export class ChatController {
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools);
-    const chat = existing ?? await this.chats.create(userId, disabledTools);
+    const chat = existing ?? (await this.chats.create(userId, disabledTools));
     const chatId = chat._id.toString();
 
     await this.messages.create({ chatId, userId, role: 'user', content });
@@ -190,7 +218,7 @@ export class ChatController {
       title = fallbackTitle(firstMessage);
     }
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
       return updatedChat?.title;
     } catch (error) {
       console.error(error);
