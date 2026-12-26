@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import airQuality from './airQuality.js';
 import arxivSearch from './arxivSearch.js';
 import bookSearch from './bookSearch.js';
+import cryptoPrice from './cryptoPrice.js';
+import devArticles from './devArticles.js';
 import dictionary from './dictionary.js';
+import distanceBetween from './distanceBetween.js';
 import dnsLookup from './dnsLookup.js';
 import domainLookup from './domainLookup.js';
 import githubRepo from './githubRepo.js';
@@ -10,7 +13,9 @@ import hackerNewsTopStories from './hackerNewsTopStories.js';
 import huggingFaceModelSearch from './huggingFaceModelSearch.js';
 import ifscLookup from './ifscLookup.js';
 import ipCountry from './ipCountry.js';
+import mutualFundNav from './mutualFundNav.js';
 import npmPackage from './npmPackage.js';
+import onThisDay from './onThisDay.js';
 import postalCodeLookup from './postalCodeLookup.js';
 import publicHolidays from './publicHolidays.js';
 import recentEarthquakes from './recentEarthquakes.js';
@@ -31,6 +36,8 @@ const networkTools: NetworkToolCase[] = [
   { name: 'air_quality', invoke: (signal) => airQuality.invoke({ place: 'Delhi' }, { signal }) },
   { name: 'arxiv_search', invoke: (signal) => arxivSearch.invoke({ query: 'transformer', maxResults: 1 }, { signal }) },
   { name: 'book_search', invoke: (signal) => bookSearch.invoke({ query: 'Dune' }, { signal }) },
+  { name: 'crypto_price', invoke: (signal) => cryptoPrice.invoke({ symbol: 'BTC' }, { signal }) },
+  { name: 'dev_articles', invoke: (signal) => devArticles.invoke({ tag: 'javascript' }, { signal }) },
   { name: 'dictionary_lookup', invoke: (signal) => dictionary.invoke({ word: 'hello' }, { signal }) },
   { name: 'dns_lookup', invoke: (signal) => dnsLookup.invoke({ domain: 'example.com', type: 'A' }, { signal }) },
   { name: 'domain_lookup', invoke: (signal) => domainLookup.invoke({ domain: 'example.com' }, { signal }) },
@@ -39,7 +46,9 @@ const networkTools: NetworkToolCase[] = [
   { name: 'huggingface_model_search', invoke: (signal) => huggingFaceModelSearch.invoke({ search: 'llama' }, { signal }) },
   { name: 'ifsc_lookup', invoke: (signal) => ifscLookup.invoke({ ifsc: 'HDFC0000001' }, { signal }) },
   { name: 'ip_country', invoke: (signal) => ipCountry.invoke({ ip: '8.8.8.8' }, { signal }) },
+  { name: 'mutual_fund_nav', invoke: (signal) => mutualFundNav.invoke({ schemeName: 'Parag Parikh' }, { signal }) },
   { name: 'npm_package_info', invoke: (signal) => npmPackage.invoke({ packageName: 'express' }, { signal }) },
+  { name: 'on_this_day', invoke: (signal) => onThisDay.invoke({ month: 1, day: 26 }, { signal }) },
   { name: 'postal_code_lookup', invoke: (signal) => postalCodeLookup.invoke({ pin: '110001' }, { signal }) },
   {
     name: 'public_holidays',
@@ -108,6 +117,40 @@ describe('network tool abort handling', () => {
     const error = await promise.catch((reason: unknown) => reason);
     expect(capturedSignal?.aborted).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(error).toBe(abortReason);
+    expect(String(error)).not.toMatch(/timed out/i);
+  });
+
+  it('distance_between aborts both parallel fetches when the caller signal aborts without reporting a timeout', async () => {
+    const controller = new AbortController();
+    const capturedSignals: Array<AbortSignal | null | undefined> = [];
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignals.push(init?.signal);
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) return;
+        if (signal.aborted) {
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        signal.addEventListener(
+          'abort',
+          () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError')),
+          { once: true },
+        );
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const promise = distanceBetween.invoke({ from: 'Pune', to: 'Goa' }, { signal: controller.signal });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    const abortReason = new DOMException('Client stopped generation', 'AbortError');
+    controller.abort(abortReason);
+
+    const error = await promise.catch((reason: unknown) => reason);
+    expect(capturedSignals.every((signal) => signal?.aborted)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(error).toBe(abortReason);
     expect(String(error)).not.toMatch(/timed out/i);
   });

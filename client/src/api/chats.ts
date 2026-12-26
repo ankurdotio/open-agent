@@ -57,3 +57,8 @@ export function streamMessage(
     signal,
   });
 }
+
+/** Streams a replacement for the latest assistant answer in a conversation. */
+export function streamRegenerate(chatId: string): Promise<Response> {
+  return requestStream(`/conversation/${chatId}/regenerate`, { method: 'POST' });
+}
