@@ -1,5 +1,7 @@
+
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { withSources } from './sources.js';
 
 const BASE_GEOCODING_URL = 'https://geocoding-api.open-meteo.com/v1/search';
 
@@ -125,11 +127,22 @@ export default tool(
 
     const placeName = [location.name, location.admin1, location.country].filter(Boolean).join(', ');
 
-    return JSON.stringify({
+    const content = JSON.stringify({
       place: placeName,
       temperature: current.temperature_2m,
       conditions: weatherConditions[current.weather_code] ?? 'Unknown conditions',
     });
+
+    return withSources(content, [
+      {
+        title: 'Open-Meteo Geocoding API',
+        url: 'https://geocoding-api.open-meteo.com/',
+      },
+      {
+        title: 'Open-Meteo Forecast API',
+        url: 'https://api.open-meteo.com/',
+      },
+    ]);
   },
   {
     name: 'get_current_weather',
@@ -143,5 +156,6 @@ export default tool(
         .max(100, 'Place name is too long.')
         .describe('City or place name, e.g. Pune or Mumbai'),
     }),
+    responseFormat: 'content_and_artifact',
   },
 );

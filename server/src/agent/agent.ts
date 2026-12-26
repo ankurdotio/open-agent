@@ -57,6 +57,7 @@ const answerAfterToolLimitMiddleware = createMiddleware({
 /** Builds the tool-using assistant, optionally with a test or alternate model. */
 export function buildAgent(model?: BaseChatModel, disabledTools: readonly string[] = []) {
   const disabled = new Set(disabledTools);
+
   const agent = createAgent({
     model: model ?? llmService.getChatModel(),
     tools: tools.filter((tool) => !disabled.has(tool.name)),

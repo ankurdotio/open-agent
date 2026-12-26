@@ -99,6 +99,24 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           </ReactMarkdown>
         </div>
       )}
+      {!pending && message.sources && message.sources.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium text-muted">Sources:</span>
+
+          {message.sources.map((source) => (
+            <a
+              key={source.url}
+              href={source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-full border border-border px-3 py-1.5 text-sm text-muted transition-colors hover:bg-hover hover:text-foreground"
+            >
+              {source.title}
+            </a>
+          ))}
+        </div>
+      )}
+
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
@@ -111,7 +129,7 @@ function AssistantMessage({ message, busy, activeTools }: { message: Message; bu
           )}
         </div>
       )}
-    </article>
+      </article>
   );
 }
 

@@ -1,21 +1,34 @@
-import { describe, expect, it } from 'vitest';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIMessage } from '@langchain/core/messages';
 import { buildAgent } from './agent.js';
 import { streamAgentReply } from './streamAgentReply.js';
 import { ScriptedModel } from '../test/scriptedModel.js';
 
 async function collect(
-  generator: AsyncGenerator<Awaited<ReturnType<typeof streamAgentReply>> extends AsyncGenerator<infer T> ? T : never>,
+  generator: AsyncGenerator<
+    Awaited<ReturnType<typeof streamAgentReply>> extends AsyncGenerator<infer T>
+      ? T
+      : never
+  >,
 ) {
   const events = [];
   for await (const event of generator) events.push(event);
   return events;
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
 describe('streamAgentReply', () => {
   it('streams a plain answer as tokens and a final event', async () => {
     const agent = buildAgent(new ScriptedModel([new AIMessage('Hello there.')]));
-    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Hello' }]));
+
+    const events = await collect(
+      streamAgentReply(agent, [{ role: 'user', content: 'Hello' }]),
+    );
 
     expect(events).toContainEqual({ type: 'token', text: 'Hello there.' });
     expect(events.at(-1)).toEqual(
@@ -23,6 +36,7 @@ describe('streamAgentReply', () => {
         type: 'done',
         text: 'Hello there.',
         toolsUsed: [],
+        sources: [],
       }),
     );
   });
@@ -44,15 +58,82 @@ describe('streamAgentReply', () => {
         new AIMessage('The result is 449.82.'),
       ]),
     );
-    const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Calculate 18% of 2499' }]));
 
-    expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'started' });
-    expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'finished' });
+    const events = await collect(
+      streamAgentReply(agent, [
+        { role: 'user', content: 'Calculate 18% of 2499' },
+      ]),
+    );
+
+    expect(events).toContainEqual({
+      type: 'tool',
+      name: 'calculator',
+      status: 'started',
+    });
+
+    expect(events).toContainEqual({
+      type: 'tool',
+      name: 'calculator',
+      status: 'finished',
+    });
+
     expect(events.at(-1)).toEqual(
       expect.objectContaining({
         type: 'done',
         text: 'The result is 449.82.',
         toolsUsed: ['calculator'],
+        sources: [],
+      }),
+    );
+  });
+
+  it('collects sources from tool artifacts', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({
+        name: 'express',
+        version: '5.1.0',
+        description: 'Fast web framework',
+      }),
+    );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const agent = buildAgent(
+      new ScriptedModel([
+        new AIMessage({
+          content: 'Checking the npm package.',
+          tool_calls: [
+            {
+              name: 'npm_package_info',
+              args: { packageName: 'express' },
+              id: 'npm-call',
+              type: 'tool_call',
+            },
+          ],
+        }),
+        new AIMessage('Express latest version is 5.1.0.'),
+      ]),
+    );
+
+    const events = await collect(
+      streamAgentReply(agent, [
+        { role: 'user', content: 'What is the latest Express version?' },
+      ]),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        text: 'Express latest version is 5.1.0.',
+        toolsUsed: ['npm_package_info'],
+        sources: [
+          {
+            title: 'npm Registry',
+            url: 'https://registry.npmjs.org/',
+          },
+        ],
       }),
     );
   });
@@ -60,8 +141,14 @@ describe('streamAgentReply', () => {
   it('propagates an already-aborted signal', async () => {
     const controller = new AbortController();
     controller.abort();
+
     const agent = buildAgent(new ScriptedModel([new AIMessage('Unused')]));
-    const generator = streamAgentReply(agent, [{ role: 'user', content: 'Hello' }], controller.signal);
+
+    const generator = streamAgentReply(
+      agent,
+      [{ role: 'user', content: 'Hello' }],
+      controller.signal,
+    );
 
     await expect(generator.next()).rejects.toThrow();
   });
@@ -96,6 +183,7 @@ describe('streamAgentReply', () => {
      type: 'done',
      text: 'The result is 449.82.',
      toolsUsed: ['calculator'],
+     sources: [],
    });
  });
 });

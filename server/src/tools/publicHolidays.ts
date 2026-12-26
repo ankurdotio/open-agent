@@ -1,6 +1,10 @@
+
 import { tool } from 'langchain';
 import validator from 'validator';
 import { z } from 'zod';
+import { withSources } from './sources.js';
+
+const CALENDARIFIC_API_URL = 'https://calendarific.com/api/v2/holidays';
 
 const countryCode = z
   .string()
@@ -22,22 +26,47 @@ const responseSchema = z.object({
 export default tool(
   async ({ country, year }) => {
     const apiKey = process.env.CALENDARIFIC_API_KEY?.trim();
-    if (!apiKey) throw new Error('Set CALENDARIFIC_API_KEY to look up public holidays.');
 
-    const params = new URLSearchParams({ api_key: apiKey, country, year: String(year), type: 'national' });
-    const res = await fetch(`https://calendarific.com/api/v2/holidays?${params}`, {
+    if (!apiKey) {
+      throw new Error('Set CALENDARIFIC_API_KEY to look up public holidays.');
+    }
+
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      country,
+      year: String(year),
+      type: 'national',
+    });
+
+    const res = await fetch(`${CALENDARIFIC_API_URL}?${params}`, {
       signal: AbortSignal.timeout(10_000),
     });
-    if (!res.ok) throw new Error(`Calendarific lookup failed (HTTP ${res.status}).`);
+
+    if (!res.ok) {
+      throw new Error(`Calendarific lookup failed (HTTP ${res.status}).`);
+    }
 
     const result = responseSchema.safeParse(await res.json());
-    if (!result.success) throw new Error('Invalid holiday response from Calendarific.');
+
+    if (!result.success) {
+      throw new Error('Invalid holiday response from Calendarific.');
+    }
 
     const holidays = result.data.response.holidays;
-    if (holidays.length === 0) return 'No public holidays found.';
 
-    const lines = holidays.map((holiday) => `${holiday.date.iso} - ${holiday.name}`);
-    return lines.join('\n');
+    const content =
+      holidays.length === 0
+        ? 'No public holidays found.'
+        : holidays
+            .map((holiday) => `${holiday.date.iso} - ${holiday.name}`)
+            .join('\n');
+
+    return withSources(content, [
+      {
+        title: 'Calendarific Public Holidays API',
+        url: 'https://calendarific.com/',
+      },
+    ]);
   },
   {
     name: 'public_holidays',
@@ -46,5 +75,6 @@ export default tool(
       country: countryCode.describe('Two-letter ISO country code, e.g. IN'),
       year: z.int().min(1000).max(9999).describe('Four-digit year, e.g. 2026'),
     }),
+    responseFormat: 'content_and_artifact',
   },
 );

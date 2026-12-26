@@ -1,10 +1,18 @@
-import type { TokenUsage } from './chats.ts';
+
+import type { TokenUsage, Source } from './chats.ts';
 
 export type StreamEvent =
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; usage?: TokenUsage }
+  | {
+      type: 'done';
+      messageId: string;
+      text: string;
+      toolsUsed: string[];
+      usage?: TokenUsage;
+      sources?: Source[];
+    }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 

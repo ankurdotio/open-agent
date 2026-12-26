@@ -55,9 +55,11 @@ export class ChatController {
 
   /** Replaces the tool settings for a conversation owned by the caller. */
   updateTools: RequestHandler = async (req, res) => {
+
     const { conversationId, disabledTools } = matchedData<{ conversationId: string; disabledTools: string[] }>(req);
     const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
     if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
   };
 
@@ -71,11 +73,14 @@ export class ChatController {
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */
   sendMessage: RequestHandler = async (req, res) => {
+
     const { content, conversationId, disabledTools: initialTools } = matchedData<{
+
       content: string;
       conversationId?: string;
       disabledTools?: string[];
     }>(req);
+
     const userId = req.userId!;
     if (conversationId && initialTools !== undefined) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Update existing chat tools using the tools endpoint');
@@ -84,6 +89,7 @@ export class ChatController {
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools);
+
     const chat = existing ?? await this.chats.create(userId, disabledTools);
     const chatId = chat._id.toString();
 
@@ -126,6 +132,7 @@ export class ChatController {
             content: event.text,
             toolsUsed: event.toolsUsed,
             ...(event.usage ? { usage: event.usage } : {}),
+            sources: event.sources,
           });
           if (chat.title === DEFAULT_CHAT_TITLE) {
             titleTask = this.nameConversation(chatId, event.text);
@@ -136,6 +143,7 @@ export class ChatController {
             text: event.text,
             toolsUsed: event.toolsUsed,
             ...(event.usage ? { usage: event.usage } : {}),
+            sources: event.sources,
           });
           break;
         }
@@ -190,7 +198,11 @@ export class ChatController {
       title = fallbackTitle(firstMessage);
     }
     try {
-      const updatedChat=await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(
+        chatId,
+        DEFAULT_CHAT_TITLE,
+        title,
+      );
       return updatedChat?.title;
     } catch (error) {
       console.error(error);

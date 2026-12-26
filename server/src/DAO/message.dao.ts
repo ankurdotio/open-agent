@@ -10,6 +10,10 @@ export class MessageDAO {
     content: string;
     toolsUsed?: string[];
     usage?: TokenUsage;
+    sources?: {
+      title: string;
+      url: string;
+    }[];
   }) {
     return MessageModel.create(input);
   }

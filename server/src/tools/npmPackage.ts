@@ -1,16 +1,9 @@
+
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { withSources } from './sources.js';
 
 const packageNameRegex = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i;
-
-const packageNameSchema = z
-  .string()
-  .min(1)
-  .max(214)
-  .regex(packageNameRegex, 'Invalid package name')
-  .refine((name) => !/^[._]/.test(name), {
-    message: 'Invalid package name',
-  });
 
 const responseSchema = z.object({
   name: z.string(),
@@ -20,16 +13,27 @@ const responseSchema = z.object({
 
 export default tool(
   async ({ packageName }) => {
-    const validation = packageNameSchema.safeParse(packageName);
+    const validation = z
+      .string()
+      .min(1)
+      .max(214)
+      .regex(packageNameRegex, 'Invalid package name')
+      .refine((name) => !/^[._]/.test(name), {
+        message: 'Invalid package name',
+      })
+      .safeParse(packageName);
 
     if (!validation.success) {
       throw new Error('Invalid package name');
     }
 
     try {
-      const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`, {
-        signal: AbortSignal.timeout(10_000),
-      });
+      const res = await fetch(
+        `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
+        {
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
 
       if (res.status === 404) {
         throw new Error('Package not found');
@@ -46,12 +50,19 @@ export default tool(
         throw new Error('Invalid response schema');
       }
 
-      return JSON.stringify({
+      const content = JSON.stringify({
         name: validData.data.name,
         version: validData.data.version,
         description: validData.data.description ?? '',
         url: `https://www.npmjs.com/package/${validData.data.name}`,
       });
+
+      return withSources(content, [
+        {
+          title: 'npm Registry',
+          url: 'https://registry.npmjs.org/',
+        },
+      ]);
     } catch (error) {
       if (error instanceof Error) {
         if (error.name === 'TimeoutError') {
@@ -73,7 +84,10 @@ export default tool(
     description:
       'Retrieves the name, latest version, description and URL of an npm package. Use when the user asks for npm package information. npm package names are case-sensitive and almost always lowercase.',
     schema: z.object({
-      packageName: z.string().describe('The npm package name, for example express or @langchain/core'),
+      packageName: z
+        .string()
+        .describe('The npm package name, for example express or @langchain/core'),
     }),
+    responseFormat: 'content_and_artifact',
   },
 );

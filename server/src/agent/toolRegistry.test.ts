@@ -62,7 +62,14 @@ describe('tool registry', () => {
     const files = await readdir(toolsDirectory);
     const indexSource = await readFile(`${toolsDirectory}/index.tools.ts`, 'utf8');
     const unregistered = files
-      .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && file !== 'index.tools.ts')
+    .filter(
+      (file) =>
+        file.endsWith('.ts') &&
+        !file.endsWith('.test.ts') &&
+        file !== 'index.tools.ts' &&
+        file !== 'sources.ts',
+    )
+
       .filter((file) => {
         const name = file.slice(0, -3);
         return !indexSource.includes(`default as ${name} } from './${name}.js'`);

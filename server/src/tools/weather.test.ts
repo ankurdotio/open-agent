@@ -1,25 +1,26 @@
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import weather from './weather.js';
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 describe('weather tool', () => {
-  it('returns current weather for a valid place', async () => {
-    const mockFetch = vi.fn();
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
-    mockFetch
+  it('returns current weather with source artifact', async () => {
+    const fetchMock = vi
+      .fn()
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
             results: [
               {
-                name: 'Pune',
-                latitude: 18.52,
-                longitude: 73.85,
-                admin1: 'Maharashtra',
+                name: 'Mumbai',
+                latitude: 19.076,
+                longitude: 72.8777,
                 country: 'India',
+                admin1: 'Maharashtra',
               },
             ],
           }),
@@ -30,53 +31,153 @@ describe('weather tool', () => {
         new Response(
           JSON.stringify({
             current: {
-              temperature_2m: 27,
-              weather_code: 2,
+              temperature_2m: 30,
+              weather_code: 0,
             },
           }),
           { status: 200 },
         ),
       );
 
-    vi.stubGlobal('fetch', mockFetch);
+    vi.stubGlobal('fetch', fetchMock);
 
-    const result = await weather.invoke({ place: 'Pune' });
-    const parsed = JSON.parse(result);
-
-    expect(parsed).toEqual({
-      place: 'Pune, Maharashtra, India',
-      temperature: 27,
-      conditions: 'Partly cloudy',
+    const result = await weather.func({
+      place: 'Mumbai',
     });
 
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    if (!Array.isArray(result)) {
+      throw new Error('Expected weather tool to return content and artifact.');
+    }
+
+    const [content, artifact] = result;
+
+    expect(JSON.parse(content)).toEqual({
+      place: 'Mumbai, Maharashtra, India',
+      temperature: 30,
+      conditions: 'Clear sky',
+    });
+
+    expect(artifact.sources).toEqual([
+      {
+        title: 'Open-Meteo Geocoding API',
+        url: 'https://geocoding-api.open-meteo.com/',
+      },
+      {
+        title: 'Open-Meteo Forecast API',
+        url: 'https://api.open-meteo.com/',
+      },
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('throws an error when the location is not found', async () => {
-    const mockFetch = vi.fn().mockResolvedValueOnce(
+  it('throws an error when location is not found', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
       new Response(JSON.stringify({ results: [] }), {
         status: 200,
       }),
     );
 
-    vi.stubGlobal('fetch', mockFetch);
+    vi.stubGlobal('fetch', fetchMock);
 
-    await expect(weather.invoke({ place: 'UnknownPlace123' })).rejects.toThrow('Unable to find the location');
+    await expect(
+      weather.func({ place: 'UnknownPlace' }),
+    ).rejects.toThrow('Unable to find the location "UnknownPlace".');
 
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('throws an error when the geocoding API fails', async () => {
-    const mockFetch = vi.fn().mockResolvedValueOnce(
-      new Response('Service unavailable', {
-        status: 503,
+  it('throws an error when location coordinates are invalid', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              name: 'Mumbai',
+              latitude: Number.NaN,
+              longitude: 72.8777,
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      weather.func({ place: 'Mumbai' }),
+    ).rejects.toThrow(
+      'Weather service returned invalid location coordinates.',
+    );
+  });
+
+  it('throws an error when forecast data is incomplete', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                name: 'Mumbai',
+                latitude: 19.076,
+                longitude: 72.8777,
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            current: {
+              temperature_2m: 30,
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      weather.func({ place: 'Mumbai' }),
+    ).rejects.toThrow(
+      'Weather service returned incomplete current conditions.',
+    );
+  });
+
+  it('throws an error when weather service returns HTTP error', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response('Internal Server Error', {
+        status: 500,
       }),
     );
 
-    vi.stubGlobal('fetch', mockFetch);
+    vi.stubGlobal('fetch', fetchMock);
 
-    await expect(weather.invoke({ place: 'Pune' })).rejects.toThrow('HTTP error (503)');
+    await expect(
+      weather.func({ place: 'Mumbai' }),
+    ).rejects.toThrow(
+      'Weather service returned an HTTP error (500).',
+    );
+  });
 
-    expect(mockFetch).toHaveBeenCalledTimes(1);
+  it('throws an error when weather service returns invalid JSON', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response('Invalid JSON', {
+        status: 200,
+      }),
+    );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      weather.func({ place: 'Mumbai' }),
+    ).rejects.toThrow(
+      'Weather service returned an invalid response.',
+    );
   });
 });
