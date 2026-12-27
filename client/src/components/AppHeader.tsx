@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { RefObject } from 'react';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -12,9 +13,21 @@ type Props = {
   onMenuClick: () => void;
   messages?: readonly Message[];
   busy?: boolean;
+  onFindClick?: () => void;
+  findDisabled?: boolean;
+  findButtonRef?: RefObject<HTMLDivElement | null>;
 };
 
-export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [], busy = false }: Props) {
+export function AppHeader({
+  title,
+  sidebarCollapsed,
+  onMenuClick,
+  messages = [],
+  busy = false,
+  onFindClick,
+  findDisabled = false,
+  findButtonRef,
+}: Props) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
 
@@ -54,6 +67,20 @@ export function AppHeader({ title, sidebarCollapsed, onMenuClick, messages = [],
         <p role="alert" className="text-xs text-danger">
           {exportError}
         </p>
+      )}
+      {onFindClick && (
+        <div ref={findButtonRef} className="inline-flex">
+          <button
+            type="button"
+            onClick={onFindClick}
+            disabled={findDisabled || messages.length === 0}
+            aria-label="Find in chat"
+            title="Find in chat"
+            className="rounded-full bg-field px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Find
+          </button>
+        </div>
       )}
       <button
         type="button"

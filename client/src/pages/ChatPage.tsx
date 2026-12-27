@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
+import { FindBar } from '../components/FindBar.tsx'; // या ../components/FindBar.tsx (ChatPage.tsx pages/ में है, तो ../components/FindBar.tsx)
+import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
 import {
   getChat,
   listChats,
@@ -54,6 +56,67 @@ export function isNearBottom(
   return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
 }
 
+type HighlightRegistry = {
+  clear: () => void;
+  set: (name: string, highlight: unknown) => void;
+  delete: (name: string) => void;
+};
+
+type HighlightCtor = new (...ranges: Range[]) => unknown;
+
+function getHighlightApi(): { registry: HighlightRegistry; Highlight: HighlightCtor } | null {
+  const win = window as unknown as {
+    CSS?: { highlights?: HighlightRegistry };
+    Highlight?: HighlightCtor;
+  };
+  if (!win.CSS?.highlights || !win.Highlight) return null;
+  return { registry: win.CSS.highlights, Highlight: win.Highlight };
+}
+
+function collectTextRanges(container: HTMLElement, query: string): Range[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      if (parent.closest('[role="search"], button, [aria-hidden="true"]')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return node.textContent ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+
+  const entries: { node: Text; start: number; end: number }[] = [];
+  let fullText = '';
+  let current = walker.nextNode();
+  while (current) {
+    const textNode = current as Text;
+    const text = textNode.textContent ?? '';
+    const start = fullText.length;
+    fullText += text;
+    entries.push({ node: textNode, start, end: fullText.length });
+    current = walker.nextNode();
+  }
+
+  const matches = findMatches(fullText, trimmed);
+  const ranges: Range[] = [];
+
+  for (const match of matches) {
+    const startEntry = entries.find((e) => e.end > match.start && e.start <= match.start);
+    const endEntry = entries.find((e) => e.end >= match.end && e.start < match.end);
+    if (!startEntry || !endEntry) continue;
+
+    const range = document.createRange();
+    range.setStart(startEntry.node, Math.max(0, match.start - startEntry.start));
+    range.setEnd(endEntry.node, Math.min(endEntry.node.length, match.end - endEntry.start));
+    ranges.push(range);
+  }
+
+  return ranges;
+}
+
 export function ChatPage() {
   const { chatId } = useParams();
   const navigate = useNavigate();
@@ -87,11 +150,93 @@ export function ChatPage() {
   const disabledTools = chatId
     ? (chats.find((chat) => chat.id === chatId)?.disabledTools ?? [])
     : newChatDisabledTools;
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [matchCount, setMatchCount] = useState(0);
+  const findButtonRef = useRef<HTMLDivElement | null>(null);
+  function closeFind(restoreFocus = false) {
+    setFindOpen(false);
+    setFindQuery('');
+    setActiveMatchIndex(0);
+    setMatchCount(0);
+
+    const api = getHighlightApi();
+    if (api) {
+      api.registry.delete('chat-find-match');
+      api.registry.delete('chat-find-match-active');
+    }
+
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        findButtonRef.current?.querySelector('button')?.focus();
+      });
+    }
+  }
 
   function resetAutoScroll() {
     isNearBottomRef.current = true;
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
   }
+
+  function handleNextMatch() {
+  if (matchCount === 0) return;
+  setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'next'));
+}
+
+function handlePrevMatch() {
+  if (matchCount === 0) return;
+  setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'prev'));
+}
+
+  useEffect(() => {
+    closeFind(false);
+  }, [chatId]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    const api = getHighlightApi();
+
+    if (!findOpen || !container || !findQuery.trim()) {
+      setMatchCount(0);
+      setActiveMatchIndex(0);
+      if (api) {
+        api.registry.delete('chat-find-match');
+        api.registry.delete('chat-find-match-active');
+      }
+      return;
+    }
+
+    const ranges = collectTextRanges(container, findQuery);
+    setMatchCount(ranges.length);
+
+    if (ranges.length === 0) {
+      setActiveMatchIndex(0);
+      if (api) {
+        api.registry.delete('chat-find-match');
+        api.registry.delete('chat-find-match-active');
+      }
+      return;
+    }
+
+    const safeIndex = activeMatchIndex >= ranges.length ? 0 : activeMatchIndex;
+    if (safeIndex !== activeMatchIndex) {
+      setActiveMatchIndex(safeIndex);
+    }
+
+    if (api) {
+      api.registry.set('chat-find-match', new api.Highlight(...ranges));
+      const activeRange = ranges[safeIndex];
+      if (activeRange) {
+        api.registry.set('chat-find-match-active', new api.Highlight(activeRange));
+        const anchorElement =
+          activeRange.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (activeRange.startContainer as Element)
+            : activeRange.startContainer.parentElement;
+        anchorElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [activeMatchIndex, findOpen, findQuery, messages, messagesLoading]);
 
   useEffect(() => {
     currentChatId.current = chatId;
@@ -513,7 +658,27 @@ export function ChatPage() {
           onMenuClick={openSidebar}
           messages={messages}
           busy={busy}
+          onFindClick={() => setFindOpen((prev) => !prev)}
+          findButtonRef={findButtonRef}
         />
+        {findOpen && (
+          <div className="px-5 pb-2 sm:px-10">
+            <div className="mx-auto flex max-w-3xl justify-end">
+              <FindBar
+                query={findQuery}
+                matchCount={matchCount}
+                activeIndex={activeMatchIndex}
+                onQueryChange={(value) => {
+                  setFindQuery(value);
+                  setActiveMatchIndex(0);
+                }}
+                onNext={handleNextMatch}
+                onPrev={handlePrevMatch}
+                onClose={() => closeFind(true)}
+              />
+            </div>
+          </div>
+        )}
 
         <section
           ref={scrollContainerRef}

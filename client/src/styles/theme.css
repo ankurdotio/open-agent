@@ -27,6 +27,9 @@
   --code-comment: #777d77;
   --code-function: #245f9c;
   --code-operator: #7b4b91;
+  --find-match: rgba(250, 204, 21, 0.35);
+  --find-match-active: rgba(249, 115, 22, 0.55);
+  --find-match-active-line: #c2410c;
 }
 
 html[data-theme='dark'] {
@@ -52,6 +55,9 @@ html[data-theme='dark'] {
   --code-comment: #82918a;
   --code-function: #82aaff;
   --code-operator: #89ddff;
+  --find-match: rgba(250, 204, 21, 0.28);
+  --find-match-active: rgba(251, 146, 60, 0.45);
+  --find-match-active-line: #fdba74;
 }
 
 @theme inline {
@@ -256,4 +262,16 @@ html[data-theme='dark'] {
   .listening-bar {
     animation: none;
   }
+}
+
+::highlight(chat-find-match) {
+  background-color: var(--find-match);
+  color: inherit;
+}
+
+::highlight(chat-find-match-active) {
+  background-color: var(--find-match-active);
+  color: inherit;
+  text-decoration: underline 2px solid var(--find-match-active-line);
+  text-underline-offset: 2px;
 }
