@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import { CopyButton } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 import { chatToMarkdown, chatTitleToFilename } from '../utils/chatMarkdown.ts';
+import { ApiError, exportUserData } from '../api/client.ts';
 
 type Props = {
   title: string;
@@ -22,6 +24,9 @@ export function AppHeader({
   messages = [],
   busy = false,
 }: Props) {
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+
   const conversationText = messages
     .map((message) => `${message.role}: ${message.content}`)
     .join('\n\n');
@@ -46,6 +51,18 @@ export function AppHeader({
     URL.revokeObjectURL(url);
   }
 
+  async function handleExportData() {
+    if (exporting) return;
+    setExportError('');
+    setExporting(true);
+    try {
+      await exportUserData();
+    } catch (error) {
+      setExportError(error instanceof ApiError ? error.message : 'Export failed. Check your connection.');
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
     <header className="flex h-18 shrink-0 items-center gap-2 px-4 sm:px-6 lg:px-10">
       <IconButton
@@ -63,11 +80,24 @@ export function AppHeader({
       <CopyButton
         text={conversationText}
         label="Copy conversation"
-        disabled={messages.length==0 || loading || busy}
+        disabled={messages.length === 0 || loading || busy}
         showLabel
         className="!inline-flex !h-10 !w-auto shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-text"
       />
 
+      {exportError && (
+        <p role="alert" className="text-xs text-danger">
+          {exportError}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => void handleExportData()}
+        disabled={exporting}
+        className="rounded-full bg-field px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-hover disabled:opacity-60"
+      >
+        {exporting ? 'Exporting…' : 'Export my data'}
+      </button>
       <IconButton
         label="Export chat as Markdown"
         onClick={exportChat}
