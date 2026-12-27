@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { exportUserData, request, setAccessToken, setUnauthorizedHandler } from './client.ts';
+import {
+  ApiError,
+  exportUserData,
+  request,
+  requestStream,
+  setAccessToken,
+  setUnauthorizedHandler,
+} from './client.ts';
 
 const success = <T>(data: T, status = 200) =>
   new Response(JSON.stringify({ success: true, message: 'ok', data }), {
@@ -94,6 +101,101 @@ describe('API client refresh handling', () => {
 
     const nextRequestHeaders = fetchMock.mock.calls[3]?.[1]?.headers as Headers;
     expect(nextRequestHeaders.get('Authorization')).toBeNull();
+  });
+
+  it('throws ApiError instead of SyntaxError for non-JSON responses in request()', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn()
+        .mockResolvedValueOnce(
+          new Response('Bad Gateway', {
+            status: 502,
+            statusText: 'Bad Gateway',
+            headers: { 'Content-Type': 'text/html' },
+          }),
+        )
+        .mockResolvedValueOnce(new Response('', { status: 500 }))
+        .mockResolvedValueOnce(
+          new Response('<html>not json</html>', {
+            status: 200,
+            statusText: 'OK',
+            headers: { 'Content-Type': 'text/html' },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: false,
+              message: 'Validation failed',
+              error: {
+                code: 'VALIDATION_ERROR',
+                details: [{ field: 'content', message: 'Required' }],
+              },
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ),
+    );
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      message: 'Bad Gateway',
+    });
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 500,
+      message: 'Request failed',
+    });
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 200,
+      message: 'Request failed',
+    });
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      message: 'Validation failed',
+      errors: [{ field: 'content', message: 'Required' }],
+    });
+  });
+
+  it('throws ApiError instead of SyntaxError for non-JSON responses in requestStream()', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn()
+        .mockResolvedValueOnce(
+          new Response('Bad Gateway', {
+            status: 502,
+            statusText: 'Bad Gateway',
+            headers: { 'Content-Type': 'text/html' },
+          }),
+        )
+        .mockResolvedValueOnce(failure(401))
+        .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+        .mockResolvedValueOnce(
+          new Response('Bad Gateway', {
+            status: 502,
+            statusText: 'Bad Gateway',
+            headers: { 'Content-Type': 'text/html' },
+          }),
+        ),
+    );
+
+    await expect(
+      requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }),
+    ).rejects.toBeInstanceOf(ApiError);
+
+    await expect(
+      requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      message: 'Bad Gateway',
+    });
   });
 });
 

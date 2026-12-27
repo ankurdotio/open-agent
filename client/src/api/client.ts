@@ -30,6 +30,26 @@ export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
 }
 
+async function parseJsonSafe<T>(response: Response): Promise<ApiEnvelope<T> | null> {
+  try {
+    return (await response.json()) as ApiEnvelope<T>;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+function toApiError(response: Response, payload: ApiEnvelope<unknown> | null): ApiError {
+  if (payload && payload.success === false) {
+    return new ApiError(payload.message, response.status, payload.error.details);
+  }
+  const fallback =
+    response.statusText && response.statusText !== 'OK'
+      ? response.statusText
+      : 'Request failed';
+  return new ApiError(fallback, response.status);
+}
+
 async function refreshAccessToken(): Promise<string | null> {
   if (!refreshRequest) {
     refreshRequest = fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
@@ -77,10 +97,9 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
-  const payload = (await response.json()) as ApiEnvelope<T>;
-  if (!response.ok || !payload.success) {
-    if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
-    throw new ApiError(response.statusText || 'Request failed', response.status);
+  const payload = await parseJsonSafe<T>(response);
+  if (!response.ok || !payload?.success) {
+    throw toApiError(response, payload);
   }
   return payload.data;
 }
@@ -108,9 +127,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
       onUnauthorized();
     }
     if (!retried.ok) {
-      const payload = (await retried.json()) as ApiEnvelope<unknown>;
-      if (!payload.success) throw new ApiError(payload.message, retried.status, payload.error.details);
-      throw new ApiError(retried.statusText || 'Request failed', retried.status);
+      throw toApiError(retried, await parseJsonSafe<unknown>(retried));
     }
     return retried;
   }
@@ -119,9 +136,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
     onUnauthorized();
   }
   if (!response.ok) {
-    const payload = (await response.json()) as ApiEnvelope<unknown>;
-    if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
-    throw new ApiError(response.statusText || 'Request failed', response.status);
+    throw toApiError(response, await parseJsonSafe<unknown>(response));
   }
   return response;
 }
