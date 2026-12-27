@@ -25,6 +25,7 @@ export function createChatRouter(controller: ChatController): Router {
   router.use(requireAuth);
 
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
+  router.post('/:conversationId/regenerate', conversationIdValidators, validate, controller.regenerate);
   router.get('/', controller.list);
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
   router.patch('/:conversationId/pin', pinConversationValidators, validate, controller.pin);
