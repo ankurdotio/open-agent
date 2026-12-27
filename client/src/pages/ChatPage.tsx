@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
-import { FindBar } from '../components/FindBar.tsx'; // या ../components/FindBar.tsx (ChatPage.tsx pages/ में है, तो ../components/FindBar.tsx)
+import { FindBar } from '../components/FindBar.tsx';
 import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
 import {
   getChat,
@@ -30,6 +30,8 @@ const SCROLL_UP_TOLERANCE = 4;
 const RESUME_AUTOSCROLL_THRESHOLD = 24;
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'quietchat:sidebar-collapsed';
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+const FIND_MATCH_HIGHLIGHT = 'chat-find-match';
+const FIND_MATCH_ACTIVE_HIGHLIGHT = 'chat-find-match-active';
 
 function readSidebarCollapsed(): boolean {
   try {
@@ -73,11 +75,18 @@ function getHighlightApi(): { registry: HighlightRegistry; Highlight: HighlightC
   return { registry: win.CSS.highlights, Highlight: win.Highlight };
 }
 
-function collectTextRanges(container: HTMLElement, query: string): Range[] {
+function clearFindHighlights() {
+  const api = getHighlightApi();
+  if (!api) return;
+  api.registry.delete(FIND_MATCH_HIGHLIGHT);
+  api.registry.delete(FIND_MATCH_ACTIVE_HIGHLIGHT);
+}
+
+function collectTextRangesInElement(element: HTMLElement, query: string): Range[] {
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
@@ -117,6 +126,41 @@ function collectTextRanges(container: HTMLElement, query: string): Range[] {
   return ranges;
 }
 
+function collectMessageRanges(container: HTMLElement, query: string): Range[] {
+  const messageElements = Array.from(container.querySelectorAll<HTMLElement>('[data-message-id]'));
+  if (messageElements.length === 0) {
+    return collectTextRangesInElement(container, query);
+  }
+
+  const ranges: Range[] = [];
+  for (const messageEl of messageElements) {
+    ranges.push(...collectTextRangesInElement(messageEl, query));
+  }
+  return ranges;
+}
+
+function scrollRangeIntoView(container: HTMLElement, range: Range) {
+  const rect = range.getBoundingClientRect();
+  const hasRect = rect.width > 0 || rect.height > 0;
+
+  if (hasRect) {
+    const containerRect = container.getBoundingClientRect();
+    const targetTop =
+      rect.top - containerRect.top + container.scrollTop - container.clientHeight / 2;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: 'smooth',
+    });
+    return;
+  }
+
+  const anchorElement =
+    range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.startContainer as Element)
+      : range.startContainer.parentElement;
+  anchorElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 export function ChatPage() {
   const { chatId } = useParams();
   const navigate = useNavigate();
@@ -144,6 +188,7 @@ export function ChatPage() {
   const regenerationInProgress = useRef(false);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
+  const lastScrolledFindKeyRef = useRef<string | null>(null);
   const title = chats.find((chat) => chat.id === chatId)?.title || 'New chat';
   const messagesLoading = chatId !== undefined && settledChatId !== chatId;
   const activeTitle = chats.find((chat) => chat.id === chatId)?.title;
@@ -155,17 +200,14 @@ export function ChatPage() {
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [matchCount, setMatchCount] = useState(0);
   const findButtonRef = useRef<HTMLDivElement | null>(null);
+
   function closeFind(restoreFocus = false) {
     setFindOpen(false);
     setFindQuery('');
     setActiveMatchIndex(0);
     setMatchCount(0);
-
-    const api = getHighlightApi();
-    if (api) {
-      api.registry.delete('chat-find-match');
-      api.registry.delete('chat-find-match-active');
-    }
+    lastScrolledFindKeyRef.current = null;
+    clearFindHighlights();
 
     if (restoreFocus) {
       requestAnimationFrame(() => {
@@ -180,42 +222,44 @@ export function ChatPage() {
   }
 
   function handleNextMatch() {
-  if (matchCount === 0) return;
-  setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'next'));
-}
+    if (matchCount === 0) return;
+    setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'next'));
+  }
 
-function handlePrevMatch() {
-  if (matchCount === 0) return;
-  setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'prev'));
-}
+  function handlePrevMatch() {
+    if (matchCount === 0) return;
+    setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'prev'));
+  }
 
   useEffect(() => {
     closeFind(false);
   }, [chatId]);
 
   useEffect(() => {
+    return () => {
+      clearFindHighlights();
+    };
+  }, []);
+
+  useEffect(() => {
     const container = scrollContainerRef.current;
     const api = getHighlightApi();
+    const trimmedQuery = findQuery.trim();
 
-    if (!findOpen || !container || !findQuery.trim()) {
+    if (!findOpen || !container || !trimmedQuery) {
       setMatchCount(0);
       setActiveMatchIndex(0);
-      if (api) {
-        api.registry.delete('chat-find-match');
-        api.registry.delete('chat-find-match-active');
-      }
+      lastScrolledFindKeyRef.current = null;
+      clearFindHighlights();
       return;
     }
 
-    const ranges = collectTextRanges(container, findQuery);
+    const ranges = collectMessageRanges(container, trimmedQuery);
     setMatchCount(ranges.length);
 
     if (ranges.length === 0) {
       setActiveMatchIndex(0);
-      if (api) {
-        api.registry.delete('chat-find-match');
-        api.registry.delete('chat-find-match-active');
-      }
+      clearFindHighlights();
       return;
     }
 
@@ -224,19 +268,20 @@ function handlePrevMatch() {
       setActiveMatchIndex(safeIndex);
     }
 
+    const activeRange = ranges[safeIndex];
     if (api) {
-      api.registry.set('chat-find-match', new api.Highlight(...ranges));
-      const activeRange = ranges[safeIndex];
+      api.registry.set(FIND_MATCH_HIGHLIGHT, new api.Highlight(...ranges));
       if (activeRange) {
-        api.registry.set('chat-find-match-active', new api.Highlight(activeRange));
-        const anchorElement =
-          activeRange.startContainer.nodeType === Node.ELEMENT_NODE
-            ? (activeRange.startContainer as Element)
-            : activeRange.startContainer.parentElement;
-        anchorElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        api.registry.set(FIND_MATCH_ACTIVE_HIGHLIGHT, new api.Highlight(activeRange));
       }
     }
-  }, [activeMatchIndex, findOpen, findQuery, messages, messagesLoading]);
+
+    const scrollKey = `${chatId ?? ''}|${trimmedQuery}|${safeIndex}`;
+    if (activeRange && lastScrolledFindKeyRef.current !== scrollKey) {
+      lastScrolledFindKeyRef.current = scrollKey;
+      scrollRangeIntoView(container, activeRange);
+    }
+  }, [activeMatchIndex, chatId, findOpen, findQuery, messages, messagesLoading]);
 
   useEffect(() => {
     currentChatId.current = chatId;
@@ -273,7 +318,6 @@ function handlePrevMatch() {
       setSettledChatId(undefined);
       setMessages([]);
     } else if (startedChatId.current === chatId) {
-      // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
       resetAutoScroll();
@@ -320,17 +364,15 @@ function handlePrevMatch() {
     }
   }, [messages]);
 
-  // Show the open chat's title in the browser tab. The cleanup restores the default
-  // when the title changes and when this page unmounts, for example after sign-out.
   useEffect(() => {
     document.title = activeTitle ? `${activeTitle} · QuietChat` : 'QuietChat';
     return () => {
       document.title = 'QuietChat';
     };
   }, [activeTitle]);
-    const markResponseDone = useBackgroundDoneTitle(activeTitle);
-    
-  // The server creates a conversation with the first message, so a new chat is just the empty composer.
+
+  const markResponseDone = useBackgroundDoneTitle(activeTitle);
+
   function newChat() {
     abortVoice();
     setError('');
@@ -549,9 +591,6 @@ function handlePrevMatch() {
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
-        // The server has saved the message, so move this chat to the top instead of waiting
-        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
-        // even when another chat is selected, so the sidebar always matches the server's order.
         const sentChatId = event.conversationId;
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
@@ -577,7 +616,6 @@ function handlePrevMatch() {
       refreshChat(event.conversationId);
       if (!responseIsVisible) return;
 
-      // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
       navigate(`/chats/${event.conversationId}`, { replace: true });

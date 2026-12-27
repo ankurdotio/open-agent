@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -26,6 +26,13 @@ const suggestions = [
   'Help me plan a calm, focused workday',
   'Explain a tricky idea in simple words',
 ];
+
+const markdownRehypePlugins = [rehypeHighlight];
+
+const markdownComponents = {
+  pre: ({ children }: { children?: ReactNode }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+  img: () => null,
+};
 
 export function MessageList({
   messages,
@@ -78,6 +85,7 @@ export function MessageList({
         return message.role === 'user' ? (
           <article
             key={message.id}
+            data-message-id={message.id}
             className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text"
           >
             {message.content}
@@ -97,7 +105,7 @@ export function MessageList({
   );
 }
 
-function AssistantMessage({
+const AssistantMessage = memo(function AssistantMessage({
   message,
   busy,
   activeTools,
@@ -116,7 +124,7 @@ function AssistantMessage({
     : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
   const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
   return (
-    <article>
+    <article data-message-id={message.id}>
       {(tools.length > 0 || thinking) && (
         <div className="mb-4 flex flex-wrap gap-2">
           {tools.map((tool) => (
@@ -128,11 +136,8 @@ function AssistantMessage({
       {message.content && (
         <div className="markdown-content leading-8">
           <ReactMarkdown
-            rehypePlugins={[rehypeHighlight]}
-            components={{
-              pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
-              img: () => null,
-            }}
+            rehypePlugins={markdownRehypePlugins}
+            components={markdownComponents}
           >
             {message.content}
           </ReactMarkdown>
@@ -158,7 +163,7 @@ function AssistantMessage({
       )}
     </article>
   );
-}
+});
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);

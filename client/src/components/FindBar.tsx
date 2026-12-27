@@ -1,7 +1,6 @@
-import { useEffect, useRef } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 
-interface FindBarProps {
+type Props = {
   query: string;
   matchCount: number;
   activeIndex: number;
@@ -9,7 +8,7 @@ interface FindBarProps {
   onNext: () => void;
   onPrev: () => void;
   onClose: () => void;
-}
+};
 
 export function FindBar({
   query,
@@ -19,95 +18,66 @@ export function FindBar({
   onNext,
   onPrev,
   onClose,
-}: FindBarProps) {
+}: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
-    inputRef.current?.select();
   }, []);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  function handleContainerKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();
-      return;
     }
+  }
 
+  function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (event.shiftKey) {
-        onPrev();
-      } else {
-        onNext();
-      }
+      if (event.shiftKey) onPrev();
+      else onNext();
     }
-  };
+  }
 
-  const countLabel =
-    query.trim().length === 0
-      ? ''
-      : matchCount === 0
-        ? 'No matches'
-        : `${activeIndex + 1} of ${matchCount}`;
+  const counterText = !query.trim()
+    ? ''
+    : matchCount === 0
+      ? 'No matches'
+      : `${activeIndex + 1} of ${matchCount}`;
 
   return (
     <div
       role="search"
       aria-label="Find in chat"
-      className="flex items-center gap-2 rounded-[var(--radius)] border border-[var(--hover)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] shadow-sm"
+      onKeyDown={handleContainerKeyDown}
+      className="flex w-full max-w-full flex-wrap items-center gap-1.5 rounded-2xl bg-field px-3 py-1.5 sm:w-auto sm:flex-nowrap sm:rounded-full"
     >
       <input
         ref={inputRef}
-        type="text"
+        type="search"
         value={query}
         onChange={(e) => onQueryChange(e.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder="Find in chat..."
-        aria-label="Find in chat"
-        className="w-44 bg-transparent text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none sm:w-60"
+        onKeyDown={handleInputKeyDown}
+        placeholder="Find in chat"
+        className="min-w-0 flex-1 bg-transparent text-xs text-text outline-none sm:w-44 sm:flex-initial"
       />
-
-      {countLabel && (
-        <span
-          aria-live="polite"
-          className="min-w-16 text-right text-xs text-[var(--muted)]"
-        >
-          {countLabel}
+      {counterText && (
+        <span aria-live="polite" className="shrink-0 text-[11px] text-muted">
+          {counterText}
         </span>
       )}
-
-      <button
-        type="button"
-        onClick={onPrev}
-        disabled={matchCount === 0}
-        aria-label="Previous match"
-        title="Previous match (Shift+Enter)"
-        className="rounded-lg px-2 py-1 text-[var(--text)] hover:bg-[var(--hover)] disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        ↑
-      </button>
-
-      <button
-        type="button"
-        onClick={onNext}
-        disabled={matchCount === 0}
-        aria-label="Next match"
-        title="Next match (Enter)"
-        className="rounded-lg px-2 py-1 text-[var(--text)] hover:bg-[var(--hover)] disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        ↓
-      </button>
-
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close find in chat"
-        title="Close (Esc)"
-        className="rounded-lg px-2 py-1 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]"
-      >
-        ✕
-      </button>
+      <div className="flex shrink-0 items-center gap-1">
+        <button type="button" onClick={onPrev} disabled={matchCount === 0} aria-label="Previous match">
+          ↑
+        </button>
+        <button type="button" onClick={onNext} disabled={matchCount === 0} aria-label="Next match">
+          ↓
+        </button>
+        <button type="button" onClick={onClose} aria-label="Close find">
+          ×
+        </button>
+      </div>
     </div>
   );
 }
