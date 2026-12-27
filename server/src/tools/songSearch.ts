@@ -65,83 +65,91 @@ function formatSong(track: ITuneTrack): string {
     return fields.join(" | ")
 }
 
-async function searchSongs(query: string, limit: number): Promise<string>{
+
+async function searchSongs(query: string, limit: number): Promise<string> {
     const params = new URLSearchParams({
         term: query,
         media: "music",
         entity: "song",
         country: "IN",
         limit: String(limit)
-    })
+    });
 
     const url = `https://itunes.apple.com/search?${params.toString()}`;
 
+    let response: Response;
+
+    
     try {
-        const response = await fetch(url, {
+        response = await fetch(url, {
             signal: AbortSignal.timeout(10_000),
         });
-
-        if (response.status === 403 || response.status === 429) {
-            throw new Error( "Too many requests. Please try again later.")
-        }
-
-        if (!response.ok) {
-            throw new Error(`Song search failed with HTTP ${response.status}.`)
-        }
-
-        let data: ITuneResponse ;
-
-        try {
-            data  = await response.json()
-        } catch  {
-            throw new Error("Song search returned invalid JSON data.")
-        }
-
-        if (
-            typeof data !== "object" ||
-            data === null ||
-            !("results" in data) ||
-            !Array.isArray(data.results) || 
-            !data.results.every(
-                (item) => 
-                    typeof item === "object" && 
-                        item !== null && 
-                        !Array.isArray(item)
-                
-            )
-        ) {
-            throw new Error("Song search returned unexpected data.")
-        }
-
-        const results = data.results as ITuneTrack[];
-
-        if (results.length === 0) {
-            throw new Error(`No songs found for "${query}".`)
-        }
-
-        const formattedSongs = results.map(formatSong).filter((song) => song.length > 0);
-
-        if (formattedSongs.length === 0) {
-            throw new Error("Song search returned unexpected data.")
-        }
-
-        return formattedSongs
-            .map((song, index) => `${index + 1} . ${song}`)
-            .join("\n");
-        
-        
     } catch (error) {
         if (error instanceof Error && error.name === "TimeoutError") {
             throw new Error("Song search request timed out after 10 seconds.");
         }
 
-        if (error instanceof Error) {
-            throw error;
-        }
-
-        throw new Error("An unexpected song search error occurred.");
+        throw new Error(
+            `Song search service is currently unavailable: ${
+                error instanceof Error ? error.message : "Unknown network error."
+            }`
+        );
     }
+
+    
+    if (response.status === 403 || response.status === 429) {
+        throw new Error("Too many requests. Please try again later.");
+    }
+
+    if (!response.ok) {
+        throw new Error(`Song search failed with HTTP ${response.status}.`);
+    }
+
+    let data: ITuneResponse;
+
+    try {
+        data = await response.json();
+    } catch {
+        throw new Error("Song search returned invalid JSON data.");
+    }
+
+    
+    if (
+        typeof data !== "object" ||
+        data === null ||
+        !("results" in data) ||
+        !Array.isArray(data.results) ||
+        !data.results.every(
+            (item) =>
+                typeof item === "object" &&
+                item !== null &&
+                !Array.isArray(item)
+        )
+    ) {
+        throw new Error("Song search returned unexpected data.");
+    }
+
+    const results = data.results as ITuneTrack[];
+
+    if (results.length === 0) {
+        throw new Error(`No songs found for "${query}".`);
+    }
+
+    
+    const formattedSongs = results
+        .map(formatSong)
+        .filter((song) => song.length > 0)
+        .slice(0, limit);
+
+    if (formattedSongs.length === 0) {
+        throw new Error("Song search returned unexpected data.");
+    }
+
+    return formattedSongs
+        .map((song, index) => `${index + 1}. ${song}`)
+        .join("\n");
 }
+
 
 export default  tool(
     async ({ query, limit }) => {
