@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,6 +36,7 @@ const path = () => screen.getByTestId('path').textContent;
 describe('keyboard shortcuts', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
+
     // Fake server: no real network calls
     vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json({
       success: true,
@@ -45,6 +46,7 @@ describe('keyboard shortcuts', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  // Ctrl/Cmd+Shift+O opens a new chat and focuses the message box
   it.each(['{Control>}{Shift>}O{/Shift}{/Control}', '{Meta>}{Shift>}O{/Shift}{/Meta}'])(
     'starts a new chat with %s', async (keys) => {
       const user = renderChat();
@@ -53,6 +55,7 @@ describe('keyboard shortcuts', () => {
       expect(messageBox()).toHaveFocus();
     });
 
+  // Shift+Esc focuses the message box, even from the search input
   it('focuses the message box with Shift+Esc, even from another input', async () => {
     const user = renderChat();
     await user.click(screen.getByRole('searchbox'));
@@ -60,6 +63,7 @@ describe('keyboard shortcuts', () => {
     expect(messageBox()).toHaveFocus();
   });
 
+  // Ctrl+/ opens the dialog; Tab stays inside; Esc closes and restores focus
   it('opens with Ctrl+/, traps focus, closes on Esc and restores focus', async () => {
     const user = renderChat();
     await user.click(messageBox());
@@ -75,6 +79,7 @@ describe('keyboard shortcuts', () => {
     expect(messageBox()).toHaveFocus();
   });
 
+  // The header button opens the dialog and gets focus back on close
   it('opens from the header button and returns focus to it', async () => {
     const user = renderChat();
     const opener = screen.getByRole('button', { name: 'Keyboard shortcuts' });
@@ -83,6 +88,7 @@ describe('keyboard shortcuts', () => {
     expect(opener).toHaveFocus();
   });
 
+  // Ctrl shortcuts do nothing while typing in another input
   it('ignores shortcuts while typing in another input', async () => {
     const user = renderChat();
     await user.click(screen.getByRole('searchbox'));
@@ -91,6 +97,7 @@ describe('keyboard shortcuts', () => {
     expect(path()).toBe('/chats/chat-1');
   });
 
+  // The dialog shows Cmd on macOS and Ctrl elsewhere
   it.each([['MacIntel', 'Cmd'], ['Win32', 'Ctrl']])('shows the right key on %s', async (platform, key) => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
     const user = renderChat();
@@ -98,4 +105,33 @@ describe('keyboard shortcuts', () => {
     expect(screen.getAllByText(key)).toHaveLength(2);
     vi.restoreAllMocks();
   });
+
+  // Held-down keys and IME typing do not trigger shortcuts
+  it('ignores repeated and IME keydown events', () => {
+    renderChat();
+    fireEvent.keyDown(window, { key: '/', ctrlKey: true, repeat: true });
+    fireEvent.keyDown(window, { key: '/', ctrlKey: true, isComposing: true });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  // Inside a nested editor only Shift+Esc works
+  it('ignores ordinary shortcuts inside a nested contenteditable, but not Shift+Esc', () => {
+    renderChat();
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    const child = document.createElement('span');
+    editor.append(child);
+    document.body.append(editor);
+
+    // fireEvent returns true when nothing called preventDefault
+    expect(fireEvent.keyDown(child, { key: '/', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(child, { key: 'O', ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(path()).toBe('/chats/chat-1');
+
+    fireEvent.keyDown(child, { key: 'Escape', shiftKey: true });
+    expect(messageBox()).toHaveFocus();
+    editor.remove();
+  });
+
 });
