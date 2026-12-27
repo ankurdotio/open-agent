@@ -9,6 +9,7 @@ export const DEFAULT_CHAT_TITLE = 'New chat';
 interface ChatFields {
   userId: Types.ObjectId;
   title: string;
+  disabledTools: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -17,6 +18,7 @@ const chatSchema = new Schema<ChatFields>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     title: { type: String, default: DEFAULT_CHAT_TITLE, maxlength: 80 },
+    disabledTools: { type: [String], default: [] },
   },
   {
     timestamps: true,
