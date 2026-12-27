@@ -38,10 +38,13 @@ describe('keyboard shortcuts', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
 
     // Fake server: no real network calls
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json({
-      success: true,
-      data: url.endsWith('/messages') ? { messages: [] } : { conversations: [] },
-    })));
+    const chat = { id: 'chat-1', title: 'Old chat', updatedAt: new Date().toISOString(), disabledTools: [] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      let data: object = { conversations: [chat] };
+      if (url.endsWith('/messages')) data = { messages: [] };
+      else if (url.endsWith('/chat-1')) data = { conversation: chat };
+      return Response.json({ success: true, data });
+    }));
     Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -134,4 +137,15 @@ describe('keyboard shortcuts', () => {
     editor.remove();
   });
 
+  // Ctrl+Shift+O must not lose the unsent draft of the chat you leave
+  it('keeps the draft of a chat when Ctrl+Shift+O switches away', async () => {
+    const user = renderChat();
+    await user.type(messageBox(), 'unsent draft');
+    await user.keyboard('{Control>}{Shift>}O{/Shift}{/Control}');
+    expect(messageBox()).toHaveValue('');
+
+    await user.click(await screen.findByRole('link', { name: 'Old chat' }));
+    expect(messageBox()).toHaveValue('unsent draft');
+  });
+  
 });
