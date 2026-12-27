@@ -11,11 +11,11 @@ const config = { reviewers: ['ann', 'bob', 'cy'], reviewHours: 48, maxRounds: 3,
 const bot = { login: 'github-actions[bot]' };
 
 // A small in-memory stand-in for the GitHub API: it records every comment and label the script writes.
-function fakeGithub({ pulls, issueComments = {}, reviews = {}, reviewComments = {} }) {
-  const written = { comments: [], labels: [] };
+function fakeGithub({ pulls, closed = [], issueComments = {}, reviews = {}, reviewComments = {} }) {
+  const written = { comments: [], labels: [], closedListCalls: 0, closedTimelineReads: 0 };
   const rest = {
     pulls: {
-      list: async () => ({ data: [] }),
+      list: async () => { written.closedListCalls += 1; return { data: closed }; },
       listReviews: 'reviews',
       listReviewComments: 'reviewComments',
     },
@@ -33,7 +33,10 @@ function fakeGithub({ pulls, issueComments = {}, reviews = {}, reviewComments = 
     rest,
     paginate: async (method, params) => {
       if (method === rest.pulls.list) return pulls;
-      if (method === 'issueComments') return issueComments[params.issue_number] || [];
+      if (method === 'issueComments') {
+        if (closed.some((item) => item.number === params.issue_number)) written.closedTimelineReads += 1;
+        return issueComments[params.issue_number] || [];
+      }
       if (method === 'reviews') return reviews[params.pull_number] || [];
       if (method === 'reviewComments') return reviewComments[params.pull_number] || [];
       throw new Error(`unexpected call ${method}`);
@@ -180,4 +183,29 @@ test('refreshing a request moves that reviewer to the back of the line for the r
   await run({ github, context, core, config: { ...config, reviewers: ['ann', 'bob'] }, now: T0 });
   const asked = written.comments.find((item) => item.number === 3);
   assert.match(asked.body, /@bob, please review/);
+});
+
+test('a quiet sweep never reads closed PR history', async () => {
+  const closed = [{ number: 99 }];
+  const { github, written } = fakeGithub({
+    pulls: [pull({ head: { sha: 'x' } })], closed, issueComments: { 1: [assigned('ann', 2, 'x')], 99: [assigned('bob', 1, 'x')] },
+  });
+  await run({ github, context, core, config, now: T0 });
+  assert.equal(written.comments.length, 0);
+  assert.equal(written.closedListCalls, 0);
+  assert.equal(written.closedTimelineReads, 0);
+});
+
+test('closed PR history is read once, and only when a reviewer has to be picked', async () => {
+  const closed = [{ number: 99 }];
+  const { github, written } = fakeGithub({
+    pulls: [pull({ number: 4, labels: [], head: { sha: 'h' } }), pull({ number: 5, labels: [], head: { sha: 'h' } })],
+    closed,
+    issueComments: { 99: [assigned('ann', 1, 'x')] },
+  });
+  await run({ github, context, core, config: { ...config, reviewers: ['ann', 'bob'] }, now: T0 });
+  assert.equal(written.closedListCalls, 1);
+  assert.equal(written.closedTimelineReads, 1);
+  // ann was asked most recently on a closed PR, so the first new PR goes to bob.
+  assert.match(written.comments[0].body, /@bob, please review/);
 });

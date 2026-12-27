@@ -51,13 +51,6 @@ module.exports = async function run({ github, context, core, config, now = Date.
     });
   }
 
-  // Recently closed PRs still count towards rotation, so the same student isn't picked again and again.
-  const closed = (await github.rest.pulls.list({ owner, repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 30 })).data;
-  const closedAssignments = [];
-  for (const pull of closed) {
-    closedAssignments.push(...parseAssignments(await paginate(github.rest.issues.listComments, { issue_number: pull.number })));
-  }
-
   // How many open PRs each reviewer holds, and when each was last asked.
   const load = {};
   const lastAssigned = {};
@@ -70,11 +63,23 @@ module.exports = async function run({ github, context, core, config, now = Date.
     }
   }
 
-  for (const item of closedAssignments) {
-    lastAssigned[item.login] = Math.max(lastAssigned[item.login] || 0, Date.parse(item.time));
+  // Recently closed PRs still count towards rotation, so the same student isn't picked again and again.
+  // That history is only read once a reviewer actually has to be chosen, so a quiet sweep never fetches it.
+  let closedHistoryLoaded = false;
+  async function loadClosedHistory() {
+    if (closedHistoryLoaded) return;
+    closedHistoryLoaded = true;
+    const closed = (await github.rest.pulls.list({ owner, repo, state: 'closed', sort: 'updated', direction: 'desc', per_page: 30 })).data;
+    for (const pull of closed) {
+      const comments = await paginate(github.rest.issues.listComments, { issue_number: pull.number });
+      for (const item of parseAssignments(comments)) {
+        lastAssigned[item.login] = Math.max(lastAssigned[item.login] || 0, Date.parse(item.time));
+      }
+    }
   }
 
   async function assign(pull, assignments, reason) {
+    await loadClosedHistory();
     const exclude = assignments.map((item) => item.login);
     const login = pickReviewer({ reviewers, author: pull.user.login, exclude, load, lastAssigned });
     if (!login) return false;
