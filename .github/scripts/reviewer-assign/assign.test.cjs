@@ -209,3 +209,12 @@ test('closed PR history is read once, and only when a reviewer has to be picked'
   // ann was asked most recently on a closed PR, so the first new PR goes to bob.
   assert.match(written.comments[0].body, /@bob, please review/);
 });
+
+test('a reviewer listed as Ann still counts the work assigned to ann', async () => {
+  const { github, written } = fakeGithub({
+    pulls: [pull({ number: 2, head: { sha: 'h' } }), pull({ number: 3, labels: [], head: { sha: 'h' } })],
+    issueComments: { 2: [assigned('ann', 5, 'h')] },
+  });
+  await run({ github, context, core, config: { ...config, reviewers: ['Ann', 'bob'] }, now: T0 });
+  assert.match(written.comments[0].body, /@bob, please review/);
+});

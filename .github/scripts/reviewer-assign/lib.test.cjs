@@ -57,3 +57,9 @@ test('a reply in an old thread does not count even when it reports the newest co
   assert.equal(hasResponded({ login: 'a', since, headSha: 'new', comments: commentsOnHead([reply], 'new') }), false);
   assert.equal(hasResponded({ login: 'a', since, headSha: 'new', comments: commentsOnHead([reply, fresh], 'new') }), true);
 });
+
+test('pickReviewer treats logins case-insensitively for load and history', () => {
+  const reviewers = ['Ann', 'bob'];
+  assert.equal(pickReviewer({ reviewers, author: 'x', load: { ann: 1 } }), 'bob');
+  assert.equal(pickReviewer({ reviewers, author: 'x', lastAssigned: { ann: 50 } }), 'bob');
+});

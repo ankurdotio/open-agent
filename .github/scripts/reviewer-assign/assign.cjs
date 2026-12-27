@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
-const { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue } = require('./lib.cjs');
+const { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue, loginKey: key } = require('./lib.cjs');
 
 const MAINTAINERS = ['ankurdotio'];
 const PEER_APPROVED = 'peer-approved';
@@ -57,9 +57,9 @@ module.exports = async function run({ github, context, core, config, now = Date.
   for (const pull of pulls) {
     const current = state.get(pull.number).assignments.at(-1);
     // A reviewer who has answered the latest commit is only waiting on the maintainer, so they are free again.
-    if (current && !skipped(pull) && !state.get(pull.number).responded) load[current.login] = (load[current.login] || 0) + 1;
+    if (current && !skipped(pull) && !state.get(pull.number).responded) load[key(current.login)] = (load[key(current.login)] || 0) + 1;
     for (const item of state.get(pull.number).assignments) {
-      lastAssigned[item.login] = Math.max(lastAssigned[item.login] || 0, Date.parse(item.time));
+      lastAssigned[key(item.login)] = Math.max(lastAssigned[key(item.login)] || 0, Date.parse(item.time));
     }
   }
 
@@ -73,7 +73,7 @@ module.exports = async function run({ github, context, core, config, now = Date.
     for (const pull of closed) {
       const comments = await paginate(github.rest.issues.listComments, { issue_number: pull.number });
       for (const item of parseAssignments(comments)) {
-        lastAssigned[item.login] = Math.max(lastAssigned[item.login] || 0, Date.parse(item.time));
+        lastAssigned[key(item.login)] = Math.max(lastAssigned[key(item.login)] || 0, Date.parse(item.time));
       }
     }
   }
@@ -96,10 +96,10 @@ module.exports = async function run({ github, context, core, config, now = Date.
     // The earlier reviewer's open review only goes away once someone else has taken over.
     if (assignments.length > 0) {
       const previous = assignments.at(-1).login;
-      load[previous] = Math.max((load[previous] || 1) - 1, 0);
+      load[key(previous)] = Math.max((load[key(previous)] || 1) - 1, 0);
     }
-    load[login] = (load[login] || 0) + 1;
-    lastAssigned[login] = now;
+    load[key(login)] = (load[key(login)] || 0) + 1;
+    lastAssigned[key(login)] = now;
     core.info(`PR #${pull.number}: asked ${login} (round ${round}).`);
     return true;
   }
@@ -129,7 +129,7 @@ module.exports = async function run({ github, context, core, config, now = Date.
         owner, repo, issue_number: pull.number,
         body: `New commits were pushed. @${current.login}, please take another look when you can, within ${settings.reviewHours} hours.\n\n${marker({ login: current.login, time: new Date(now).toISOString(), round: current.round, sha: pull.head.sha, refresh: true })}`,
       });
-      lastAssigned[current.login] = now;
+      lastAssigned[key(current.login)] = now;
       continue;
     }
     if (assignments.filter((item) => !item.refresh).length >= settings.maxRounds) continue;

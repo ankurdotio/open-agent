@@ -23,8 +23,13 @@ function parseAssignments(comments = []) {
   return found.sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
 }
 
+// GitHub logins are case-insensitive, so load and history are keyed by the lower-case login.
+function loginKey(login) {
+  return String(login).toLowerCase();
+}
+
 function sameLogin(a, b) {
-  return String(a).toLowerCase() === String(b).toLowerCase();
+  return loginKey(a) === loginKey(b);
 }
 
 // Picks the reviewer with the fewest open PRs, then the one who was assigned longest ago.
@@ -32,8 +37,8 @@ function pickReviewer({ reviewers, author, exclude = [], load = {}, lastAssigned
   const options = reviewers.filter((login) =>
     !sameLogin(login, author) && !exclude.some((other) => sameLogin(other, login)));
   options.sort((a, b) =>
-    (load[a] || 0) - (load[b] || 0)
-    || (lastAssigned[a] || 0) - (lastAssigned[b] || 0)
+    (load[loginKey(a)] || 0) - (load[loginKey(b)] || 0)
+    || (lastAssigned[loginKey(a)] || 0) - (lastAssigned[loginKey(b)] || 0)
     || a.localeCompare(b));
   return options[0] || null;
 }
@@ -56,4 +61,4 @@ function isOverdue({ assignedAt, now, hours }) {
   return now - Date.parse(assignedAt) >= hours * HOUR;
 }
 
-module.exports = { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue, sameLogin };
+module.exports = { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue, sameLogin, loginKey };
