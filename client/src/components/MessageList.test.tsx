@@ -25,6 +25,7 @@ function renderMessages(messages: Message[], onConfirmMemory = vi.fn(), onCancel
       onSuggestion={vi.fn()}
       onConfirmMemory={onConfirmMemory}
       onCancelMemory={onCancelMemory}
+      onRegenerate={vi.fn()}
     />,
   );
 }
@@ -178,6 +179,7 @@ describe('MessageList Markdown rendering', () => {
         onSuggestion={vi.fn()}
         onConfirmMemory={vi.fn()}
         onCancelMemory={vi.fn()}
+        onRegenerate={vi.fn()}
       />,
     );
     expect(screen.getByText('Memory updated')).toBeInTheDocument();

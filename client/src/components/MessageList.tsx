@@ -18,6 +18,7 @@ type Props = {
   onSuggestion: (text: string) => void;
   onConfirmMemory: (messageId: string, content: string) => void;
   onCancelMemory: (messageId: string) => void;
+  onRegenerate: (messageId: string) => void;
 };
 
 const suggestions = [
@@ -35,6 +36,7 @@ export function MessageList({
   onSuggestion,
   onConfirmMemory,
   onCancelMemory,
+  onRegenerate,
 }: Props) {
   if (loading) {
     return (
@@ -46,7 +48,6 @@ export function MessageList({
       </div>
     );
   }
-
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
@@ -70,8 +71,14 @@ export function MessageList({
   }
   return (
     <div className="mx-auto max-w-3xl space-y-10">
-      {messages.map((message) =>
-        message.role === 'user' ? (
+      {messages.map((message, index) => {
+        const canRegenerate =
+          !busy &&
+          message.role === 'assistant' &&
+          index === messages.length - 1 &&
+          messages[index - 1]?.role === 'user';
+
+        return message.role === 'user' ? (
           <article
             key={message.id}
             className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text"
@@ -86,9 +93,11 @@ export function MessageList({
             activeTools={activeTools}
             onConfirmMemory={onConfirmMemory}
             onCancelMemory={onCancelMemory}
+            canRegenerate={canRegenerate}
+            onRegenerate={() => onRegenerate(message.id)}
           />
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }
@@ -99,14 +108,18 @@ function AssistantMessage({
   activeTools,
   onConfirmMemory,
   onCancelMemory,
+  canRegenerate,
+  onRegenerate,
 }: {
   message: Message;
   busy: boolean;
   activeTools: ActiveTool[];
   onConfirmMemory: Props['onConfirmMemory'];
   onCancelMemory: Props['onCancelMemory'];
+  canRegenerate: boolean;
+  onRegenerate: () => void;
 }) {
-  const pending = message.id === 'assistant-pending';
+  const pending = message.id === 'assistant-pending' || message.id === 'assistant-regenerating';
   const tools = (
     pending ? activeTools : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }))
   ).filter((tool) => tool.name !== 'save_memory');
@@ -173,6 +186,11 @@ function AssistantMessage({
               {message.usage.inputTokens} in · {message.usage.outputTokens} out
               {message.usage.isEstimated ? ' (est.)' : ''}
             </span>
+          )}
+          {canRegenerate && (
+            <IconButton label="Regenerate answer" onClick={onRegenerate} className="size-9">
+              <Icon name="refresh" className="size-[18px]" />
+            </IconButton>
           )}
         </div>
       )}

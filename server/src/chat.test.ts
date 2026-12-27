@@ -15,8 +15,12 @@ import { ScriptedModel } from './test/scriptedModel.js';
 let mongo: MongoMemoryServer;
 
 /** Creates an app whose reply and title agents return scripted messages. */
-function scriptedApp(replies: AIMessage[], titles: AIMessage[] = []) {
-  const model = new ScriptedModel(replies);
+function scriptedApp(
+  replies: AIMessage[],
+  titles: AIMessage[] = [],
+  beforeGenerate?: (responseIndex: number) => Promise<void>,
+) {
+  const model = new ScriptedModel(replies, beforeGenerate);
   return createApp({
     buildAgent: (_model, disabledTools, memoryOptions) => buildAgent(model, disabledTools, memoryOptions),
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
@@ -614,6 +618,264 @@ describe('conversation API', () => {
       error: { code: 'CONVERSATION_NOT_FOUND' },
     });
     expect((await ChatModel.findById(chat._id))?.title).toBe('New chat');
+  });
+
+  it('regenerates the latest assistant answer and replaces its token usage without creating another message', async () => {
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: 'Original answer.',
+          usage_metadata: {
+            input_tokens: 12,
+            output_tokens: 5,
+            total_tokens: 17,
+          },
+        }),
+        new AIMessage({
+          content: 'Regenerated answer.',
+          usage_metadata: {
+            input_tokens: 20,
+            output_tokens: 8,
+            total_tokens: 28,
+          },
+        }),
+      ],
+      [new AIMessage('"Microservices overview"')],
+    );
+    const token = await register(app, 'regenerate@example.com');
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Explain microservices.' });
+
+    const chatId = conversationIdFrom(first.text);
+    const originalMessages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+    const originalAssistantId = originalMessages[1]._id.toString();
+
+    expect(originalMessages[1].usage).toMatchObject({
+      inputTokens: 12,
+      outputTokens: 5,
+    });
+
+    const regenerated = await request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`);
+
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(regenerated.status).toBe(200);
+    expect(regenerated.text).toContain('event: token');
+    expect(regenerated.text).toContain('event: done');
+    expect(regenerated.text).toContain('"usage":{"inputTokens":20,"outputTokens":8}');
+    expect(messages).toHaveLength(2);
+    expect(messages[0].content).toBe('Explain microservices.');
+    expect(messages[1]._id.toString()).toBe(originalAssistantId);
+    expect(messages[1].content).toBe('Regenerated answer.');
+    expect(messages[1].usage).toMatchObject({
+      inputTokens: 20,
+      outputTokens: 8,
+    });
+  });
+
+  it('rejects a new message while regeneration owns the generation guard', async () => {
+    let markGenerationStarted!: () => void;
+    let releaseGeneration!: () => void;
+
+    const generationStarted = new Promise<void>((resolve) => {
+      markGenerationStarted = resolve;
+    });
+
+    const generationGate = new Promise<void>((resolve) => {
+      releaseGeneration = resolve;
+    });
+
+    const app = scriptedApp(
+      [new AIMessage('Original answer.'), new AIMessage('Regenerated answer.')],
+      [],
+      async (responseIndex) => {
+        if (responseIndex === 1) {
+          markGenerationStarted();
+          await generationGate;
+        }
+      },
+    );
+
+    const token = await register(app, 'concurrent-send@example.com');
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Explain microservices.' });
+
+    const chatId = conversationIdFrom(first.text);
+
+    const regeneration = request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`)
+      .then((response) => response);
+
+    await generationStarted;
+
+    try {
+      const concurrentMessage = await request(app)
+        .post('/api/conversation')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          conversationId: chatId,
+          content: 'Explain containers too.',
+        });
+
+      expect(concurrentMessage.status).toBe(409);
+      expect(concurrentMessage.body.error.code).toBe('GENERATION_IN_PROGRESS');
+    } finally {
+      releaseGeneration();
+    }
+
+    const regenerationResponse = await regeneration;
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(regenerationResponse.status).toBe(200);
+    expect(regenerationResponse.text).toContain('event: done');
+    expect(messages).toHaveLength(2);
+    expect(messages[1].content).toBe('Regenerated answer.');
+  });
+
+  it('rejects a concurrent regeneration while another regeneration owns the generation guard', async () => {
+    let markGenerationStarted!: () => void;
+    let releaseGeneration!: () => void;
+
+    const generationStarted = new Promise<void>((resolve) => {
+      markGenerationStarted = resolve;
+    });
+
+    const generationGate = new Promise<void>((resolve) => {
+      releaseGeneration = resolve;
+    });
+
+    const app = scriptedApp(
+      [new AIMessage('Original answer.'), new AIMessage('Regenerated answer.')],
+      [],
+      async (responseIndex) => {
+        if (responseIndex === 1) {
+          markGenerationStarted();
+          await generationGate;
+        }
+      },
+    );
+
+    const token = await register(app, 'concurrent-regenerate@example.com');
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Explain microservices.' });
+
+    const chatId = conversationIdFrom(first.text);
+
+    const regeneration = request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`)
+      .then((response) => response);
+
+    // Wait until the first regeneration has acquired the generation guard and started generating.
+    await generationStarted;
+
+    try {
+      const concurrentRegeneration = await request(app)
+        .post(`/api/conversation/${chatId}/regenerate`)
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(concurrentRegeneration.status).toBe(409);
+      expect(concurrentRegeneration.body.error.code).toBe('GENERATION_IN_PROGRESS');
+    } finally {
+      releaseGeneration();
+    }
+
+    const regenerationResponse = await regeneration;
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(regenerationResponse.status).toBe(200);
+    expect(regenerationResponse.text).toContain('event: done');
+    expect(messages).toHaveLength(2);
+    expect(messages[1].content).toBe('Regenerated answer.');
+  });
+
+  it('does not allow another user to regenerate a conversation', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'regenerate-owner@example.com');
+    const otherToken = await register(app, 'regenerate-other@example.com');
+    const user = await UserModel.findOne({ email: 'regenerate-owner@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/regenerate`)
+      .set('Authorization', `Bearer ${otherToken}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body).toMatchObject({
+      success: false,
+      error: { code: 'CONVERSATION_NOT_FOUND' },
+    });
+    expect(await MessageModel.countDocuments({ chatId: chat._id })).toBe(0);
+  });
+
+  it('rejects regeneration when the latest message is not a completed assistant answer', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'invalid-regenerate@example.com');
+    const user = await UserModel.findOne({ email: 'invalid-regenerate@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    await MessageModel.create({
+      chatId: chat._id,
+      userId: user?._id,
+      role: 'user',
+      content: 'Explain microservices.',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/regenerate`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_REGENERATION');
+    expect(await MessageModel.countDocuments({ chatId: chat._id })).toBe(1);
+  });
+
+  it('rejects regeneration when a newer user message follows the assistant answer', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'pending-regenerate@example.com');
+    const user = await UserModel.findOne({ email: 'pending-regenerate@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    await MessageModel.create({
+      chatId: chat._id,
+      userId: user?._id,
+      role: 'user',
+      content: 'First question.',
+    });
+
+    await MessageModel.create({
+      chatId: chat._id,
+      userId: user?._id,
+      role: 'assistant',
+      content: 'First answer.',
+    });
+
+    await MessageModel.create({
+      chatId: chat._id,
+      userId: user?._id,
+      role: 'user',
+      content: 'Second question.',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/regenerate`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_REGENERATION');
+    expect(await MessageModel.countDocuments({ chatId: chat._id })).toBe(3);
   });
 
   it('streams tool lifecycle events and persists tools used', async () => {
