@@ -13,15 +13,19 @@ import hackerNewsTopStories from './hackerNewsTopStories.js';
 import huggingFaceModelSearch from './huggingFaceModelSearch.js';
 import ifscLookup from './ifscLookup.js';
 import ipCountry from './ipCountry.js';
+import latestNews from './latestNews.js';
 import mutualFundNav from './mutualFundNav.js';
 import npmPackage from './npmPackage.js';
 import onThisDay from './onThisDay.js';
 import postalCodeLookup from './postalCodeLookup.js';
 import publicHolidays from './publicHolidays.js';
 import recentEarthquakes from './recentEarthquakes.js';
+import recipeSearch from './recipeSearch.js';
 import relatedWords from './relatedWords.js';
 import safeJoke from './safeJoke.js';
+import tvNextEpisode from './tvNextEpisode.js';
 import tvShowInfo from './tvShowInfo.js';
+import upcomingContests from './upcomingContests.js';
 import weather from './weather.js';
 import wikipediaSummary from './wikipediaSummary.js';
 import youtubeTranscript from './youtubeTranscript.js';
@@ -46,6 +50,7 @@ const networkTools: NetworkToolCase[] = [
   { name: 'huggingface_model_search', invoke: (signal) => huggingFaceModelSearch.invoke({ search: 'llama' }, { signal }) },
   { name: 'ifsc_lookup', invoke: (signal) => ifscLookup.invoke({ ifsc: 'HDFC0000001' }, { signal }) },
   { name: 'ip_country', invoke: (signal) => ipCountry.invoke({ ip: '8.8.8.8' }, { signal }) },
+  { name: 'latest_news', invoke: (signal) => latestNews.invoke({ query: 'technology', limit: 2 }, { signal }) },
   { name: 'mutual_fund_nav', invoke: (signal) => mutualFundNav.invoke({ schemeName: 'Parag Parikh' }, { signal }) },
   { name: 'npm_package_info', invoke: (signal) => npmPackage.invoke({ packageName: 'express' }, { signal }) },
   { name: 'on_this_day', invoke: (signal) => onThisDay.invoke({ month: 1, day: 26 }, { signal }) },
@@ -59,12 +64,15 @@ const networkTools: NetworkToolCase[] = [
     name: 'recent_earthquakes',
     invoke: (signal) => recentEarthquakes.invoke({ period: 'day', minMagnitude: '4.5' }, { signal }),
   },
+  { name: 'recipe_search', invoke: (signal) => recipeSearch.invoke({ dish: 'Arrabiata' }, { signal }) },
   {
     name: 'related_words',
     invoke: (signal) => relatedWords.invoke({ word: 'happy', relation: 'rhymes' }, { signal }),
   },
   { name: 'safe_joke', invoke: (signal) => safeJoke.invoke({}, { signal }) },
+  { name: 'tv_next_episode', invoke: (signal) => tvNextEpisode.invoke({ name: 'Panchayat' }, { signal }) },
   { name: 'tv_show_info', invoke: (signal) => tvShowInfo.invoke({ name: 'Panchayat' }, { signal }) },
+  { name: 'upcoming_contests', invoke: (signal) => upcomingContests.invoke({ limit: 2 }, { signal }) },
   { name: 'get_current_weather', invoke: (signal) => weather.invoke({ place: 'Pune' }, { signal }) },
   { name: 'wikipedia_summary', invoke: (signal) => wikipediaSummary.invoke({ topic: 'Alan Turing' }, { signal }) },
   {
@@ -153,5 +161,37 @@ describe('network tool abort handling', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(error).toBe(abortReason);
     expect(String(error)).not.toMatch(/timed out/i);
+  });
+
+  it.each([
+    { name: 'latest_news', invoke: (signal: AbortSignal) => latestNews.invoke({ query: 'technology', limit: 2 }, { signal }) },
+    { name: 'recipe_search', invoke: (signal: AbortSignal) => recipeSearch.invoke({ dish: 'Arrabiata' }, { signal }) },
+    { name: 'tv_next_episode', invoke: (signal: AbortSignal) => tvNextEpisode.invoke({ name: 'Panchayat' }, { signal }) },
+    { name: 'upcoming_contests', invoke: (signal: AbortSignal) => upcomingContests.invoke({ limit: 2 }, { signal }) },
+  ])('$name propagates caller abort while reading the response body', async ({ invoke }) => {
+    const controller = new AbortController();
+    const abortReason = new DOMException('Client stopped generation', 'AbortError');
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const signal = init?.signal;
+      const body = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              streamController.error(signal.reason ?? abortReason);
+            },
+            { once: true },
+          );
+          queueMicrotask(() => controller.abort(abortReason));
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const error = await invoke(controller.signal).catch((reason: unknown) => reason);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(error).toBe(abortReason);
+    expect(String(error)).not.toMatch(/timed out|network|invalid|could not read/i);
   });
 });
