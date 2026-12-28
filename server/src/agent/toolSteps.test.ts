@@ -64,4 +64,21 @@ describe('summarizeToolInput', () => {
     expect(summarizeToolInput('calculator', { expression: 'token=abc123' })).toBe('expression: [redacted]');
     expect(summarizeToolInput('book_search', { query: 'sk-1234567890abcdefghijklmnop' })).toBe('query: [redacted]');
   });
+
+  it('redacts transient attachment text and excerpts from summaries', () => {
+    const attachment = 'Quarterly report\nRevenue is 42 million and launch code is ALPHA-7.';
+
+    expect(summarizeToolInput('book_search', { query: attachment }, attachment))
+      .toBe('query: [redacted]');
+    expect(summarizeToolInput('book_search', { query: 'Revenue is 42 million' }, attachment))
+      .toBe('query: [redacted]');
+    expect(summarizeToolInput('calculator', { expression: 'Quarterly\nreport Revenue' }, attachment))
+      .toBe('expression: [redacted]');
+    expect(summarizeToolInput('calculator', { expression: '1 + 1' }, attachment))
+      .toBe('expression: 1 + 1');
+    expect(summarizeToolInput('unit_converter', { value: 42, from: 'km', to: 'mi' }, attachment))
+      .toBe('value: 42, from: km, to: mi');
+    expect(summarizeToolInput('calculator', { expression: '1234567890123456 + 1' }, '1234567890123456'))
+      .toBe('expression: [redacted]');
+  });
 });

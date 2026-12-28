@@ -253,7 +253,12 @@ export class ChatController {
       writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
 
       try {
-        for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+        for await (const event of streamAgentReply(
+          agent,
+          history,
+          abortController.signal,
+          attachment?.text,
+        )) {
           if (event.type === 'done') {
             const assistantMessage = await this.messages.create({
               chatId,

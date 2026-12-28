@@ -1013,6 +1013,67 @@ describe('conversation API', () => {
     expect(assistant?.usage).toMatchObject({ inputTokens: 42, outputTokens: 10 });
   });
 
+  it('keeps transient attachment text out of streamed and saved tool steps', async () => {
+    const attachmentText = '1234567890123456';
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'calculator',
+              args: { expression: `${attachmentText} + 1` },
+              id: 'attachment-tool-call',
+              type: 'tool_call',
+            },
+          ],
+          usage_metadata: {
+            input_tokens: 12,
+            output_tokens: 3,
+            total_tokens: 15,
+          },
+        }),
+        new AIMessage({
+          content: 'The attachment number was used.',
+          usage_metadata: {
+            input_tokens: 20,
+            output_tokens: 5,
+            total_tokens: 25,
+          },
+        }),
+      ],
+      [new AIMessage('Attachment Calculation')],
+    );
+
+    const token = await register(app, 'attachment-tool-steps@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        content: 'Use the number from the attachment.',
+        attachment: { name: 'numbers.txt', text: attachmentText },
+      });
+    const assistant = await MessageModel.findOne({
+      chatId: conversationIdFrom(response.text),
+      role: 'assistant',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain(
+      '"status":"finished","input":"expression: [redacted]"}',
+    );
+    expect(response.text).toContain(
+      '"toolSteps":[{"name":"calculator","input":"expression: [redacted]"}]',
+    );
+    expect(response.text).toContain('"usage":{"inputTokens":32,"outputTokens":8}');
+    expect(response.text).not.toContain(attachmentText);
+    expect(assistant?.toolsUsed).toEqual(['calculator']);
+    expect(assistant?.toolSteps.map((step) => ({ name: step.name, input: step.input }))).toEqual([
+      { name: 'calculator', input: 'expression: [redacted]' },
+    ]);
+    expect(assistant?.usage).toMatchObject({ inputTokens: 32, outputTokens: 8 });
+  });
+
   it('preserves tool steps and usage when regenerating an answer in the current style', async () => {
     const styles: string[] = [];
     const app = scriptedApp(

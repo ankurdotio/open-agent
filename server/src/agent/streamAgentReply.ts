@@ -42,6 +42,7 @@ export async function* streamAgentReply(
   agent: Agent,
   history: Array<{ role: 'user' | 'assistant'; content: string }>,
   signal?: AbortSignal,
+  transientText?: string,
 ): AsyncGenerator<AgentReplyEvent> {
   const options = signal ? { streamMode: 'messages' as const, signal } : { streamMode: 'messages' as const };
   const stream = await agent.stream({ messages: history }, options);
@@ -160,7 +161,7 @@ export async function* streamAgentReply(
           args = undefined;
         }
       }
-      const input = summarizeToolInput(name, args);
+      const input = summarizeToolInput(name, args, transientText);
       if (!call.finished) {
         call.finished = true;
         if (call.providerId && activeCalls.get(call.providerId) === call) {

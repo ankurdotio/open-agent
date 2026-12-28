@@ -40,6 +40,9 @@ const DISPLAYABLE_FIELDS: Readonly<Record<string, readonly string[]>> = {
 
 const SENSITIVE_VALUE = /(?:bearer\s+\S+|(?:api[-_ ]?key|token|secret|password|passwd|authorization)\s*[:=]\s*\S+|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})/i;
 
+/** Minimum shared run with transient attachment text that counts as a leak. */
+const MIN_TRANSIENT_OVERLAP_LENGTH = 12;
+
 /** Removes control characters and normalizes whitespace before display. */
 function cleanText(value: string): string {
   let cleaned = '';
@@ -50,14 +53,43 @@ function cleanText(value: string): string {
   return cleaned.replace(/\s+/g, ' ').trim();
 }
 
+/** Builds a matcher that detects the full or an excerpt of transient attachment text. */
+function createTransientMatcher(transientText?: string): ((value: string) => boolean) | undefined {
+  if (!transientText) return undefined;
+  const normalized = cleanText(transientText).toLowerCase();
+  if (!normalized) return undefined;
+  const windowSize = Math.min(MIN_TRANSIENT_OVERLAP_LENGTH, normalized.length);
+  const windows = new Set<string>();
+  for (let index = 0; index + windowSize <= normalized.length; index += 1) {
+    windows.add(normalized.slice(index, index + windowSize));
+  }
+  return (value: string) => {
+    const candidate = cleanText(value).toLowerCase();
+    if (!candidate) return false;
+    if (candidate.includes(normalized)) return true;
+    if (candidate.length < windowSize) return false;
+    for (let index = 0; index + windowSize <= candidate.length; index += 1) {
+      if (windows.has(candidate.slice(index, index + windowSize))) return true;
+    }
+    return false;
+  };
+}
+
 /** Turns a primitive value into a bounded display string, omitting unsafe values. */
-function displayValue(value: unknown): string | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : undefined;
+function displayValue(
+  value: unknown,
+  isTransientText?: (value: string) => boolean,
+): string | undefined {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return undefined;
+    const text = String(value);
+    return isTransientText?.(text) ? '[redacted]' : text;
+  }
   if (typeof value === 'boolean') return String(value);
   if (typeof value !== 'string') return undefined;
   const cleaned = cleanText(value);
   if (!cleaned) return undefined;
-  if (SENSITIVE_VALUE.test(cleaned)) return '[redacted]';
+  if (SENSITIVE_VALUE.test(cleaned) || isTransientText?.(cleaned)) return '[redacted]';
   return cleaned.length > MAX_TOOL_STEP_VALUE_LENGTH
     ? cleaned.slice(0, MAX_TOOL_STEP_VALUE_LENGTH)
     : cleaned;
@@ -65,19 +97,21 @@ function displayValue(value: unknown): string | undefined {
 
 /**
  * Builds a short, safe summary of a tool call's arguments using an allowlist of displayable fields.
- * Unknown tools, nested values, and fields outside each tool's allowlist are omitted.
+ * Unknown tools, nested values, fields outside each tool's allowlist, and any transient attachment
+ * text passed through the arguments are omitted or redacted.
  */
-export function summarizeToolInput(name: string, args: unknown): string {
+export function summarizeToolInput(name: string, args: unknown, transientText?: string): string {
   if (!Object.hasOwn(DISPLAYABLE_FIELDS, name)) return '';
   const fields = DISPLAYABLE_FIELDS[name];
   if (fields.length === 0) return '';
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return '';
 
+  const isTransientText = createTransientMatcher(transientText);
   const record = args as Record<string, unknown>;
   let summary = '';
   for (const field of fields) {
     if (!Object.prototype.hasOwnProperty.call(record, field)) continue;
-    const value = displayValue(record[field]);
+    const value = displayValue(record[field], isTransientText);
     if (value === undefined) continue;
     const part = `${field}: ${value}`;
     const separator = summary ? ', ' : '';

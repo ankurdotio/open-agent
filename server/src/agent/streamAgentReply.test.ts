@@ -296,6 +296,63 @@ describe('streamAgentReply', () => {
     );
   });
 
+  it('keeps transient attachment text out of tool events and final steps', async () => {
+    const attachmentText = 'Private notes: launch at dawn.';
+    const agent = fakeAgent([
+      [
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'calculator',
+              args: { expression: '1 + 1' },
+              id: 'safe-call',
+              type: 'tool_call',
+            },
+            {
+              name: 'book_search',
+              args: { query: attachmentText },
+              id: 'leaky-call',
+              type: 'tool_call',
+            },
+          ],
+        }),
+        new ToolMessage({ content: '2', name: 'calculator', tool_call_id: 'safe-call' }),
+        new ToolMessage({ content: 'none', name: 'book_search', tool_call_id: 'leaky-call' }),
+        new AIMessage('Done.'),
+      ],
+    ]);
+
+    const events = await collect(
+      streamAgentReply(agent, [{ role: 'user', content: 'Check the file' }], undefined, attachmentText),
+    );
+
+    expect(JSON.stringify(events)).not.toContain(attachmentText);
+    expect(events).toContainEqual({
+      type: 'tool',
+      id: 'safe-call',
+      name: 'calculator',
+      status: 'finished',
+      input: 'expression: 1 + 1',
+    });
+    expect(events).toContainEqual({
+      type: 'tool',
+      id: 'leaky-call',
+      name: 'book_search',
+      status: 'finished',
+      input: 'query: [redacted]',
+    });
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        toolSteps: [
+          { name: 'calculator', input: 'expression: 1 + 1' },
+          { name: 'book_search', input: 'query: [redacted]' },
+        ],
+      }),
+    );
+  });
+
   it('never exposes fields outside the tool allowlist or outputs', async () => {
     const agent = fakeAgent([
       [
