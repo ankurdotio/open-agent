@@ -26,6 +26,8 @@ import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
+import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
+import { useShortcuts } from '../hooks/useShortcuts.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
@@ -80,6 +82,7 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [newChatStyle, setNewChatStyle] = useState<ResponseStyle>('default');
   // Styles that are still being saved, by chat id, so a slow save only holds up its own chat.
   const [pendingStyles, setPendingStyles] = useState<Partial<Record<string, ResponseStyle>>>({});
@@ -231,6 +234,18 @@ export function ChatPage() {
     setNewChatStyle('default');
     navigate('/chats');
   }
+
+  useShortcuts({
+    onNewChat() {
+      newChat();
+      input.current?.focus();
+    },
+    onFocusInput: () => input.current?.focus(),
+    onOpenHelp: () => setShortcutsOpen(true),
+    },
+    input,
+    !shortcutsOpen,
+  );
 
   function storeChatTools(chat: Chat) {
     setChats((current) => {
@@ -621,6 +636,7 @@ export function ChatPage() {
           onMenuClick={openSidebar}
           messages={messages}
           busy={busy}
+          onShortcutsClick={() => setShortcutsOpen(true)}
         />
 
         <section
@@ -693,6 +709,7 @@ export function ChatPage() {
           </p>
         </div>
       </main>
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }
