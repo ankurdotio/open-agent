@@ -1,14 +1,72 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { FormEvent } from 'react';
+import userEvent from '@testing-library/user-event';
+import { useState, type FormEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import type { ChatAttachment } from '../api/chats.ts';
 import { MessageInput } from './MessageInput.tsx';
 
 describe('MessageInput', () => {
   function renderInput() {
     const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
-    render(<MessageInput value="Hello" busy={false} onChange={() => undefined} onSubmit={onSubmit} />);
+    render(<MessageInput value="Hello" busy={false} onChange={() => undefined}
+      onAttachmentChange={() => undefined} onSubmit={onSubmit} />);
     return { input: screen.getByRole('textbox', { name: 'Message' }), onSubmit };
   }
+
+  it('shows the formatted counter from 3,500 trimmed characters', () => {
+    const props = { busy: false, onChange: vi.fn(), onSubmit: vi.fn() };
+    const { rerender } = render(<MessageInput {...props} value={`  ${'a'.repeat(3499)}  `} />);
+    const input = screen.getByRole('textbox');
+    expect(input).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByText(/\/ 4,000/)).not.toBeInTheDocument();
+
+    rerender(<MessageInput {...props} value={'a'.repeat(3500)} />);
+    expect(input).toHaveAccessibleDescription('3,500 / 4,000');
+    rerender(<MessageInput {...props} value={`  ${'a'.repeat(3620)}  `} />);
+    expect(input).toHaveAccessibleDescription('3,620 / 4,000');
+  });
+
+  it('keeps an oversized paste, blocks sending and recovers at the limit', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    function Composer() {
+      const [value, setValue] = useState('');
+      return <MessageInput value={value} busy={false} onChange={setValue} onSubmit={onSubmit} />;
+    }
+
+    const { container } = render(<Composer />);
+    const input = screen.getByRole('textbox');
+    const send = screen.getByRole('button', { name: 'Send message' });
+    const live = container.querySelector('[aria-live="polite"]');
+    expect(live).toBeEmptyDOMElement();
+    const pasted = 'a'.repeat(3999) + '😀bc';
+    await user.click(input);
+    await user.paste(pasted);
+    expect(input).toHaveValue(pasted);
+    expect(input).toHaveAccessibleDescription('4,002 / 4,000 · Remove 2 characters.');
+    expect(screen.getByText(/Remove 2 characters/)).toHaveClass('text-danger');
+    expect(live).toHaveTextContent('Message exceeds the character limit.');
+    expect(send).toBeDisabled();
+    await user.click(send);
+    await user.click(input);
+    await user.keyboard('{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.keyboard('{Backspace}');
+    expect(input).toHaveAccessibleDescription('4,001 / 4,000 · Remove 1 character.');
+    expect(live).toHaveTextContent('Message exceeds the character limit.');
+    await user.keyboard('{Backspace}');
+    expect(input).toHaveAccessibleDescription('4,000 / 4,000');
+    expect(live).toHaveTextContent('Message is back within the character limit.');
+    expect(send).toBeEnabled();
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: 'a'.repeat(3999) } });
+    expect(input).toHaveAccessibleDescription('3,999 / 4,000');
+    await user.click(send);
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
 
   it('does not submit Enter while text composition is active', () => {
     const { input, onSubmit } = renderInput();
@@ -249,5 +307,71 @@ describe('MessageInput', () => {
     } finally {
       external.remove();
     }
+  });
+
+  it('shows an error for a non-text filename', async () => {
+    renderInput();
+    const file = new File(['image'], 'photo.png', { type: 'image/png' });
+
+    fireEvent.change(screen.getByLabelText('Choose text file'), { target: { files: [file] } });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only plain text (.txt) files are supported');
+  });
+
+  it.each([
+    ['Hindi', 'न'.repeat(21_845)],
+    ['emoji', '😀'.repeat(16_384)],
+    ['escaped characters', '\n'.repeat(32_768)],
+  ])('shows a clear error for oversized JSON-encoded %s text', async (_description, text) => {
+    const user = userEvent.setup();
+    renderInput();
+    const file = new File(['text'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: vi.fn().mockResolvedValue(text),
+    });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+  });
+
+  it('rejects an oversized text file before reading it', async () => {
+    const user = userEvent.setup();
+    renderInput();
+    const file = new File(['x'.repeat(64 * 1024 + 1)], 'notes.txt', { type: 'text/plain' });
+    const readText = vi.fn().mockResolvedValue('notes');
+    Object.defineProperty(file, 'text', { value: readText });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(readText).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+    expect(screen.getByLabelText('Choose text file')).toHaveValue('');
+  });
+
+  it('shows the chosen filename, explains transient availability, and removes it', async () => {
+    const user = userEvent.setup();
+    function ControlledInput() {
+      const [attachment, setAttachment] = useState<ChatAttachment>();
+      return (
+        <MessageInput value="Hello" busy={false} attachment={attachment}
+          onChange={() => undefined} onAttachmentChange={setAttachment}
+          onSubmit={(event) => event.preventDefault()} />
+      );
+    }
+    render(<ControlledInput />);
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('notes') });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.getByText(/This file is only sent with this message and isn’t saved/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove attachment' }));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
   });
 });
