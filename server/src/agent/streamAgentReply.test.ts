@@ -1,6 +1,6 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AIMessage } from '@langchain/core/messages';
+import { AIMessage, ToolMessage } from '@langchain/core/messages';
 import { buildAgent } from './agent.js';
 import { streamAgentReply } from './streamAgentReply.js';
 import { ScriptedModel } from '../test/scriptedModel.js';
@@ -134,6 +134,50 @@ describe('streamAgentReply', () => {
             url: 'https://registry.npmjs.org/',
           },
         ],
+      }),
+    );
+  });
+
+  it('rejects unapproved and secret-bearing sources from tool artifacts', async () => {
+    const toolMessage = new ToolMessage({
+      content: 'Package information retrieved.',
+      tool_call_id: 'npm-call',
+      name: 'npm_package_info',
+      artifact: {
+        sources: [
+          {
+            title: 'Unknown host',
+            url: 'https://evil.example.com/',
+          },
+          {
+            title: 'Secret URL',
+            url: 'https://registry.npmjs.org/?api_key=secret123',
+          },
+          {
+            title: 'Credentials',
+            url: 'https://user:password@registry.npmjs.org/',
+          },
+        ],
+      },
+    });
+
+    const agent = {
+      stream: async () =>
+        (async function* () {
+          yield [toolMessage, {}];
+        })(),
+    } as unknown as Parameters<typeof streamAgentReply>[0];
+
+    const events = await collect(
+      streamAgentReply(agent, [
+        { role: 'user', content: 'Check this package.' },
+      ]),
+    );
+
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        sources: [],
       }),
     );
   });

@@ -66,7 +66,9 @@ export default tool(
         title: 'Calendarific Public Holidays API',
         url: 'https://calendarific.com/',
       },
-    ]);
+    ],
+    ['calendarific.com'],
+  );
   },
   {
     name: 'public_holidays',

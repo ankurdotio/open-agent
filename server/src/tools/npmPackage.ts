@@ -62,7 +62,9 @@ export default tool(
           title: 'npm Registry',
           url: 'https://registry.npmjs.org/',
         },
-      ]);
+      ],
+      ['registry.npmjs.org'],
+    );
     } catch (error) {
       if (error instanceof Error) {
         if (error.name === 'TimeoutError') {

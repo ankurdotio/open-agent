@@ -82,6 +82,10 @@ export class MessageDAO {
     content: string;
     toolsUsed: string[];
     usage?: TokenUsage;
+    sources: {
+      title: string;
+      url: string;
+    }[];
   }) {
     return MessageModel.findOneAndUpdate(
       {
@@ -95,6 +99,7 @@ export class MessageDAO {
           content: input.content,
           toolsUsed: input.toolsUsed,
           ...(input.usage ? { usage: input.usage } : {}),
+          sources: input.sources,
         },
         ...(!input.usage ? { $unset: { usage: 1 } } : {}),
       },

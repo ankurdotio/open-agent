@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AIMessage } from '@langchain/core/messages';
+import { AIMessage, ToolMessage } from '@langchain/core/messages';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -42,7 +42,8 @@ function promptRecordingApp() {
       });
       return buildAgent(model, disabled, style);
     },
-    buildTitleAgent: () => buildTitleAgent(new ScriptedModel(Array.from({ length: 5 }, () => new AIMessage('Title')))),
+    buildTitleAgent: () =>
+      buildTitleAgent(new ScriptedModel(Array.from({ length: 5 }, () => new AIMessage('Title')))),
   });
   return { app, prompts, disabledTools };
 }
@@ -175,7 +176,10 @@ describe('conversation API', () => {
     const token = await register(app, 'style-regenerate@example.com');
     const authorization = { Authorization: `Bearer ${token}` };
 
-    const first = await request(app).post('/api/conversation').set(authorization).send({ content: 'Hi', style: 'concise' });
+    const first = await request(app)
+      .post('/api/conversation')
+      .set(authorization)
+      .send({ content: 'Hi', style: 'concise' });
     const url = `/api/conversation/${conversationIdFrom(first.text)}`;
     const sameStyle = await request(app).post(`${url}/regenerate`).set(authorization);
     await request(app).patch(`${url}/style`).set(authorization).send({ style: 'detailed' });
@@ -198,8 +202,10 @@ describe('conversation API', () => {
 
     for (const style of ['detailed', 'friendly', 'default'] as const) {
       const before = await ChatModel.findById(chatId);
-      const updated = await request(app).patch(`/api/conversation/${chatId}/style`)
-        .set('Authorization', `Bearer ${token}`).send({ style });
+      const updated = await request(app)
+        .patch(`/api/conversation/${chatId}/style`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ style });
       expect(updated.status).toBe(200);
       expect(updated.body).toMatchObject({ success: true, data: { conversation: { id: chatId, style } } });
       // Picking a style is not chat activity, so it must not reorder the sidebar.
@@ -220,7 +226,10 @@ describe('conversation API', () => {
     const chat = await ChatModel.create({ userId: owner!._id });
     const url = `/api/conversation/${chat._id}/style`;
 
-    const other = await request(app).patch(url).set('Authorization', `Bearer ${otherToken}`).send({ style: 'concise' });
+    const other = await request(app)
+      .patch(url)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ style: 'concise' });
     const signedOut = await request(app).patch(url).send({ style: 'concise' });
 
     expect(other.status).toBe(404);
@@ -233,7 +242,9 @@ describe('conversation API', () => {
     const { app, prompts, disabledTools } = promptRecordingApp();
     const token = await register(app, 'style-tools@example.com');
 
-    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hi', style: 'friendly', disabledTools: ['calculator'] });
 
     expect(response.text).toContain('event: done');
@@ -246,11 +257,16 @@ describe('conversation API', () => {
     const token = await register(app, 'old-chat@example.com');
     const user = await UserModel.findOne({ email: 'old-chat@example.com' });
     const { insertedId } = await ChatModel.collection.insertOne({
-      userId: user!._id, title: 'Old chat', createdAt: new Date(), updatedAt: new Date(),
+      userId: user!._id,
+      title: 'Old chat',
+      createdAt: new Date(),
+      updatedAt: new Date(),
     } as never);
 
     const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
-    const reply = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const reply = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hi', conversationId: insertedId.toString() });
 
     expect(list.body.data.conversations[0].style).toBe('default');
@@ -966,16 +982,12 @@ describe('conversation API', () => {
       .set('Authorization', `Bearer ${token}`);
 
     const branchId = response.body.data.conversation?.id;
-    const branchMessages = await MessageModel.find({ chatId: branchId })
-      .sort({ createdAt: 1, _id: 1 });
+    const branchMessages = await MessageModel.find({ chatId: branchId }).sort({ createdAt: 1, _id: 1 });
     const originalMessages = await MessageModel.find({ chatId: chat._id });
 
     expect(response.status).toBe(201);
     expect(response.body.data.conversation.title).toBe('Project discussion (branch)');
-    expect(branchMessages.map((message) => message.content)).toEqual([
-      'First message',
-      'Second message',
-    ]);
+    expect(branchMessages.map((message) => message.content)).toEqual(['First message', 'Second message']);
     const originalIds = new Set(messages.map((message) => message._id.toString()));
 
     expect(branchMessages.every((message) => !originalIds.has(message._id.toString()))).toBe(true);
@@ -997,7 +1009,7 @@ describe('conversation API', () => {
       Array.from({ length: 205 }, (_, index) => ({
         chatId: chat._id,
         userId: user!._id,
-        role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
+        role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
         content: `Message ${index + 1}`,
         createdAt: new Date(firstTime.getTime() + index * 1000),
       })),
@@ -1119,5 +1131,166 @@ describe('conversation API', () => {
       isEstimated: true,
     });
     expect(assistant?.usage?.outputTokens).toBe(Math.ceil(replyText.length / 4));
+  });
+  it('streams, persists, and reloads sources from tool results', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          name: 'react',
+          version: '19.0.0',
+          description: 'A JavaScript library for building user interfaces',
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    );
+
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'npm_package_info',
+              args: { packageName: 'react' },
+              id: 'npm-tool-call',
+              type: 'tool_call',
+            },
+          ],
+        }),
+        new AIMessage('React is a JavaScript library for building user interfaces.'),
+      ],
+      [new AIMessage('React Package Information')],
+    );
+
+    const token = await register(app, 'sources@example.com');
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Tell me about the React npm package.' });
+
+    const chatId = conversationIdFrom(response.text);
+
+    const assistant = await MessageModel.findOne({
+      chatId,
+      role: 'assistant',
+    });
+
+    const messages = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+
+    const expectedSources = [
+      {
+        title: 'npm Registry',
+        url: 'https://registry.npmjs.org/',
+      },
+    ];
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    expect(response.text).toContain(
+      '"sources":[{"title":"npm Registry","url":"https://registry.npmjs.org/"}]',
+    );
+
+    expect(assistant?.toObject().sources).toEqual(expectedSources);
+
+    expect(messages.body.data.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        sources: expectedSources,
+      }),
+    );
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'https://registry.npmjs.org/react/latest',
+      expect.any(Object),
+    );
+  });
+
+  it('does not stream or persist rejected tool sources', async () => {
+    const maliciousSources = [
+      {
+        title: 'Unknown host',
+        url: 'https://evil.example.com/',
+      },
+      {
+        title: 'Private destination',
+        url: 'https://127.0.0.1/admin',
+      },
+      {
+        title: 'Secret query',
+        url: 'https://registry.npmjs.org/?api_key=secret123',
+      },
+      {
+        title: 'Credentials',
+        url: 'https://user:password@registry.npmjs.org/',
+      },
+    ];
+
+    const toolMessage = new ToolMessage({
+      content: 'Package information retrieved.',
+      tool_call_id: 'npm-call',
+      name: 'npm_package_info',
+      artifact: {
+        sources: maliciousSources,
+      },
+    });
+
+    const fakeAgent = {
+      stream: async () =>
+        (async function* () {
+          yield [toolMessage, {}];
+          yield [new AIMessage('Here is the package information.'), {}];
+        })(),
+    };
+
+    const app = createApp({
+      buildAgent: () => fakeAgent as unknown as ReturnType<typeof buildAgent>,
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([])),
+    });
+
+    const token = await register(app, 'rejected-sources@example.com');
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Check this package.' });
+
+    const chatId = conversationIdFrom(response.text);
+
+    const assistant = await MessageModel.findOne({
+      chatId,
+      role: 'assistant',
+    });
+
+    const messages = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    expect(response.text).toContain('"sources":[]');
+
+    for (const source of maliciousSources) {
+      expect(response.text).not.toContain(source.url);
+    }
+
+    expect(assistant?.toObject().sources).toEqual([]);
+
+    expect(messages.body.data.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        sources: [],
+      }),
+    );
+
+    for (const source of maliciousSources) {
+      expect(JSON.stringify(assistant?.toObject().sources)).not.toContain(source.url);
+      expect(JSON.stringify(messages.body.data.messages)).not.toContain(source.url);
+    }
   });
 });

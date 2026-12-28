@@ -11,29 +11,42 @@ export interface ToolArtifact {
 const MAX_SOURCES = 5;
 
 /**
- * Validates sources, removes duplicate URLs
- * and limits the result to five sources.
+ * Validates sources against tool-specific public hosts,
+ * removes duplicate URLs and limits the result to five.
  */
-export function normalizeSources(sources: readonly Source[]): Source[] {
+export function normalizeSources(
+  sources: readonly Source[],
+  allowedHosts: readonly string[],
+): Source[] {
   const uniqueSources: Source[] = [];
   const seen = new Set<string>();
+  const allowedHostSet = new Set(allowedHosts);
 
   for (const source of sources) {
     const title = source.title.trim();
+    const rawUrl = source.url.trim();
 
-    if (!title || !source.url.trim()) {
+    if (!title || !rawUrl) {
       continue;
     }
 
     let url: URL;
 
     try {
-      url = new URL(source.url);
+      url = new URL(rawUrl);
     } catch {
       continue;
     }
 
-    if (url.protocol !== 'https:') {
+    if (
+      url.protocol !== 'https:' ||
+      !allowedHostSet.has(url.hostname) ||
+      url.username ||
+      url.password ||
+      url.port ||
+      url.search ||
+      url.hash
+    ) {
       continue;
     }
 
@@ -64,11 +77,12 @@ export function normalizeSources(sources: readonly Source[]): Source[] {
 export function withSources(
   content: string,
   sources: readonly Source[],
+  allowedHosts: readonly string[],
 ): [string, ToolArtifact] {
   return [
     content,
     {
-      sources: normalizeSources(sources),
+      sources: normalizeSources(sources, allowedHosts),
     },
   ];
 }

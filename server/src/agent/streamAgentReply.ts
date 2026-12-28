@@ -7,6 +7,17 @@ import type { Source } from '../tools/sources.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 
+const SOURCE_HOSTS_BY_TOOL: Record<string, readonly string[]> = {
+  get_current_weather: [
+    'geocoding-api.open-meteo.com',
+    'api.open-meteo.com',
+  ],
+  npm_package_info: ['registry.npmjs.org'],
+  public_holidays: ['calendarific.com'],
+};
+
+const ALL_SOURCE_HOSTS = Object.values(SOURCE_HOSTS_BY_TOOL).flat();
+
 export type AgentReplyEvent =
   | { type: 'token'; text: string }
   | { type: 'tool'; name: string; status: 'started' | 'finished' }
@@ -38,8 +49,12 @@ function estimateTokens(text: string): number {
 }
 
 /** Extracts valid sources from a tool artifact. */
-function extractSources(artifact: unknown): Source[] {
+/** Extracts valid sources from a tool artifact. */
+function extractSources(artifact: unknown, toolName: string): Source[] {
+  const allowedHosts = SOURCE_HOSTS_BY_TOOL[toolName];
+
   if (
+    !allowedHosts ||
     typeof artifact !== 'object' ||
     artifact === null ||
     !('sources' in artifact) ||
@@ -58,7 +73,7 @@ function extractSources(artifact: unknown): Source[] {
       typeof source.url === 'string',
   );
 
-  return normalizeSources(sources);
+  return normalizeSources(sources, allowedHosts);
 }
 
 /** Streams answer tokens and tool lifecycle events from a LangChain agent. */
@@ -93,7 +108,7 @@ export async function* streamAgentReply(
         turnHasUsage = false;
       }
 
-      sources.push(...extractSources(message.artifact));
+      sources.push(...extractSources(message.artifact, message.name ?? ''));
 
       if (!message.name) continue;
 
@@ -169,6 +184,6 @@ export async function* streamAgentReply(
     text,
     toolsUsed,
     ...(usage ? { usage } : {}),
-    sources: normalizeSources(sources),
+    sources: normalizeSources(sources, ALL_SOURCE_HOSTS),
   };
 }

@@ -133,16 +133,20 @@ export default tool(
       conditions: weatherConditions[current.weather_code] ?? 'Unknown conditions',
     });
 
-    return withSources(content, [
-      {
-        title: 'Open-Meteo Geocoding API',
-        url: 'https://geocoding-api.open-meteo.com/',
-      },
-      {
-        title: 'Open-Meteo Forecast API',
-        url: 'https://api.open-meteo.com/',
-      },
-    ]);
+    return withSources(
+      content,
+      [
+        {
+          title: 'Open-Meteo Geocoding API',
+          url: 'https://geocoding-api.open-meteo.com/',
+        },
+        {
+          title: 'Open-Meteo Forecast API',
+          url: 'https://api.open-meteo.com/',
+        },
+      ],
+      ['geocoding-api.open-meteo.com', 'api.open-meteo.com'],
+    );
   },
   {
     name: 'get_current_weather',

@@ -37,7 +37,7 @@ export class ChatController {
     private readonly getTitleAgent: TitleAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
-  ) { }
+  ) {}
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -236,6 +236,7 @@ export class ChatController {
               content: event.text,
               toolsUsed: event.toolsUsed,
               ...(event.usage ? { usage: event.usage } : {}),
+              sources: event.sources,
             });
 
             // Generate the title only after the first successful assistant reply.
@@ -249,6 +250,7 @@ export class ChatController {
               text: event.text,
               toolsUsed: event.toolsUsed,
               ...(event.usage ? { usage: event.usage } : {}),
+              sources: event.sources,
             });
             break;
           }
@@ -362,6 +364,7 @@ export class ChatController {
               content: event.text,
               toolsUsed: event.toolsUsed,
               usage: event.usage,
+              sources: event.sources,
             });
 
             if (!updatedMessage) {
@@ -384,6 +387,7 @@ export class ChatController {
               text: event.text,
               toolsUsed: event.toolsUsed,
               ...(updatedMessage.usage ? { usage: updatedMessage.usage } : {}),
+              sources: event.sources,
             });
             break;
           }
