@@ -18,6 +18,8 @@ type Props = {
   attachmentResetKey?: string;
   inputRef?: Ref<HTMLTextAreaElement>;
   voice?: VoiceControl;
+  webSearch?: boolean;
+  onWebSearchChange?: (webSearch: boolean) => void;
   onChange: (value: string) => void;
   onAttachmentChange?: (attachment: ChatAttachment | undefined) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -42,6 +44,8 @@ export function MessageInput({
   attachmentResetKey,
   inputRef,
   voice,
+  webSearch = false,
+  onWebSearchChange,
   onChange,
   onAttachmentChange,
   onSubmit,
@@ -237,6 +241,14 @@ export function MessageInput({
           onKeyDown={handleKeyDown} rows={1} placeholder="Message QuietChat…"
           className="field-sizing-content max-h-48 min-h-11 flex-1 resize-none border-0 bg-transparent py-2.5 leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none" />
         <div className="flex shrink-0 items-center gap-2">
+          <button type="button" aria-label="Web search" aria-pressed={webSearch} disabled={busy || isVoiceActive}
+            onClick={() => onWebSearchChange?.(!webSearch)}
+            className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
+              webSearch ? 'bg-accent-soft font-medium text-accent' : 'bg-field text-muted hover:bg-hover hover:text-text'
+            }`}>
+            <Icon name="search" className="size-[18px]" />
+            <span className="hidden sm:inline">Web search</span>
+          </button>
           <input ref={fileInput} type="file" accept=".txt" aria-label="Choose text file"
             className="hidden" onChange={(event) => void handleFileChange(event)} />
           <button type="button" aria-label="Attach file" disabled={busy || isVoiceActive}

@@ -1,6 +1,12 @@
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
 
+export interface WebSource {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
@@ -16,6 +22,7 @@ interface MessageFields {
   createdAt: Date;
   updatedAt: Date;
   usage?: TokenUsage;
+  sources?: WebSource[];
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -23,6 +30,15 @@ const tokenUsageSchema = new Schema<TokenUsage>(
     inputTokens: { type: Number, required: true },
     outputTokens: { type: Number, required: true },
     isEstimated: { type: Boolean, required: false },
+  },
+  { _id: false },
+);
+
+const webSourceSchema = new Schema<WebSource>(
+  {
+    title: { type: String, required: true },
+    url: { type: String, required: true },
+    snippet: { type: String, required: true },
   },
   { _id: false },
 );
@@ -35,6 +51,7 @@ const messageSchema = new Schema<MessageFields>(
     content: { type: String, required: true },
     toolsUsed: { type: [String], default: [] },
     usage: { type: tokenUsageSchema, required: false },
+    sources: { type: [webSourceSchema], required: false },
   },
   {
     timestamps: true,

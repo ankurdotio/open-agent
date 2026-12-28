@@ -74,6 +74,7 @@ export function ChatPage() {
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
   const [attachment, setAttachment] = useState<ChatAttachment>();
+  const [webSearch, setWebSearch] = useState(false);
   const [attachmentResetKey, setAttachmentResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -338,10 +339,12 @@ export function ChatPage() {
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
     const submittedStyle = style;
+    const submittedWebSearch = webSearch;
     let responseChatId = chatId;
     abortVoice();
     setPrompt('');
     setAttachment(undefined);
+    setWebSearch(false);
     setError('');
     setActiveTools([]);
     setBusy(true);
@@ -358,6 +361,7 @@ export function ChatPage() {
         attachment,
         chatId ? undefined : submittedDisabledTools,
         submittedStyle,
+        submittedWebSearch,
       );
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
@@ -442,6 +446,7 @@ export function ChatPage() {
                       content: event.text,
                       toolsUsed: event.toolsUsed,
                       usage: event.usage,
+                      sources: event.sources,
                     }
                   : message,
               ),
@@ -575,6 +580,14 @@ export function ChatPage() {
         const existing = current.filter((tool) => tool.name !== event.name);
         return [...existing, { name: event.name, status: event.status }];
       });
+    } else if (event.type === 'sources') {
+      if (!responseIsVisible) return;
+
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === 'assistant-pending' ? { ...message, sources: event.sources } : message,
+        ),
+      );
     } else if (event.type === 'done') {
       markResponseDone();
       if (!responseIsVisible) return;
@@ -586,6 +599,7 @@ export function ChatPage() {
           content: event.text,
           toolsUsed: event.toolsUsed,
           ...(event.usage ? { usage: event.usage } : {}),
+          ...(event.sources ? { sources: event.sources } : {}),
         };
 
         if (current.some((message) => message.id === event.messageId)) {
@@ -700,6 +714,8 @@ export function ChatPage() {
             attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
             inputRef={input}
             voice={voice}
+            webSearch={webSearch}
+            onWebSearchChange={setWebSearch}
             onChange={setPrompt}
             onAttachmentChange={setAttachment}
             onSubmit={submit}

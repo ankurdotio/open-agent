@@ -1,4 +1,4 @@
-import { MessageModel, type TokenUsage } from '../models/message.model.js';
+import { MessageModel, type TokenUsage, type WebSource } from '../models/message.model.js';
 
 /** Provides persistence for a chat's messages. */
 export class MessageDAO {
@@ -10,6 +10,7 @@ export class MessageDAO {
     content: string;
     toolsUsed?: string[];
     usage?: TokenUsage;
+    sources?: WebSource[];
   }) {
     return MessageModel.create(input);
   }
@@ -78,6 +79,7 @@ export class MessageDAO {
     content: string;
     toolsUsed: string[];
     usage?: TokenUsage;
+    sources?: WebSource[];
   }) {
     return MessageModel.findOneAndUpdate(
       {
@@ -91,8 +93,16 @@ export class MessageDAO {
           content: input.content,
           toolsUsed: input.toolsUsed,
           ...(input.usage ? { usage: input.usage } : {}),
+          ...(input.sources ? { sources: input.sources } : {}),
         },
-        ...(!input.usage ? { $unset: { usage: 1 } } : {}),
+        ...(!input.usage || !input.sources
+          ? {
+              $unset: {
+                ...(!input.usage ? { usage: 1 } : {}),
+                ...(!input.sources ? { sources: 1 } : {}),
+              },
+            }
+          : {}),
       },
       { new: true, runValidators: true },
     ).exec();

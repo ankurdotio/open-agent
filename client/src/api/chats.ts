@@ -17,12 +17,19 @@ export type TokenUsage = {
   isEstimated?: boolean;
 };
 
+export type WebSource = {
+  title: string;
+  url: string;
+  snippet: string;
+};
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   toolsUsed?: string[];
   usage?: TokenUsage;
+  sources?: WebSource[];
 };
 export type ChatAttachment = { name: string; text: string };
 
@@ -84,6 +91,7 @@ export function streamMessage(
   attachment?: ChatAttachment,
   disabledTools?: string[],
   style?: ResponseStyle,
+  webSearch?: boolean,
 ): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
@@ -93,6 +101,7 @@ export function streamMessage(
       ...(attachment ? { attachment } : {}),
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
       style: conversationId || style === 'default' ? undefined : style,
+      ...(webSearch ? { webSearch: true } : {}),
     }),
   });
 }

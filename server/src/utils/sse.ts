@@ -1,10 +1,19 @@
 import type { Response } from 'express';
 import type { AgentReplyEvent } from '../agent/streamAgentReply.js';
+import type { TokenUsage, WebSource } from '../models/message.model.js';
 
 type SseEvent =
   | AgentReplyEvent
   | { type: 'conversation'; conversationId: string; title: string }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[] }
+  | { type: 'sources'; sources: WebSource[] }
+  | {
+      type: 'done';
+      messageId: string;
+      text: string;
+      toolsUsed: string[];
+      usage?: TokenUsage;
+      sources?: WebSource[];
+    }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 

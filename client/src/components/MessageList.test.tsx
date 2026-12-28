@@ -259,3 +259,19 @@ describe('MessageList regeneration', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('MessageList web search sources', () => {
+  it('renders persisted sources as clickable citations', () => {
+    renderMessages([
+      {
+        ...assistantMessage('Answer [1](https://example.com/one).'),
+        sources: [{ title: 'Example source', url: 'https://example.com/one', snippet: 'Useful snippet' }],
+      },
+    ]);
+    const link = screen.getByRole('link', { name: '[1] Example source' });
+    expect(link).toHaveAttribute('href', 'https://example.com/one');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(screen.getByText('Useful snippet')).toBeInTheDocument();
+  });
+});
+

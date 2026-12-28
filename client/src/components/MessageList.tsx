@@ -159,6 +159,23 @@ function AssistantMessage({
 
       )}
 
+      {message.sources && message.sources.length > 0 && (
+        <nav aria-label="Sources" className="mt-4">
+          <h2 className="text-sm font-medium text-muted">Sources</h2>
+          <ol className="mt-2 space-y-2">
+            {message.sources.map((source, index) => (
+              <li key={source.url} className="text-sm leading-6">
+                <a href={source.url} target="_blank" rel="noreferrer"
+                  className="font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  [{index + 1}] {source.title}
+                </a>
+                {source.snippet && <span className="block text-muted">{source.snippet}</span>}
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
+
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />

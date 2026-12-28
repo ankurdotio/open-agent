@@ -375,3 +375,31 @@ describe('MessageInput', () => {
     expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
   });
 });
+
+describe('MessageInput web search toggle', () => {
+  it('selects and deselects web search with mouse and keyboard', async () => {
+    const user = userEvent.setup();
+    function Composer() {
+      const [webSearch, setWebSearch] = useState(false);
+      return (
+        <MessageInput value="Hello" busy={false} webSearch={webSearch}
+          onWebSearchChange={setWebSearch} onChange={() => undefined}
+          onSubmit={(event) => event.preventDefault()} />
+      );
+    }
+    render(<Composer />);
+    const toggle = screen.getByRole('button', { name: 'Web search' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    await user.keyboard(' ');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+

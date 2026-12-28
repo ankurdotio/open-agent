@@ -83,6 +83,10 @@ export const sendMessageValidators = [
     .withMessage('Attachment text must not contain a NUL character'),
   disabledToolsValidator().optional(),
   styleValidator().optional(),
+  body('webSearch')
+    .optional()
+    .custom((value) => typeof value === 'boolean')
+    .withMessage('Web search must be a boolean'),
 ];
 
 /** Validates the conversation id and replacement title for a rename request. */

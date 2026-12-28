@@ -1348,4 +1348,90 @@ describe('conversation API', () => {
       message: 'Attachment text must not contain a NUL character',
     });
   });
+
+  it('searches once for an opted-in message, persists sources, and validates citations', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          results: [
+            { title: 'Release notes', url: 'https://example.com/release', content: 'Version 2 is out.' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const app = scriptedApp(
+      [new AIMessage('Version 2 is out [1](https://example.com/release). Fake [2](https://evil.example/x).')],
+      [new AIMessage('Release')],
+    );
+    const token = await register(app, 'web-search@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the latest release?', webSearch: true });
+    const chatId = conversationIdFrom(response.text);
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(response.text).toContain('event: sources');
+    expect(response.text).toContain('https://example.com/release');
+    expect(response.text).not.toContain('https://evil.example/x');
+    expect(messages[1].content).toContain('[1](https://example.com/release)');
+    expect(messages[1].content).not.toContain('evil.example');
+    expect(messages[1].sources).toEqual([
+      expect.objectContaining({ title: 'Release notes', url: 'https://example.com/release', snippet: 'Version 2 is out.' }),
+    ]);
+
+    const listed = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(listed.body.data.messages[1].sources[0].url).toBe('https://example.com/release');
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not search when web search is off and rejects a non-boolean mode', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const app = scriptedApp([new AIMessage('Normal answer.')], [new AIMessage('Normal')]);
+    const token = await register(app, 'web-search-off@example.com');
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello', webSearch: false });
+    expect(response.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const invalid = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello', webSearch: 'yes' });
+    expect(invalid.status).toBe(400);
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps chat working with a clear notice when the search key is missing', async () => {
+    vi.stubEnv('TAVILY_API_KEY', '');
+    const app = scriptedApp([new AIMessage('Normal answer.')], [new AIMessage('Normal')]);
+    const token = await register(app, 'web-search-missing-key@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Check the web', webSearch: true });
+    const chatId = conversationIdFrom(response.text);
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('Web search is not configured');
+    expect(messages[1].content).toContain('Web search is not configured');
+    expect(messages[1].content).toContain('Normal answer.');
+    expect(messages[1].sources ?? []).toEqual([]);
+    vi.unstubAllEnvs();
+  });
 });
