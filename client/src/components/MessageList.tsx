@@ -212,6 +212,7 @@ export function CopyButton({
       window.setTimeout(() => setCopied(false), 1500);
    
          } catch {
+          // Clipboard access can fail if browser permission is denied.
 }
     }
   
