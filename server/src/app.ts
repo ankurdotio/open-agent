@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { buildAgent } from './agent/agent.js';
+import type { ResponseStyle } from './agent/responseStyles.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
@@ -40,10 +41,13 @@ export function createApp(deps: {
   // headers are ignored, so clients cannot spoof their rate-limit identity.
   app.set('trust proxy', deps.trustedProxies ?? config.trustedProxies);
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
-  // Agents contain request-scoped user memories. Build them per message so no
+  // Agents contain request-scoped user memories and style. Build them per message so no
   // user-specific prompt or memory text is retained in an unbounded cache.
-  const getAgent = (disabledTools: readonly string[], memoryOptions?: BuildAgentMemoryOptions) =>
-    buildReplyAgent(undefined, disabledTools, memoryOptions);
+  const getAgent = (
+    disabledTools: readonly string[],
+    style: ResponseStyle,
+    memoryOptions?: BuildAgentMemoryOptions,
+  ) => buildReplyAgent(undefined, disabledTools, style, memoryOptions);
   const getTitleAgent = () => (deps.buildTitleAgent ?? buildTitleAgent)();
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
