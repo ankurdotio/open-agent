@@ -898,7 +898,7 @@ describe('chat workspace', () => {
       'Hello',
       'Hello back',
     ]);
-    expect(sent).toEqual([{ content: 'Hello', disabledTools: [] }]);
+    expect(sent).toEqual([{ content: 'Hello' }]);
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
@@ -1153,7 +1153,7 @@ describe('chat workspace', () => {
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What should I pack?{Enter}');
 
     expect(await screen.findByText('Pack a light jacket.')).toBeInTheDocument();
-    expect(sent).toEqual([{ content: 'What should I pack?', conversationId: 'chat-1', disabledTools: [] },]);
+    expect(sent).toEqual([{ content: 'What should I pack?', conversationId: 'chat-1' }]);
     expect(screen.getAllByRole('link', { name: 'Trip to Kyoto' })).toHaveLength(1);
   });
 
@@ -2237,7 +2237,7 @@ describe('chat workspace', () => {
       // Next Enter submits the message.
       await user.keyboard('{Enter}');
       expect(await screen.findByText('Got it.')).toBeInTheDocument();
-      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1', disabledTools: [] },]);
+      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1'}]);
     });
 
     it('does not pull focus back from the sidebar when a chat switch aborts dictation', async () => {
@@ -2301,7 +2301,7 @@ describe('chat workspace', () => {
       });
       expect(rec1.abort).toHaveBeenCalledOnce();
       expect(await screen.findByText('Okay')).toBeInTheDocument();
-      expect(sent).toEqual([{ content: 'Keep', conversationId: 'chat-1', disabledTools: [] },]);
+      expect(sent).toEqual([{ content: 'Keep', conversationId: 'chat-1' }]);
       expect(input).toHaveValue('');
 
       await user.click(screen.getByRole('button', { name: 'Start voice input' }));
