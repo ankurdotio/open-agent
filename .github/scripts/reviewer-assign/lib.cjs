@@ -14,7 +14,9 @@ function parseAssignments(comments = []) {
     if (comment.user?.login !== 'github-actions[bot]') continue;
     for (const match of comment.body?.matchAll(MARKER) || []) {
       try {
-        found.push(JSON.parse(match[1]));
+        // The note is written before the comment exists, so the comment's own time is the real "asked at".
+        const data = JSON.parse(match[1]);
+        found.push({ ...data, time: comment.created_at || data.time });
       } catch {
         // Ignore a damaged note.
       }

@@ -63,3 +63,15 @@ test('pickReviewer treats logins case-insensitively for load and history', () =>
   assert.equal(pickReviewer({ reviewers, author: 'x', load: { ann: 1 } }), 'bob');
   assert.equal(pickReviewer({ reviewers, author: 'x', lastAssigned: { ann: 50 } }), 'bob');
 });
+
+test('the asked-at time is the bot comment time, so a student comment in between is not a response', () => {
+  const comments = [{
+    user: bot,
+    created_at: '2026-01-01T00:00:10Z',
+    body: marker({ login: 'ann', time: '2026-01-01T00:00:00Z', round: 1, sha: 'x' }),
+  }];
+  const [assignment] = parseAssignments(comments);
+  assert.equal(assignment.time, '2026-01-01T00:00:10Z');
+  const early = { user: { login: 'ann' }, created_at: '2026-01-01T00:00:05Z' };
+  assert.equal(hasResponded({ login: 'ann', since: assignment.time, comments: [early] }), false);
+});
