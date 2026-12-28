@@ -153,7 +153,7 @@ function AssistantMessage({
         </div>
       )}
       {message.content && (
-        
+
         <div className="markdown-content leading-8">
       <ReactMarkdown
     rehypePlugins={[rehypeHighlight]}
@@ -165,7 +165,7 @@ function AssistantMessage({
       {message.content}
        </ReactMarkdown>
         </div>
-        
+
       )}
       {message.memoryUpdated && <p className="mt-1 text-xs text-muted">Memory updated</p>}
       {message.memoryProposal && !message.memoryUpdated && (
@@ -234,12 +234,12 @@ function CopyButton({ text }: { text: string }) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-   
+
          } catch {
   // Clipboard access may be blocked by the browser; the button simply stays unchanged.
 }
     }
-  
+
   return (
     <IconButton
       label={copied ? 'Copied' : 'Copy message'}
