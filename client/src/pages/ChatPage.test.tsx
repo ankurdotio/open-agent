@@ -1895,6 +1895,39 @@ describe('chat workspace', () => {
       expect(screen.getAllByRole('article').map((message) => message.textContent)).toContain('Is it rainy?');
     });
 
+    it.each([
+      ['scrolls the chips into view when the user is at the bottom', 500, true],
+      ['does not scroll to the chips when the user has scrolled up', 100, false],
+    ])('%s', async (_name, scrollTop, shouldScroll) => {
+      const { streams } = stubQueuedConversations(1);
+      const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+      const scrollContainer = firstMessage.closest('section')!;
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'A long answer.', toolsUsed: [] }));
+      });
+      expect(await screen.findByText('A long answer.')).toBeInTheDocument();
+
+      setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+      fireEvent.scroll(scrollContainer);
+      setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop });
+      fireEvent.scroll(scrollContainer);
+      scrollIntoView.mockClear();
+
+      act(() => streams[0].push(event('suggestions', {
+        conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['What shoes?'],
+      })));
+      expect(await screen.findByRole('button', { name: 'What shoes?' })).toBeInTheDocument();
+      if (shouldScroll) expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+      else expect(scrollIntoView).not.toHaveBeenCalled();
+      await act(async () => streams[0].close());
+    });
+
     it('ignores late suggestions and a late close from an older stream after another message is sent', async () => {
       const { streams } = stubQueuedConversations(2);
       const user = userEvent.setup();
