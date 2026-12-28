@@ -81,4 +81,15 @@ describe('summarizeToolInput', () => {
     expect(summarizeToolInput('calculator', { expression: '1234567890123456 + 1' }, '1234567890123456'))
       .toBe('expression: [redacted]');
   });
+
+  it('redacts short attachment tokens and short excerpts', () => {
+    const attachment = 'Internal note: use swordfish for the portal.';
+
+    expect(summarizeToolInput('dictionary_lookup', { word: 'Swordfish' }, attachment))
+      .toBe('word: [redacted]');
+    expect(summarizeToolInput('book_search', { query: 'swordfish portal' }, attachment))
+      .toBe('query: [redacted]');
+    expect(summarizeToolInput('book_search', { query: 'Internal note' }, attachment))
+      .toBe('query: [redacted]');
+  });
 });

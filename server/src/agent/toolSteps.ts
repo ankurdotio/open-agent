@@ -41,7 +41,10 @@ const DISPLAYABLE_FIELDS: Readonly<Record<string, readonly string[]>> = {
 const SENSITIVE_VALUE = /(?:bearer\s+\S+|(?:api[-_ ]?key|token|secret|password|passwd|authorization)\s*[:=]\s*\S+|\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,})/i;
 
 /** Minimum shared run with transient attachment text that counts as a leak. */
-const MIN_TRANSIENT_OVERLAP_LENGTH = 12;
+const MIN_TRANSIENT_OVERLAP_LENGTH = 8;
+
+/** Minimum attachment token length considered distinctive enough to redact. */
+const MIN_TRANSIENT_TOKEN_LENGTH = 6;
 
 /** Removes control characters and normalizes whitespace before display. */
 function cleanText(value: string): string {
@@ -63,10 +66,18 @@ function createTransientMatcher(transientText?: string): ((value: string) => boo
   for (let index = 0; index + windowSize <= normalized.length; index += 1) {
     windows.add(normalized.slice(index, index + windowSize));
   }
+  const tokens = new Set<string>();
+  for (const rawToken of normalized.split(' ')) {
+    const token = rawToken.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    if (token.length >= MIN_TRANSIENT_TOKEN_LENGTH) tokens.add(token);
+  }
   return (value: string) => {
     const candidate = cleanText(value).toLowerCase();
     if (!candidate) return false;
     if (candidate.includes(normalized)) return true;
+    for (const token of tokens) {
+      if (candidate.includes(token)) return true;
+    }
     if (candidate.length < windowSize) return false;
     for (let index = 0; index + windowSize <= candidate.length; index += 1) {
       if (windows.has(candidate.slice(index, index + windowSize))) return true;
