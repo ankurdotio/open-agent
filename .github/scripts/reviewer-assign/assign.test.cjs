@@ -12,7 +12,7 @@ const bot = { login: 'github-actions[bot]' };
 
 // A small in-memory stand-in for the GitHub API: it records every comment and label the script writes.
 function fakeGithub({ pulls, closed = [], issueComments = {}, reviews = {}, reviewComments = {} }) {
-  const written = { comments: [], labels: [], closedListCalls: 0, closedTimelineReads: 0 };
+  const written = { comments: [], labels: [], closedListCalls: 0, closedTimelineReads: 0, removed: [] };
   const rest = {
     pulls: {
       list: async () => { written.closedListCalls += 1; return { data: closed }; },
@@ -26,7 +26,7 @@ function fakeGithub({ pulls, closed = [], issueComments = {}, reviews = {}, revi
         (issueComments[issue_number] ||= []).push({ user: bot, body, created_at: new Date().toISOString() });
       },
       addLabels: async ({ issue_number, labels }) => written.labels.push({ number: issue_number, labels }),
-      removeLabel: async () => {},
+      removeLabel: async ({ issue_number, name }) => { written.removed.push({ number: issue_number, name }); },
     },
   };
   const github = {
@@ -217,4 +217,32 @@ test('a reviewer listed as Ann still counts the work assigned to ann', async () 
   });
   await run({ github, context, core, config: { ...config, reviewers: ['Ann', 'bob'] }, now: T0 });
   assert.match(written.comments[0].body, /@bob, please review/);
+});
+
+test('drafts, bots, maintainer PRs and peer-approved PRs are never assigned or labelled', async () => {
+  const skippedPulls = [
+    pull({ number: 11, labels: [], draft: true }),
+    pull({ number: 12, labels: [], user: { login: 'dependabot[bot]', type: 'Bot' } }),
+    pull({ number: 13, labels: [], user: { login: 'ankurdotio', type: 'User' } }),
+    pull({ number: 14, labels: [{ name: 'peer-approved' }] }),
+  ];
+  const { github, written } = fakeGithub({ pulls: skippedPulls });
+  await run({ github, context, core, config, now: T0 });
+  assert.equal(written.comments.length, 0);
+  assert.equal(written.labels.length, 0);
+  assert.deepEqual(written.removed, []);
+});
+
+test('a stale needs-peer-review label is removed only from a peer-approved PR', async () => {
+  const { github, written } = fakeGithub({
+    pulls: [
+      pull({ number: 21, labels: [{ name: 'peer-approved' }, { name: 'needs-peer-review' }] }),
+      pull({ number: 22, labels: [{ name: 'needs-peer-review' }], draft: true }),
+      pull({ number: 23, labels: [{ name: 'peer-approved' }] }),
+    ],
+    issueComments: { 21: [assigned('ann', 2, 'new')] },
+  });
+  await run({ github, context, core, config, now: T0 });
+  assert.deepEqual(written.removed, [{ number: 21, name: 'needs-peer-review' }]);
+  assert.equal(written.comments.length, 0);
 });
