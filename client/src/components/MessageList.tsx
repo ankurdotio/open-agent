@@ -210,12 +210,12 @@ export function CopyButton({
       await navigator.clipboard.writeText(text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-   
+
          } catch {
           // Clipboard access can fail if browser permission is denied.
 }
     }
-  
+
   return (
     <IconButton label={copied ? 'Copied' : label} onClick={() => void copy()} disabled={disabled} className={className}>
       <span className={showLabel ? 'flex items-center gap-2' : undefined}>

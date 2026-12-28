@@ -9,10 +9,11 @@ import { ApiError, exportUserData } from '../api/client.ts';
 
 type Props = {
   title: string;
-  loading?: boolean,
+  loading?: boolean;
   sidebarCollapsed: boolean;
   onMenuClick: () => void;
   messages?: readonly Message[];
+  onShortcutsClick?: () => void;
   busy?: boolean;
 };
 
@@ -23,6 +24,7 @@ export function AppHeader({
   onMenuClick,
   messages = [],
   busy = false,
+  onShortcutsClick,
 }: Props) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
@@ -105,7 +107,11 @@ export function AppHeader({
       >
         <Icon name="download" />
       </IconButton>
-
+      {onShortcutsClick && (
+        <IconButton label="Keyboard shortcuts" onClick={onShortcutsClick}>
+          <Icon name="keyboard" />
+        </IconButton>
+      )}
       <ThemeToggle />
     </header>
   );
