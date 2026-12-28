@@ -19,9 +19,9 @@ interface MessageFields {
   content: string;
   toolsUsed: string[];
   toolSteps: ToolStep[];
-  usage?: TokenUsage;
   createdAt: Date;
   updatedAt: Date;
+  usage?: TokenUsage;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
