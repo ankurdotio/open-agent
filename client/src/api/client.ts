@@ -18,6 +18,8 @@ export class ApiError extends Error {
   }
 }
 
+const REQUEST_TOO_LARGE_MESSAGE = 'The request is too large. Choose a smaller attachment or shorten your message.';
+
 let accessToken: string | null = null;
 let refreshRequest: Promise<string | null> | null = null;
 let onUnauthorized: () => void = () => undefined;
@@ -108,6 +110,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
       accessToken = null;
       onUnauthorized();
     }
+    if (retried.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
     if (!retried.ok) {
       const payload = (await retried.json()) as ApiEnvelope<unknown>;
       if (!payload.success) throw new ApiError(payload.message, retried.status, payload.error.details);
@@ -119,10 +122,100 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
     accessToken = null;
     onUnauthorized();
   }
+  if (response.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
   if (!response.ok) {
     const payload = (await response.json()) as ApiEnvelope<unknown>;
     if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
     throw new ApiError(response.statusText || 'Request failed', response.status);
   }
   return response;
+}
+
+export const MAX_EXPORT_BYTES = 25 * 1024 * 1024;
+
+async function readBoundedBlob(response: Response, maxBytes: number): Promise<Blob> {
+  const contentLength = Number(response.headers.get('Content-Length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new ApiError('Export exceeds the maximum allowed size', 413);
+  }
+
+  if (!response.body) {
+    const blob = await response.blob();
+    if (blob.size > maxBytes) {
+      throw new ApiError('Export exceeds the maximum allowed size', 413);
+    }
+    return blob;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let totalBytes = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      throw new ApiError('Export exceeds the maximum allowed size', 413);
+    }
+    chunks.push(new Uint8Array(value));
+  }
+
+  return new Blob(chunks, { type: 'application/json' });
+}
+
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  const match = /filename="([^"]+)"/.exec(header ?? '');
+  return match?.[1] || fallback;
+}
+
+export async function exportUserData(maxBytes = MAX_EXPORT_BYTES): Promise<void> {
+  const fetchExport = () => {
+    const headers = new Headers();
+    if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+    return fetch('/api/auth/me/export', { headers, credentials: 'include' });
+  };
+
+  let response = await fetchExport();
+  if (response.status === 401) {
+    let token: string | null = null;
+    try {
+      token = await refreshAccessToken();
+    } catch (error) {
+      accessToken = null;
+      onUnauthorized();
+      throw error;
+    }
+    if (token) {
+      response = await fetchExport();
+    }
+    if (response.status === 401) {
+      accessToken = null;
+      onUnauthorized();
+    }
+  }
+
+  if (!response.ok) {
+    const message = response.statusText || 'Unable to export data';
+    try {
+      const payload = (await response.json()) as ApiEnvelope<unknown>;
+      if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+    }
+    throw new ApiError(message, response.status);
+  }
+
+  const blob = await readBoundedBlob(response, maxBytes);
+  const fallback = `quietchat-export-${new Date().toISOString().slice(0, 10)}.json`;
+  const filename = filenameFromDisposition(response.headers.get('Content-Disposition'), fallback);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
