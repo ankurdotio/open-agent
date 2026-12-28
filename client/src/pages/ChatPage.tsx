@@ -15,6 +15,7 @@ import {
   type Message,
   type ResponseStyle,
 } from '../api/chats.ts';
+import { getTodayUsage, type DailyUsage } from '../api/usage.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -70,6 +71,7 @@ export function ChatPage() {
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
   const [busy, setBusy] = useState(false);
+  const [dailyUsage, setDailyUsage] = useState<DailyUsage | null>(null);
   const [error, setError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
@@ -101,6 +103,33 @@ export function ChatPage() {
   // Show a picked style right away, even though it is still being saved.
   const style = pendingStyle ?? savedStyle;
   const chatIsMissing = Boolean(chatId) && !currentChat;
+
+  // null means there is no limit, or the usage is not loaded yet.
+  const remaining =
+    typeof dailyUsage?.limit === 'number' ? Math.max(dailyUsage.limit - dailyUsage.used, 0) : null;
+  const resetTime = dailyUsage
+    ? new Date(dailyUsage.resetAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+    : '';
+
+  // Load the usage when the page opens and again after each reply.
+  useEffect(() => {
+    if (busy) return;
+    getTodayUsage()
+      .then(setDailyUsage)
+      .catch(() => {}); // The note is optional; the server still enforces the limit.
+  }, [busy]);
+
+  // Check again after the reset time, so an open page unblocks the Send button by itself.
+  useEffect(() => {
+    if (remaining !== 0 || !dailyUsage) return;
+    const wait = Math.max(Date.parse(dailyUsage.resetAt) - Date.now(), 0) + 5000;
+    const timer = window.setTimeout(() => {
+      getTodayUsage()
+        .then(setDailyUsage)
+        .catch(() => {});
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [remaining, dailyUsage]);
 
   function setPrompt(value: string) {
     setDrafts((current) => ({ ...current, [draftKey]: value }));
@@ -135,7 +164,9 @@ export function ChatPage() {
   useEffect(() => {
     if (!chatId || chatsStatus === 'loading' || !chatIsMissing) return;
     getChat(chatId)
-      .then((chat) => setChats((current) => current.some((item) => item.id === chat.id) ? current : [...current, chat]))
+      .then((chat) =>
+        setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])),
+      )
       .catch(() => {}); // Loading this chat's messages already reports the error.
   }, [chatId, chatIsMissing, chatsStatus]);
 
@@ -262,7 +293,8 @@ export function ChatPage() {
       const updatedChat = await updateChatStyle(chatId, next);
       savedStyleCount.current += 1;
       setChats((current) =>
-        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)));
+        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)),
+      );
     } catch (reason) {
       if (currentChatId.current === chatId) {
         setError(reason instanceof ApiError ? reason.message : 'Unable to save the response style.');
@@ -275,7 +307,9 @@ export function ChatPage() {
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
     // A rename never changes the style, so keep the one shown here: it may be newer than this response.
-    setChats((current) => current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)));
+    setChats((current) =>
+      current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)),
+    );
   }
 
   async function handleBranch(messageId: string) {
@@ -286,19 +320,12 @@ export function ChatPage() {
     try {
       const newChat = await branchChat(chatId, messageId);
 
-      setChats((current) => [
-        newChat,
-        ...current.filter((chat) => chat.id !== newChat.id),
-      ]);
+      setChats((current) => [newChat, ...current.filter((chat) => chat.id !== newChat.id)]);
 
       setSidebarOpen(false);
       navigate(`/chats/${newChat.id}`);
     } catch (reason) {
-      setError(
-        reason instanceof ApiError
-          ? reason.message
-          : 'Unable to branch this conversation.',
-      );
+      setError(reason instanceof ApiError ? reason.message : 'Unable to branch this conversation.');
     }
   }
 
@@ -306,6 +333,8 @@ export function ChatPage() {
     event.preventDefault();
     const content = prompt.trim();
     if (!content || busy || savingTools || pendingStyle) return;
+    // With no messages left, keep the typed text. After the reset time, let the server decide.
+    if (remaining === 0 && dailyUsage && Date.now() < Date.parse(dailyUsage.resetAt)) return;
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
     const submittedStyle = style;
@@ -316,19 +345,41 @@ export function ChatPage() {
     setActiveTools([]);
     setBusy(true);
     resetAutoScroll();
+    const sentMessageId = crypto.randomUUID();
     setMessages((current) => [
       ...current,
-      { id: crypto.randomUUID(), role: 'user', content },
+      { id: sentMessageId, role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
-      const response = await streamMessage(content, chatId, chatId ? undefined : submittedDisabledTools, submittedStyle);
+      const response = await streamMessage(
+        content,
+        chatId,
+        chatId ? undefined : submittedDisabledTools,
+        submittedStyle,
+      );
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
         applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools, submittedStyle);
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
       }
     } catch (reason) {
+      const limitReset =
+        reason instanceof ApiError && reason.status === 429
+          ? reason.errors.find((detail) => detail.field === 'resetAt')?.message
+          : undefined;
+      if (limitReset) {
+        // Nothing was saved, so put the text back and remove the unsent message.
+        setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || content }));
+        setMessages((current) =>
+          current.filter((message) => message.id !== sentMessageId && message.id !== 'assistant-pending'),
+        );
+        setDailyUsage((current) => {
+          const limit = current?.limit ?? 0;
+          return { limit, used: limit, resetAt: limitReset };
+        });
+        return;
+      }
       const responseIsVisible =
         currentChatId.current === (responseChatId ?? submittedChatId) ||
         (responseChatId !== undefined && startedChatId.current === responseChatId);
@@ -468,10 +519,12 @@ export function ChatPage() {
       .then((updatedChat) => {
         // A style saved while this request was loading is newer than the one in its response.
         const keepStyle = savedStyleCount.current !== countBefore;
-        setChats((current) => current.map((chat) => {
-          if (chat.id !== chatId) return chat;
-          return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
-        }));
+        setChats((current) =>
+          current.map((chat) => {
+            if (chat.id !== chatId) return chat;
+            return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
+          }),
+        );
       })
       .catch(() => {});
   }
@@ -655,9 +708,17 @@ export function ChatPage() {
               onChange={(next) => void changeStyle(next)}
             />
           </div>
+          {remaining !== null && remaining <= 10 && (
+            <p role="status" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-muted">
+              {remaining === 0
+                ? `No messages left today. The limit resets on ${resetTime}.`
+                : `${remaining} ${remaining === 1 ? 'message' : 'messages'} left today.`}
+            </p>
+          )}
           <MessageInput
             value={prompt}
             busy={busy || savingTools || Boolean(pendingStyle)}
+            sendBlocked={remaining === 0}
             inputRef={input}
             voice={voice}
             onChange={setPrompt}

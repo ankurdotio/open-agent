@@ -13,6 +13,9 @@ import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
+import { config } from '../config/env.js';
+import { dailyUsageDAO, nextReset } from '../DAO/dailyUsage.dao.js';
+import type { DailyUsageDAO } from '../DAO/dailyUsage.dao.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle) => Agent;
@@ -37,7 +40,9 @@ export class ChatController {
     private readonly getTitleAgent: TitleAgentGetter,
     private readonly chats: ChatDAO = chatDAO,
     private readonly messages: MessageDAO = messageDAO,
-  ) { }
+    private readonly usage: DailyUsageDAO = dailyUsageDAO,
+    private readonly dailyLimit: number | undefined = config.dailyMessageLimit,
+  ) {}
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -179,6 +184,15 @@ export class ChatController {
 
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools, style);
+    // A request rejected as already generating must not use up the limit.
+    if (conversationId && activeGenerationChats.has(conversationId)) {
+      throw new AppError(
+        409,
+        'GENERATION_IN_PROGRESS',
+        'A reply is already being generated for this conversation',
+      );
+    }
+    await this.useDailyMessage(userId);
     const chat = existing ?? (await this.chats.create(userId, disabledTools, style));
     const chatId = chat._id.toString();
 
@@ -316,6 +330,9 @@ export class ChatController {
       const [userMessage, assistantMessage] = latestPair;
       const agent = this.getAgent(chat.disabledTools, chat.style);
 
+      // Regenerating calls the model too, so it counts.
+      await this.useDailyMessage(userId);
+
       // Keep the latest user prompt in history, but exclude its old assistant answer.
       const history = recentMessages.slice(0, -1).map((message) => ({
         role: message.role,
@@ -409,6 +426,16 @@ export class ChatController {
       activeGenerationChats.delete(conversationId);
     }
   };
+
+  /** Counts one reply against today's limit, or throws when none are left. */
+  private async useDailyMessage(userId: string) {
+    if (this.dailyLimit === undefined) return;
+    const now = new Date();
+    if (await this.usage.consume(userId, this.dailyLimit, now)) return;
+    throw new AppError(429, 'DAILY_LIMIT_REACHED', 'Daily message limit reached', [
+      { field: 'resetAt', message: nextReset(now).toISOString() },
+    ]);
+  }
 
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {

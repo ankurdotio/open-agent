@@ -13,6 +13,7 @@ type VoiceControl = {
 type Props = {
   value: string;
   busy: boolean;
+  sendBlocked?: boolean;
   inputRef?: Ref<HTMLTextAreaElement>;
   voice?: VoiceControl;
   onChange: (value: string) => void;
@@ -29,7 +30,7 @@ const LISTENING_BARS = [
   { height: 'h-2.5', delay: '600ms' },
 ] as const;
 
-export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit }: Props) {
+export function MessageInput({ value, busy, sendBlocked, inputRef, voice, onChange, onSubmit }: Props) {
   const counterId = useId();
   const length = Array.from(value.trim()).length;
   const showCounter = length >= 3_500;
@@ -115,25 +116,44 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
       )}
       <span ref={announcement} className="sr-only" aria-live="polite" />
       {showCounter && (
-        <p id={counterId} className={`mx-auto mb-2 max-w-3xl px-2 text-right text-sm ${overLimit ? 'text-danger' : 'text-muted'}`}>
+        <p
+          id={counterId}
+          className={`mx-auto mb-2 max-w-3xl px-2 text-right text-sm ${overLimit ? 'text-danger' : 'text-muted'}`}
+        >
           {length.toLocaleString('en-US')} / {MESSAGE_LIMIT.toLocaleString('en-US')}
-          {overLimit && ` · Remove ${excess.toLocaleString('en-US')} ${excess === 1 ? 'character' : 'characters'}.`}
+          {overLimit &&
+            ` · Remove ${excess.toLocaleString('en-US')} ${excess === 1 ? 'character' : 'characters'}.`}
         </p>
       )}
-      <form onSubmit={overLimit ? (event) => event.preventDefault() : onSubmit}
-        className="mx-auto flex max-w-3xl items-end gap-3 rounded-panel bg-surface py-2.5 pl-6 pr-2.5 -outline-offset-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent">
-        <textarea ref={setTextareaRef} aria-label="Message" value={value} readOnly={isVoiceActive}
+      <form
+        onSubmit={overLimit ? (event) => event.preventDefault() : onSubmit}
+        className="mx-auto flex max-w-3xl items-end gap-3 rounded-panel bg-surface py-2.5 pl-6 pr-2.5 -outline-offset-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent"
+      >
+        <textarea
+          ref={setTextareaRef}
+          aria-label="Message"
+          value={value}
+          readOnly={isVoiceActive}
           aria-describedby={showCounter ? counterId : undefined}
           onChange={(event) => onChange(event.target.value)}
-          onKeyDown={handleKeyDown} rows={1} placeholder="Message QuietChat…"
-          className="field-sizing-content max-h-48 min-h-11 flex-1 resize-none border-0 bg-transparent py-2.5 leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none" />
+          onKeyDown={handleKeyDown}
+          rows={1}
+          placeholder="Message QuietChat…"
+          className="field-sizing-content max-h-48 min-h-11 flex-1 resize-none border-0 bg-transparent py-2.5 leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none"
+        />
         <div className="flex shrink-0 items-center gap-2">
           {voice?.supported && isListening && (
-            <div aria-hidden="true" data-testid="listening-bars"
-              className="flex h-6 w-6 shrink-0 items-center justify-center gap-0.5">
+            <div
+              aria-hidden="true"
+              data-testid="listening-bars"
+              className="flex h-6 w-6 shrink-0 items-center justify-center gap-0.5"
+            >
               {LISTENING_BARS.map((bar, index) => (
-                <span key={index} style={{ animationDelay: bar.delay }}
-                  className={`listening-bar w-0.5 rounded-full bg-danger motion-reduce:animate-none ${bar.height}`} />
+                <span
+                  key={index}
+                  style={{ animationDelay: bar.delay }}
+                  className={`listening-bar w-0.5 rounded-full bg-danger motion-reduce:animate-none ${bar.height}`}
+                />
               ))}
             </div>
           )}
@@ -141,7 +161,13 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
             <button
               ref={micButtonRef}
               type="button"
-              aria-label={isListening ? 'Stop voice input' : isProcessing ? 'Processing voice input' : 'Start voice input'}
+              aria-label={
+                isListening
+                  ? 'Stop voice input'
+                  : isProcessing
+                    ? 'Processing voice input'
+                    : 'Start voice input'
+              }
               aria-pressed={isListening}
               aria-busy={isProcessing}
               disabled={isProcessing}
@@ -155,15 +181,21 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
               }`}
             >
               {isProcessing ? (
-                <span aria-hidden="true"
-                  className="size-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" />
+                <span
+                  aria-hidden="true"
+                  className="size-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin"
+                />
               ) : (
                 <Icon name={isListening ? 'square' : 'mic'} />
               )}
             </button>
           )}
-          <button type="submit" aria-label="Send message" disabled={busy || isVoiceActive || !length || overLimit}
-            className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40">
+          <button
+            type="submit"
+            aria-label="Send message"
+            disabled={busy || sendBlocked || isVoiceActive || !length || overLimit}
+            className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40"
+          >
             <Icon name="arrow-up" />
           </button>
         </div>
