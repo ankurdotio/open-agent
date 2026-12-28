@@ -144,6 +144,7 @@ function AssistantMessage({
         </div>
       )}
       {message.content && (
+
         <div className="markdown-content leading-8">
           <ReactMarkdown
             rehypePlugins={[rehypeHighlight]}
@@ -173,6 +174,7 @@ function AssistantMessage({
             </a>
           ))}
         </div>
+
       )}
 
       {!pending && message.content && (
@@ -207,6 +209,7 @@ function AssistantMessage({
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
