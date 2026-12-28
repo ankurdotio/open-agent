@@ -106,7 +106,7 @@ describe('API client refresh handling', () => {
       .mockResolvedValueOnce(new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await streamMessage('Hello', 'chat-1', undefined, undefined, controller.signal);
+    await streamMessage('Hello', 'chat-1', undefined, undefined, undefined, controller.signal);
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBe(controller.signal);

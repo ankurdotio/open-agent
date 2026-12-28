@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import airQuality from './airQuality.js';
 import arxivSearch from './arxivSearch.js';
 import bookSearch from './bookSearch.js';
+import codeforcesProfile from './codeforcesProfile.js';
 import cryptoPrice from './cryptoPrice.js';
 import devArticles from './devArticles.js';
 import dictionary from './dictionary.js';
@@ -23,6 +24,7 @@ import recentEarthquakes from './recentEarthquakes.js';
 import recipeSearch from './recipeSearch.js';
 import relatedWords from './relatedWords.js';
 import safeJoke from './safeJoke.js';
+import songSearch from './songSearch.js';
 import tvNextEpisode from './tvNextEpisode.js';
 import tvShowInfo from './tvShowInfo.js';
 import upcomingContests from './upcomingContests.js';
@@ -40,6 +42,7 @@ const networkTools: NetworkToolCase[] = [
   { name: 'air_quality', invoke: (signal) => airQuality.invoke({ place: 'Delhi' }, { signal }) },
   { name: 'arxiv_search', invoke: (signal) => arxivSearch.invoke({ query: 'transformer', maxResults: 1 }, { signal }) },
   { name: 'book_search', invoke: (signal) => bookSearch.invoke({ query: 'Dune' }, { signal }) },
+  { name: 'codeforces_profile', invoke: (signal) => codeforcesProfile.invoke({ handle: 'tourist' }, { signal }) },
   { name: 'crypto_price', invoke: (signal) => cryptoPrice.invoke({ symbol: 'BTC' }, { signal }) },
   { name: 'dev_articles', invoke: (signal) => devArticles.invoke({ tag: 'javascript' }, { signal }) },
   { name: 'dictionary_lookup', invoke: (signal) => dictionary.invoke({ word: 'hello' }, { signal }) },
@@ -70,6 +73,7 @@ const networkTools: NetworkToolCase[] = [
     invoke: (signal) => relatedWords.invoke({ word: 'happy', relation: 'rhymes' }, { signal }),
   },
   { name: 'safe_joke', invoke: (signal) => safeJoke.invoke({}, { signal }) },
+  { name: 'song_search', invoke: (signal) => songSearch.invoke({ query: 'Kesariya', limit: 2 }, { signal }) },
   { name: 'tv_next_episode', invoke: (signal) => tvNextEpisode.invoke({ name: 'Panchayat' }, { signal }) },
   { name: 'tv_show_info', invoke: (signal) => tvShowInfo.invoke({ name: 'Panchayat' }, { signal }) },
   { name: 'upcoming_contests', invoke: (signal) => upcomingContests.invoke({ limit: 2 }, { signal }) },
@@ -164,8 +168,10 @@ describe('network tool abort handling', () => {
   });
 
   it.each([
+    { name: 'codeforces_profile', invoke: (signal: AbortSignal) => codeforcesProfile.invoke({ handle: 'tourist' }, { signal }) },
     { name: 'latest_news', invoke: (signal: AbortSignal) => latestNews.invoke({ query: 'technology', limit: 2 }, { signal }) },
     { name: 'recipe_search', invoke: (signal: AbortSignal) => recipeSearch.invoke({ dish: 'Arrabiata' }, { signal }) },
+    { name: 'song_search', invoke: (signal: AbortSignal) => songSearch.invoke({ query: 'Kesariya', limit: 2 }, { signal }) },
     { name: 'tv_next_episode', invoke: (signal: AbortSignal) => tvNextEpisode.invoke({ name: 'Panchayat' }, { signal }) },
     { name: 'upcoming_contests', invoke: (signal: AbortSignal) => upcomingContests.invoke({ limit: 2 }, { signal }) },
   ])('$name propagates caller abort while reading the response body', async ({ invoke }) => {

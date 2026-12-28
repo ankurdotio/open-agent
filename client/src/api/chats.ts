@@ -1,18 +1,22 @@
 import { request, requestStream } from './client.ts';
 
 export type ResponseStyle = 'default' | 'concise' | 'detailed' | 'friendly';
+
 export type Chat = {
   id: string;
   title: string;
   updatedAt?: string;
+  pinnedAt?: string | null;
   disabledTools?: string[];
   style?: ResponseStyle;
 };
+
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
   isEstimated?: boolean;
 };
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
@@ -21,6 +25,7 @@ export type Message = {
   usage?: TokenUsage;
   stopped?: boolean;
 };
+export type ChatAttachment = { name: string; text: string };
 
 export async function listChats(): Promise<Chat[]> {
   return (await request<{ conversations: Chat[] }>('/conversation')).conversations;
@@ -49,10 +54,21 @@ export async function updateChatStyle(chatId: string, style: ResponseStyle): Pro
 }
 
 export async function renameChat(chatId: string, title: string): Promise<Chat> {
-  return (await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ title }),
-  })).conversation;
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    })
+  ).conversation;
+}
+
+export async function pinChat(chatId: string, pinned: boolean): Promise<Chat> {
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify({ pinned }),
+    })
+  ).conversation;
 }
 
 export async function branchChat(chatId: string, messageId: string): Promise<Chat> {
@@ -66,6 +82,7 @@ export async function branchChat(chatId: string, messageId: string): Promise<Cha
 export function streamMessage(
   content: string,
   conversationId?: string,
+  attachment?: ChatAttachment,
   disabledTools?: string[],
   style?: ResponseStyle,
   signal?: AbortSignal,
@@ -75,6 +92,7 @@ export function streamMessage(
     body: JSON.stringify({
       content,
       conversationId,
+      ...(attachment ? { attachment } : {}),
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
       style: conversationId || style === 'default' ? undefined : style,
     }),
