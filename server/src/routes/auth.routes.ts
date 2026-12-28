@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authController } from '../controller/auth.controller.js';
 import type { AuthController } from '../controller/auth.controller.js';
+import { exportController } from '../controller/export.controller.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import {
   createAuthRateLimit,
@@ -53,5 +54,6 @@ export function createAuthRouter(controller: AuthController = authController): R
     validate,
     controller.changePassword,
   );
+  router.get('/me/export', requireAuth, exportController.exportMyData);
   return router;
 }
