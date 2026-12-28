@@ -32,10 +32,7 @@ export class MessageDAO {
 
   /** Loads the newest history window and returns it in chronological order. */
   async findRecentForChat(chatId: string, limit: number) {
-    const messages = await MessageModel.find({ chatId })
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .exec();
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: -1, _id: -1 }).limit(limit).exec();
     return messages.reverse();
   }
 
