@@ -22,7 +22,7 @@ describe('reply announcements', () => {
             if (init?.method === 'POST') return new Response(body);
             if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: [] } });
             if (url === '/api/conversation/chat-1/messages') {
-                return Response.json({ success: true, data: { messages: [{ id: 'm1', role: 'assistant', content: 'Old reply' }] } });
+                return Response.json({ success: true, data: { messages: [{ id: 'm0', role: 'user', content: 'Hi' }, { id: 'm1', role: 'assistant', content: 'Old reply' }] } });
             }
             throw new Error(`Unexpected request: ${url}`);
         }));
@@ -94,6 +94,32 @@ describe('reply announcements', () => {
         const region = renderChat('/chats/chat-1');
 
         expect(await screen.findByText('Old reply')).toBeInTheDocument();
+        expect(region).toBeEmptyDOMElement();
+    });
+
+    async function regenerateAnswer() {
+        const region = renderChat('/chats/chat-1');
+        await userEvent.setup().click(await screen.findByRole('button', { name: 'Regenerate answer' }));
+        return region;
+    }
+
+    it('announces a regenerated answer', async () => {
+        const region = await regenerateAnswer();
+        expect(region).toHaveTextContent('QuietChat is replying');
+
+        await emit('tool', { name: 'current_time', status: 'started' });
+        await waitFor(() => expect(region).toHaveTextContent('Using current time'));
+
+        await emit('done', { messageId: 'm2', text: 'New reply', toolsUsed: [] });
+        await waitFor(() => expect(region).toHaveTextContent('Reply ready'));
+    });
+
+    it('leaves a failed regeneration to the existing alert', async () => {
+        const region = await regenerateAnswer();
+
+        await emit('error', { message: 'Something went wrong' });
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong');
         expect(region).toBeEmptyDOMElement();
     });
 });
