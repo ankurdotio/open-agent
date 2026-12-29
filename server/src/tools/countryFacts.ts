@@ -4,28 +4,50 @@ import { z } from 'zod';
 const TIMEOUT_MS = 10_000;
 
 interface CountryData {
-  name?: string;
-  capitalCity?: string;
+  name?: string | null;
+  capitalCity?: string | null;
   region?: {
-    value?: string;
-  };
+    value?: string | null;
+  } | null;
   incomeLevel?: {
-    value?: string;
-  };
+    value?: string | null;
+  } | null;
 }
 
 interface IndicatorData {
   value?: number | null;
-  date?: string;
+  date?: string | null;
+}
+
+interface ValidIndicator extends IndicatorData {
+  value: number;
+  date: string;
 }
 
 interface WorldBankMetadata {
   message?: unknown[];
 }
 
-type WorldBankResponse<T> = [WorldBankMetadata | null, T[] | null];
+type WorldBankResponse<T> = [WorldBankMetadata | null, (T | null)[] | null];
 
-async function fetchWorldBank<T>(url: string): Promise<WorldBankResponse<T>> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidIndicator(item: unknown): item is ValidIndicator {
+  if (!isRecord(item)) {
+    return false;
+  }
+
+  return (
+    typeof item.value === 'number' &&
+    Number.isFinite(item.value) &&
+    typeof item.date === 'string' &&
+    item.date.trim().length > 0
+  );
+}
+
+async function fetchWorldBank<T>(url: string, allowMessageResponse = false): Promise<WorldBankResponse<T>> {
   let response: Response;
 
   try {
@@ -54,11 +76,32 @@ async function fetchWorldBank<T>(url: string): Promise<WorldBankResponse<T>> {
     throw new Error('World Bank API returned invalid JSON.');
   }
 
-  if (!Array.isArray(data) || data.length < 2 || (data[1] !== null && !Array.isArray(data[1]))) {
+  if (!Array.isArray(data)) {
     throw new Error('World Bank API returned an unexpected response.');
   }
 
-  return data as WorldBankResponse<T>;
+  // The country endpoint can return a one-element message array
+  // when the requested country code does not exist.
+  if (allowMessageResponse && data.length === 1) {
+    const metadata = data[0];
+
+    if (isRecord(metadata) && Array.isArray(metadata.message)) {
+      return [metadata as WorldBankMetadata, null];
+    }
+  }
+
+  if (data.length < 2) {
+    throw new Error('World Bank API returned an unexpected response.');
+  }
+
+  const metadata = data[0];
+  const observations = data[1];
+
+  if ((metadata !== null && !isRecord(metadata)) || (observations !== null && !Array.isArray(observations))) {
+    throw new Error('World Bank API returned an unexpected response.');
+  }
+
+  return [metadata as WorldBankMetadata | null, observations as (T | null)[] | null];
 }
 
 function formatLargeNumber(value: number): string {
@@ -90,15 +133,12 @@ function formatIndicator(
     return `${label}: not available`;
   }
 
-  const observation = result.value[1]?.find(
-    (item) =>
-      item.value !== null &&
-      item.value !== undefined &&
-      typeof item.value === 'number' &&
-      typeof item.date === 'string',
-  );
+  const observations = result.value[1];
 
-  if (!observation || observation.value === undefined || observation.value === null) {
+  // Invalid rows, including null values, are safely ignored.
+  const observation = observations?.find(isValidIndicator);
+
+  if (!observation) {
     return `${label}: not available`;
   }
 
@@ -110,11 +150,13 @@ export default tool(
     const code = countryCode.toUpperCase();
 
     const countryUrl = `https://api.worldbank.org/v2/country/${code}?format=json`;
+
     const populationUrl = `https://api.worldbank.org/v2/country/${code}/indicator/SP.POP.TOTL?format=json&mrnev=1`;
+
     const gdpUrl = `https://api.worldbank.org/v2/country/${code}/indicator/NY.GDP.MKTP.CD?format=json&mrnev=1`;
 
     const [countryResult, populationResult, gdpResult] = await Promise.allSettled([
-      fetchWorldBank<CountryData>(countryUrl),
+      fetchWorldBank<CountryData>(countryUrl, true),
       fetchWorldBank<IndicatorData>(populationUrl),
       fetchWorldBank<IndicatorData>(gdpUrl),
     ]);
