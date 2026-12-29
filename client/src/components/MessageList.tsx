@@ -151,10 +151,6 @@ const AssistantMessage = memo(function AssistantMessage({
         </div>
       )}
       {message.content && (
-<<<<<<< HEAD
-=======
-
->>>>>>> upstream/main
         <div className="markdown-content leading-8">
           <ReactMarkdown
             rehypePlugins={markdownRehypePlugins}
@@ -163,10 +159,6 @@ const AssistantMessage = memo(function AssistantMessage({
             {message.content}
           </ReactMarkdown>
         </div>
-<<<<<<< HEAD
-=======
-
->>>>>>> upstream/main
       )}
 
       {!pending && message.content && (

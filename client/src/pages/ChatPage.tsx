@@ -825,12 +825,9 @@ export function ChatPage() {
           onMenuClick={openSidebar}
           messages={messages}
           busy={busy}
-<<<<<<< HEAD
           onFindClick={() => setFindOpen((prev) => !prev)}
           findButtonRef={findButtonRef}
-=======
           onShortcutsClick={() => setShortcutsOpen(true)}
->>>>>>> upstream/main
         />
         {findOpen && (
           <div className="px-5 pb-2 sm:px-10">
