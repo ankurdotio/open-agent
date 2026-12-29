@@ -6,12 +6,14 @@ import {
   getChat,
   listChats,
   listMessages,
+  pinChat,
   renameChat,
   streamMessage,
   streamRegenerate,
   updateChatStyle,
   updateChatTools,
   type Chat,
+  type ChatAttachment,
   type Message,
   type ResponseStyle,
 } from '../api/chats.ts';
@@ -25,6 +27,8 @@ import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
+import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
+import { useShortcuts } from '../hooks/useShortcuts.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
@@ -70,6 +74,8 @@ export function ChatPage() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
+  const [attachment, setAttachment] = useState<ChatAttachment>();
+  const [attachmentResetKey, setAttachmentResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [dailyUsage, setDailyUsage] = useState<DailyUsage | null>(null);
   const [error, setError] = useState('');
@@ -78,6 +84,7 @@ export function ChatPage() {
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [newChatStyle, setNewChatStyle] = useState<ResponseStyle>('default');
   // Styles that are still being saved, by chat id, so a slow save only holds up its own chat.
   const [pendingStyles, setPendingStyles] = useState<Partial<Record<string, ResponseStyle>>>({});
@@ -119,17 +126,34 @@ export function ChatPage() {
       .catch(() => {}); // The note is optional; the server still enforces the limit.
   }, [busy]);
 
-  // Check again after the reset time, so an open page unblocks the Send button by itself.
+  // At the reset time, drop the old block even if the refresh fails. The server still decides.
   useEffect(() => {
     if (remaining !== 0 || !dailyUsage) return;
-    const wait = Math.max(Date.parse(dailyUsage.resetAt) - Date.now(), 0) + 5000;
-    const timer = window.setTimeout(() => {
-      getTodayUsage()
-        .then(setDailyUsage)
-        .catch(() => {});
-    }, wait);
+    const untilReset = Date.parse(dailyUsage.resetAt) - Date.now();
+    // If this device's clock is ahead of the server, wait a minute instead of retrying at once.
+    const timer = window.setTimeout(
+      () => {
+        setDailyUsage(null);
+        getTodayUsage()
+          .then(setDailyUsage)
+          .catch(() => {});
+      },
+      untilReset > 0 ? untilReset : 60_000,
+    );
     return () => window.clearTimeout(timer);
   }, [remaining, dailyUsage]);
+
+  /** Marks today as used up when the server refused a reply because of the daily limit. */
+  function applyDailyLimit(reason: unknown) {
+    if (!(reason instanceof ApiError) || reason.status !== 429) return false;
+    const resetAt = reason.errors.find((detail) => detail.field === 'resetAt')?.message;
+    if (!resetAt) return false;
+    setDailyUsage((current) => {
+      const limit = current?.limit ?? 0;
+      return { limit, used: limit, resetAt };
+    });
+    return true;
+  }
 
   function setPrompt(value: string) {
     setDrafts((current) => ({ ...current, [draftKey]: value }));
@@ -164,9 +188,7 @@ export function ChatPage() {
   useEffect(() => {
     if (!chatId || chatsStatus === 'loading' || !chatIsMissing) return;
     getChat(chatId)
-      .then((chat) =>
-        setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])),
-      )
+      .then((chat) => setChats((current) => current.some((item) => item.id === chat.id) ? current : [...current, chat]))
       .catch(() => {}); // Loading this chat's messages already reports the error.
   }, [chatId, chatIsMissing, chatsStatus]);
 
@@ -182,6 +204,7 @@ export function ChatPage() {
     setActiveTools([]);
     abortVoice();
     setError('');
+    setAttachment(undefined);
 
     if (!chatId) {
       resetAutoScroll();
@@ -250,11 +273,25 @@ export function ChatPage() {
     abortVoice();
     setDrafts((current) => ({ ...current, new: '' }));
     setError('');
+    setAttachment(undefined);
+    setAttachmentResetKey((current) => current + 1);
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
     setNewChatStyle('default');
     navigate('/chats');
   }
+
+  useShortcuts({
+    onNewChat() {
+      newChat();
+      input.current?.focus();
+    },
+    onFocusInput: () => input.current?.focus(),
+    onOpenHelp: () => setShortcutsOpen(true),
+    },
+    input,
+    !shortcutsOpen,
+  );
 
   function storeChatTools(chat: Chat) {
     setChats((current) => {
@@ -293,8 +330,7 @@ export function ChatPage() {
       const updatedChat = await updateChatStyle(chatId, next);
       savedStyleCount.current += 1;
       setChats((current) =>
-        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)),
-      );
+        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)));
     } catch (reason) {
       if (currentChatId.current === chatId) {
         setError(reason instanceof ApiError ? reason.message : 'Unable to save the response style.');
@@ -307,9 +343,7 @@ export function ChatPage() {
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
     // A rename never changes the style, so keep the one shown here: it may be newer than this response.
-    setChats((current) =>
-      current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)),
-    );
+    setChats((current) => current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)));
   }
 
   async function handleBranch(messageId: string) {
@@ -320,13 +354,27 @@ export function ChatPage() {
     try {
       const newChat = await branchChat(chatId, messageId);
 
-      setChats((current) => [newChat, ...current.filter((chat) => chat.id !== newChat.id)]);
+      setChats((current) => [
+        newChat,
+        ...current.filter((chat) => chat.id !== newChat.id),
+      ]);
 
       setSidebarOpen(false);
       navigate(`/chats/${newChat.id}`);
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : 'Unable to branch this conversation.');
+      setError(
+        reason instanceof ApiError
+          ? reason.message
+          : 'Unable to branch this conversation.',
+      );
     }
+  }
+  async function handlePinChat(id: string, pinned: boolean) {
+    const updatedChat = await pinChat(id, pinned);
+
+    setChats((current) =>
+      current.map((chat) => (chat.id === id ? { ...chat, pinnedAt: updatedChat.pinnedAt } : chat)),
+    );
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -341,6 +389,7 @@ export function ChatPage() {
     let responseChatId = chatId;
     abortVoice();
     setPrompt('');
+    setAttachment(undefined);
     setError('');
     setActiveTools([]);
     setBusy(true);
@@ -355,6 +404,7 @@ export function ChatPage() {
       const response = await streamMessage(
         content,
         chatId,
+        attachment,
         chatId ? undefined : submittedDisabledTools,
         submittedStyle,
       );
@@ -364,22 +414,16 @@ export function ChatPage() {
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
       }
     } catch (reason) {
-      const limitReset =
-        reason instanceof ApiError && reason.status === 429
-          ? reason.errors.find((detail) => detail.field === 'resetAt')?.message
-          : undefined;
-      if (limitReset) {
-        // Nothing was saved, so put the text back and remove the unsent message.
+      if (applyDailyLimit(reason)) {
+        // Nothing was saved, so put the text and file back and remove the unsent message.
         setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || content }));
+        if (currentChatId.current === submittedChatId) setAttachment((current) => current ?? attachment);
         setMessages((current) =>
           current.filter((message) => message.id !== sentMessageId && message.id !== 'assistant-pending'),
         );
-        setDailyUsage((current) => {
-          const limit = current?.limit ?? 0;
-          return { limit, used: limit, resetAt: limitReset };
-        });
         return;
       }
+
       const responseIsVisible =
         currentChatId.current === (responseChatId ?? submittedChatId) ||
         (responseChatId !== undefined && startedChatId.current === responseChatId);
@@ -478,11 +522,14 @@ export function ChatPage() {
       }
     } catch (reason) {
       if (requestId === regenerationId.current) {
-        setError(
-          reason instanceof ApiError
-            ? reason.message
-            : 'The assistant could not regenerate its answer. Please try again.',
-        );
+        // At the daily limit, the note above the message box shows the reset time, as for Send.
+        if (!applyDailyLimit(reason)) {
+          setError(
+            reason instanceof ApiError
+              ? reason.message
+              : 'The assistant could not regenerate its answer. Please try again.',
+          );
+        }
 
         setMessages((current) => current.filter((message) => message.id !== temporaryId));
 
@@ -519,12 +566,10 @@ export function ChatPage() {
       .then((updatedChat) => {
         // A style saved while this request was loading is newer than the one in its response.
         const keepStyle = savedStyleCount.current !== countBefore;
-        setChats((current) =>
-          current.map((chat) => {
-            if (chat.id !== chatId) return chat;
-            return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
-          }),
-        );
+        setChats((current) => current.map((chat) => {
+          if (chat.id !== chatId) return chat;
+          return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
+        }));
       })
       .catch(() => {});
   }
@@ -641,6 +686,7 @@ export function ChatPage() {
         collapsed={sidebarCollapsed}
         onNewChat={newChat}
         onRenameChat={handleRenameChat}
+        onPinChat={handlePinChat}
         onSignOut={() => void logout()}
         onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar}
@@ -652,6 +698,7 @@ export function ChatPage() {
           onMenuClick={openSidebar}
           messages={messages}
           busy={busy}
+          onShortcutsClick={() => setShortcutsOpen(true)}
         />
 
         <section
@@ -719,9 +766,12 @@ export function ChatPage() {
             value={prompt}
             busy={busy || savingTools || Boolean(pendingStyle)}
             sendBlocked={remaining === 0}
+            attachment={attachment}
+            attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
             inputRef={input}
             voice={voice}
             onChange={setPrompt}
+            onAttachmentChange={setAttachment}
             onSubmit={submit}
           />
           <p className="mt-3 text-center text-xs text-muted">
@@ -729,6 +779,7 @@ export function ChatPage() {
           </p>
         </div>
       </main>
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }

@@ -15,22 +15,17 @@ export function parseTrustedProxies(raw: string | undefined): false | number | s
     const hops = Number(value);
     return hops >= 1 && hops <= 10 ? hops : undefined;
   }
-  const entries = value
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-  const valid =
-    entries.length > 0 &&
-    entries.every((entry) => {
-      const [address, prefix, ...rest] = entry.split('/');
-      if (rest.length > 0 || !address) return false;
-      const version = isIP(address);
-      if (!version) return false;
-      if (prefix === undefined) return true;
-      if (!/^\d+$/.test(prefix)) return false;
-      const bits = Number(prefix);
-      return bits >= 0 && bits <= (version === 4 ? 32 : 128);
-    });
+  const entries = value.split(',').map((entry) => entry.trim()).filter(Boolean);
+  const valid = entries.length > 0 && entries.every((entry) => {
+    const [address, prefix, ...rest] = entry.split('/');
+    if (rest.length > 0 || !address) return false;
+    const version = isIP(address);
+    if (!version) return false;
+    if (prefix === undefined) return true;
+    if (!/^\d+$/.test(prefix)) return false;
+    const bits = Number(prefix);
+    return bits >= 0 && bits <= (version === 4 ? 32 : 128);
+  });
   return valid ? entries : undefined;
 }
 
@@ -45,8 +40,8 @@ function readConfig() {
   const cohereApiKey = process.env.COHERE_API_KEY;
   const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || undefined;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined;
-  const googleCallbackUrl =
-    process.env.GOOGLE_CALLBACK_URL?.trim() || 'http://localhost:5173/api/auth/google/callback';
+  const googleCallbackUrl = process.env.GOOGLE_CALLBACK_URL?.trim() ||
+    'http://localhost:5173/api/auth/google/callback';
   const dailyLimitRaw = process.env.DAILY_MESSAGE_LIMIT?.trim();
 
   if (!['development', 'test', 'production'].includes(nodeEnv)) {
@@ -80,22 +75,19 @@ function readConfig() {
   if (googleClientId && googleClientSecret) {
     const url = URL.parse(googleCallbackUrl);
     if (
-      !url ||
-      url.pathname !== '/api/auth/google/callback' ||
-      url.search ||
-      url.hash ||
-      url.username ||
-      url.password ||
+      !url || url.pathname !== '/api/auth/google/callback' || url.search || url.hash ||
+      url.username || url.password ||
       (url.protocol !== 'https:' &&
         !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
     ) {
-      missing.push(
-        'GOOGLE_CALLBACK_URL must be an HTTPS URL (or local HTTP) ending in /api/auth/google/callback',
-      );
+      missing.push('GOOGLE_CALLBACK_URL must be an HTTPS URL (or local HTTP) ending in /api/auth/google/callback');
     }
   }
 
-  if (dailyLimitRaw && (!/^[1-9]\d*$/.test(dailyLimitRaw) || !Number.isSafeInteger(Number(dailyLimitRaw)))) {
+  if (
+    dailyLimitRaw &&
+    (!/^[1-9]\d*$/.test(dailyLimitRaw) || !Number.isSafeInteger(Number(dailyLimitRaw)))
+  ) {
     missing.push('DAILY_MESSAGE_LIMIT must be a positive whole number');
   }
 
@@ -113,14 +105,9 @@ function readConfig() {
     jwtRefreshSecret: refreshSecret!,
     cohereApiKey,
     dailyMessageLimit: dailyLimitRaw ? Number(dailyLimitRaw) : undefined,
-    googleOAuth:
-      googleClientId && googleClientSecret
-        ? Object.freeze({
-            clientID: googleClientId,
-            clientSecret: googleClientSecret,
-            callbackURL: googleCallbackUrl,
-          })
-        : undefined,
+    googleOAuth: googleClientId && googleClientSecret
+      ? Object.freeze({ clientID: googleClientId, clientSecret: googleClientSecret, callbackURL: googleCallbackUrl })
+      : undefined,
   });
 }
 

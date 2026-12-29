@@ -10,6 +10,7 @@ import {
 } from '../test/fakeSpeechRecognition.ts';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { ChatPage, isNearBottom } from './ChatPage.tsx';
+
 // Usage has its own request. Keeping it out of fetch leaves the call counts in these tests unchanged.
 vi.mock('../api/usage.ts', () => ({
   getTodayUsage: async () => ({ limit: null, used: 0, resetAt: '2030-01-01T00:00:00.000Z' }),
@@ -106,6 +107,9 @@ describe('chat workspace', () => {
               messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }],
             },
           });
+        }
+        if (url === '/api/conversation/chat-2/messages') {
+          return Response.json({ success: true, data: { messages: [] } });
         }
         throw new Error(`Unexpected request: ${url}`);
       }),
@@ -305,7 +309,11 @@ describe('chat workspace', () => {
           data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
         });
       if (url === '/api/conversation' && init?.method === 'POST') {
-        expect(JSON.parse(String(init.body))).toEqual({ content: 'Hello', disabledTools: ['calculator'] });
+        expect(JSON.parse(String(init.body))).toEqual({
+          content: 'Hello',
+          attachment: { name: 'notes.txt', text: 'Notes for the assistant' },
+          disabledTools: ['calculator'],
+        });
         return new Response(
           'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n' +
             'event: done\ndata: {"messageId":"reply-1","text":"Hi","toolsUsed":[]}\n\n',
@@ -323,9 +331,52 @@ describe('chat workspace', () => {
     expect(calculator).toBeChecked();
     await user.click(calculator);
     expect(calculator).not.toBeChecked();
+    const file = new File(['Notes for the assistant'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('Notes for the assistant') });
+    await user.upload(screen.getByLabelText('Choose text file'), file);
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
     expect(await screen.findByText('Hi')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('shows an actionable error when a message with an attachment receives HTTP 413', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toMatchObject({
+          attachment: { name: 'notes.txt', text: 'Notes for the assistant' },
+        });
+        return new Response('Payload Too Large', { status: 413 });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    const file = new File(['Notes for the assistant'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('Notes for the assistant') });
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Review this{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The request is too large. Choose a smaller attachment or shorten your message.',
+    );
+  });
+
+  it('rejects an oversized text file before reading its contents', async () => {
+    renderChat('/chats');
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    const readText = vi.fn().mockResolvedValue('notes');
+    Object.defineProperty(file, 'size', { value: 64 * 1024 + 1 });
+    Object.defineProperty(file, 'text', { value: readText });
+
+    await userEvent.setup().upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+    expect(readText).not.toHaveBeenCalled();
   });
 
   it('saves tool changes for the selected chat and reports failed saves', async () => {
@@ -430,10 +481,7 @@ describe('chat workspace', () => {
   });
 
   describe('response style', () => {
-    const styledChats = [
-      { ...chats[0]!, style: 'concise' },
-      { ...chats[1]!, style: 'friendly' },
-    ];
+    const styledChats = [{ ...chats[0]!, style: 'concise' }, { ...chats[1]!, style: 'friendly' }];
     const stylePicker = () => screen.getByRole('combobox', { name: 'Response style' });
     const ok = (data: object) => Response.json({ success: true, data });
     const reply = 'event: done\ndata: {"messageId":"reply-1","text":"Hi there","toolsUsed":[]}\n\n';
@@ -474,9 +522,7 @@ describe('chat workspace', () => {
       await user.click(screen.getByRole('button', { name: 'New chat' }));
       expect(stylePicker()).toHaveDisplayValue('Default');
       await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Bye{Enter}');
-      await waitFor(() =>
-        expect(bodies).toEqual([{ content: 'Hello', style: 'detailed' }, { content: 'Bye' }]),
-      );
+      await waitFor(() => expect(bodies).toEqual([{ content: 'Hello', style: 'detailed' }, { content: 'Bye' }]));
     });
 
     it('goes back to Default when New chat is clicked before sending anything', async () => {
@@ -511,14 +557,12 @@ describe('chat workspace', () => {
     });
 
     it('goes back to the saved style and reports the error when saving fails', async () => {
-      mockApi((url) =>
-        url.endsWith('/style')
-          ? Response.json(
-              { success: false, message: 'Unable to save style', error: { code: 'FAILED', details: [] } },
-              { status: 500 },
-            )
-          : undefined,
-      );
+      mockApi((url) => url.endsWith('/style')
+        ? Response.json(
+            { success: false, message: 'Unable to save style', error: { code: 'FAILED', details: [] } },
+            { status: 500 },
+          )
+        : undefined);
       const user = userEvent.setup();
       renderChat('/chats/chat-1');
       await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
@@ -530,13 +574,9 @@ describe('chat workspace', () => {
 
     it('shows the new style at once and waits for it to save before sending', async () => {
       let finishSave!: (response: Response) => void;
-      const fetchMock = mockApi((url) =>
-        url.endsWith('/style')
-          ? new Promise<Response>((resolve) => {
-              finishSave = resolve;
-            })
-          : undefined,
-      );
+      const fetchMock = mockApi((url) => url.endsWith('/style')
+        ? new Promise<Response>((resolve) => { finishSave = resolve; })
+        : undefined);
       const user = userEvent.setup();
       renderChat('/chats/chat-1');
       await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
@@ -546,10 +586,7 @@ describe('chat workspace', () => {
       expect(screen.getByText('Saving style…')).toBeInTheDocument();
       await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
       expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-      expect(fetchMock).not.toHaveBeenCalledWith(
-        '/api/conversation',
-        expect.objectContaining({ method: 'POST' }),
-      );
+      expect(fetchMock).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
 
       await act(async () => finishSave(ok({ conversation: { ...styledChats[0], style: 'detailed' } })));
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
@@ -562,17 +599,9 @@ describe('chat workspace', () => {
     it('waits for a new style to save before the last answer can be regenerated', async () => {
       let finishSave!: (response: Response) => void;
       mockApi((url) => {
-        if (url.endsWith('/style'))
-          return new Promise<Response>((resolve) => {
-            finishSave = resolve;
-          });
+        if (url.endsWith('/style')) return new Promise<Response>((resolve) => { finishSave = resolve; });
         return url === '/api/conversation/chat-1/messages'
-          ? ok({
-              messages: [
-                { id: 'm1', role: 'user', content: 'Hello' },
-                { id: 'm2', role: 'assistant', content: 'Hi' },
-              ],
-            })
+          ? ok({ messages: [{ id: 'm1', role: 'user', content: 'Hello' }, { id: 'm2', role: 'assistant', content: 'Hi' }] })
           : undefined;
       });
       const user = userEvent.setup();
@@ -591,15 +620,11 @@ describe('chat workspace', () => {
       let finishRefresh!: (response: Response) => void;
       mockApi((url, init) => {
         if (url === '/api/conversation/chat-1') {
-          return new Promise<Response>((resolve) => {
-            finishRefresh = resolve;
-          });
+          return new Promise<Response>((resolve) => { finishRefresh = resolve; });
         }
         if (url.endsWith('/style')) return ok({ conversation: { ...styledChats[0], style: 'detailed' } });
         return url === '/api/conversation' && init?.method === 'POST'
-          ? new Response(
-              `event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n${reply}`,
-            )
+          ? new Response(`event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n${reply}`)
           : undefined;
       });
       const user = userEvent.setup();
@@ -610,9 +635,7 @@ describe('chat workspace', () => {
       await user.selectOptions(stylePicker(), 'Detailed');
       await waitFor(() => expect(stylePicker()).toBeEnabled());
 
-      await act(async () =>
-        finishRefresh(ok({ conversation: { ...styledChats[0], title: 'Kyoto in spring' } })),
-      );
+      await act(async () => finishRefresh(ok({ conversation: { ...styledChats[0], title: 'Kyoto in spring' } })));
       expect(screen.getByRole('link', { name: 'Kyoto in spring' })).toBeInTheDocument();
       expect(stylePicker()).toHaveDisplayValue('Detailed');
     });
@@ -621,13 +644,9 @@ describe('chat workspace', () => {
       let finishRename!: (response: Response) => void;
       mockApi((url) => {
         if (url === '/api/conversation/chat-1') {
-          return new Promise<Response>((resolve) => {
-            finishRename = resolve;
-          });
+          return new Promise<Response>((resolve) => { finishRename = resolve; });
         }
-        return url.endsWith('/style')
-          ? ok({ conversation: { ...styledChats[0], style: 'detailed' } })
-          : undefined;
+        return url.endsWith('/style') ? ok({ conversation: { ...styledChats[0], style: 'detailed' } }) : undefined;
       });
       const user = userEvent.setup();
       renderChat('/chats/chat-1');
@@ -638,9 +657,7 @@ describe('chat workspace', () => {
       await user.selectOptions(stylePicker(), 'Detailed');
       await waitFor(() => expect(stylePicker()).toBeEnabled());
 
-      await act(async () =>
-        finishRename(ok({ conversation: { ...styledChats[0], title: 'Trip to Kyoto!' } })),
-      );
+      await act(async () => finishRename(ok({ conversation: { ...styledChats[0], title: 'Trip to Kyoto!' } })));
       expect(screen.getByRole('link', { name: 'Trip to Kyoto!' })).toBeInTheDocument();
       expect(stylePicker()).toHaveDisplayValue('Detailed');
     });
@@ -649,10 +666,7 @@ describe('chat workspace', () => {
       const finishSaves = new Map<string, (response: Response) => void>();
       const bodies: unknown[] = [];
       mockApi((url, init) => {
-        if (url.endsWith('/style'))
-          return new Promise<Response>((resolve) => {
-            finishSaves.set(url, resolve);
-          });
+        if (url.endsWith('/style')) return new Promise<Response>((resolve) => { finishSaves.set(url, resolve); });
         if (url !== '/api/conversation' || init?.method !== 'POST') return undefined;
         bodies.push(JSON.parse(String(init.body)));
         return new Response(reply);
@@ -664,15 +678,9 @@ describe('chat workspace', () => {
 
       await user.click(screen.getByRole('link', { name: 'Team time zones' }));
       await user.selectOptions(stylePicker(), 'Default');
-      expect([...finishSaves.keys()]).toEqual([
-        '/api/conversation/chat-1/style',
-        '/api/conversation/chat-2/style',
-      ]);
-      await act(async () =>
-        finishSaves.get('/api/conversation/chat-2/style')!(
-          ok({ conversation: { ...styledChats[1], style: 'default' } }),
-        ),
-      );
+      expect([...finishSaves.keys()]).toEqual(['/api/conversation/chat-1/style', '/api/conversation/chat-2/style']);
+      await act(async () => finishSaves.get('/api/conversation/chat-2/style')!(
+        ok({ conversation: { ...styledChats[1], style: 'default' } })));
       expect(stylePicker()).toHaveDisplayValue('Default');
       await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
       expect(await screen.findByText('Hi there')).toBeInTheDocument();
@@ -687,20 +695,17 @@ describe('chat workspace', () => {
       const newComposer = screen.getByRole('textbox', { name: 'Message' });
       expect(newComposer).toHaveValue('');
       await user.type(newComposer, 'Hello again{Enter}');
-      await waitFor(() =>
-        expect(bodies).toEqual([{ content: 'Hello', conversationId: 'chat-2' }, { content: 'Hello again' }]),
-      );
+      await waitFor(() => expect(bodies).toEqual([
+        { content: 'Hello', conversationId: 'chat-2' },
+        { content: 'Hello again' },
+      ]));
     });
 
     it('does not show a failed save in a chat opened afterwards', async () => {
       let failSave!: (reason: Error) => void;
-      mockApi((url) =>
-        url.endsWith('/style')
-          ? new Promise<Response>((_resolve, reject) => {
-              failSave = reject;
-            })
-          : undefined,
-      );
+      mockApi((url) => url.endsWith('/style')
+        ? new Promise<Response>((_resolve, reject) => { failSave = reject; })
+        : undefined);
       const user = userEvent.setup();
       renderChat('/chats/chat-1');
       await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
@@ -731,17 +736,9 @@ describe('chat workspace', () => {
 
     it('cannot be changed while a reply is streaming', async () => {
       let stream!: ReadableStreamDefaultController<Uint8Array>;
-      mockApi((url, init) =>
-        init?.method === 'POST' && url === '/api/conversation'
-          ? new Response(
-              new ReadableStream<Uint8Array>({
-                start: (controller) => {
-                  stream = controller;
-                },
-              }),
-            )
-          : undefined,
-      );
+      mockApi((url, init) => init?.method === 'POST' && url === '/api/conversation'
+        ? new Response(new ReadableStream<Uint8Array>({ start: (controller) => { stream = controller; } }))
+        : undefined);
       const user = userEvent.setup();
       renderChat('/chats/chat-1');
       await waitFor(() => expect(stylePicker()).toBeEnabled());
@@ -756,11 +753,9 @@ describe('chat workspace', () => {
     });
 
     it('loads the style of an open chat that is not in the recent list', async () => {
-      const fetchMock = mockApi((url) =>
-        url === '/api/conversation/chat-old'
-          ? ok({ conversation: { id: 'chat-old', title: 'Old chat', style: 'friendly' } })
-          : undefined,
-      );
+      const fetchMock = mockApi((url) => url === '/api/conversation/chat-old'
+        ? ok({ conversation: { id: 'chat-old', title: 'Old chat', style: 'friendly' } })
+        : undefined);
       renderChat('/chats/chat-old');
       expect(stylePicker()).toBeDisabled();
 
@@ -838,6 +833,77 @@ describe('chat workspace', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+  it('preserves a renamed title when pinning finishes without reloading chats', async () => {
+    let finishPin!: (response: Response) => void;
+    const pinResponse = new Promise<Response>((resolve) => {
+      finishPin = resolve;
+    });
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+
+      if (url === '/api/conversation/chat-1/pin' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ pinned: true });
+        return pinResponse;
+      }
+
+      if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ title: 'Spring in Kyoto' });
+        return Response.json({
+          success: true,
+          data: {
+            conversation: {
+              id: 'chat-1',
+              title: 'Spring in Kyoto',
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    await user.click(screen.getByRole('button', { name: 'Pin Trip to Kyoto' }));
+
+    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Spring in Kyoto');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('link', { name: 'Spring in Kyoto' })).toBeInTheDocument();
+
+    await act(async () => {
+      finishPin(
+        Response.json({
+          success: true,
+          data: {
+            conversation: {
+              id: 'chat-1',
+              title: 'Trip to Kyoto',
+              updatedAt: chats[0].updatedAt,
+              pinnedAt: new Date().toISOString(),
+            },
+          },
+        }),
+      );
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Pinned' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Spring in Kyoto' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Trip to Kyoto' })).not.toBeInTheDocument();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 
   it('validates a blank title and displays rename request errors accessibly', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -900,40 +966,53 @@ describe('chat workspace', () => {
   });
 
   it('preserves a draft when switching between chats', async () => {
-    stubConversation('');
-    const user = userEvent.setup();
+  stubConversation('');
+  const user = userEvent.setup();
 
-    renderChat('/chats/chat-1');
-    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+  renderChat('/chats/chat-1');
+  await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
-    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Draft for chat A');
+  await user.type(
+    screen.getByRole('textbox', { name: 'Message' }),
+    'Draft for chat A',
+  );
 
-    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
-    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+  await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
 
-    await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
-    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Draft for chat A');
+  await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+  expect(screen.getByRole('textbox', { name: 'Message' }))
+    .toHaveValue('Draft for chat A');
   });
 
   it('clears only the current chat draft after sending', async () => {
-    const { sent } = stubConversation(
-      'event: done\ndata: {"messageId":"reply-1","text":"Hello","toolsUsed":[]}\n\n',
-    );
-    const user = userEvent.setup();
+  const { sent } = stubConversation(
+    'event: done\ndata: {"messageId":"reply-1","text":"Hello","toolsUsed":[]}\n\n',
+  );
+  const user = userEvent.setup();
 
-    renderChat('/chats/chat-1');
-    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+  renderChat('/chats/chat-1');
+  await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
-    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Draft for chat A');
+  await user.type(
+    screen.getByRole('textbox', { name: 'Message' }),
+    'Draft for chat A',
+  );
 
-    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
-    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Message for chat B{Enter}');
+  await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+  await user.type(
+    screen.getByRole('textbox', { name: 'Message' }),
+    'Message for chat B{Enter}',
+  );
 
-    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
-    expect(sent).toEqual([{ conversationId: 'chat-2', content: 'Message for chat B' }]);
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+  expect(sent).toEqual([
+    { conversationId: 'chat-2', content: 'Message for chat B' },
+  ]);
 
-    await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
-    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Draft for chat A');
+  await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+  expect(screen.getByRole('textbox', { name: 'Message' }))
+    .toHaveValue('Draft for chat A');
   });
 
   function stubConversation(stream: string) {
@@ -956,13 +1035,13 @@ describe('chat workspace', () => {
               messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }],
             },
           });
-        }
-        if (url === '/api/conversation/chat-2/messages') {
+      }
+      if (url === '/api/conversation/chat-2/messages') {
           return Response.json({
-            success: true,
-            data: { messages: [] },
-          });
-        }
+           success: true,
+           data: { messages: [] },
+         });
+          }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -991,10 +1070,73 @@ describe('chat workspace', () => {
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
+  it('attaches a valid text file and sends it with the message', async () => {
+    const { sent } = stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+      + 'event: done\ndata: {"messageId":"reply-1","text":"Done.","toolsUsed":[]}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats');
+    const file = new File(['notes for the assistant'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: vi.fn().mockResolvedValue('notes for the assistant'),
+    });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Review this{Enter}');
+
+    expect(await screen.findByText('Done.')).toBeInTheDocument();
+    expect(sent).toEqual([{
+      content: 'Review this',
+      attachment: { name: 'notes.txt', text: 'notes for the assistant' },
+    }]);
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+  });
+
+  it('clears the attachment when switching chats, including a file still being read', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByRole('link', { name: 'Team time zones' });
+
+    let resolveText!: (text: string) => void;
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: vi.fn(() => new Promise<string>((resolve) => {
+        resolveText = resolve;
+      })),
+    });
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+
+    await act(async () => resolveText('late attachment'));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+    expect(screen.queryByText('Attachment text must')).not.toBeInTheDocument();
+  });
+
+  it('clears the attachment and its error when starting a new chat', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByRole('link', { name: 'Team time zones' });
+
+    const validFile = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(validFile, 'text', { value: vi.fn().mockResolvedValue('notes') });
+    await user.upload(screen.getByLabelText('Choose text file'), validFile);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+
+    const invalidFile = new File(['image'], 'photo.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Choose text file'), { target: { files: [invalidFile] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only plain text (.txt) files are supported');
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('does not show the branch action for a newly sent message with a temporary ID', async () => {
     stubConversation(
-      'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n' +
-        'event: done\ndata: {"messageId":"507f1f77bcf86cd799439011","text":"Hello back","toolsUsed":[]}\n\n',
+      'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+      + 'event: done\ndata: {"messageId":"507f1f77bcf86cd799439011","text":"Hello back","toolsUsed":[]}\n\n',
     );
 
     const user = userEvent.setup();
@@ -1022,13 +1164,11 @@ describe('chat workspace', () => {
         return Response.json({
           success: true,
           data: {
-            messages: [
-              {
-                id: messageId,
-                role: 'assistant',
-                content: 'Kyoto is mild this weekend.',
-              },
-            ],
+            messages: [{
+              id: messageId,
+              role: 'assistant',
+              content: 'Kyoto is mild this weekend.',
+            }],
           },
         });
       }
@@ -1048,7 +1188,9 @@ describe('chat workspace', () => {
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
 
-    await user.click(await screen.findByRole('button', { name: 'Branch from this message' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'Branch from this message' }),
+    );
 
     const branchLink = await screen.findByRole('link', {
       name: 'Trip to Kyoto (branch)',

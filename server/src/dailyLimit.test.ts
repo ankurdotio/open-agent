@@ -159,4 +159,40 @@ describe('daily message limit', () => {
     expect((await send(app, other, { content: 'Hi', conversationId: chat!.id })).status).toBe(404);
     expect((await usedToday(app, other)).used).toBe(0);
   });
+
+  it('counts only the accepted send when two arrive for the same chat', async () => {
+    const { app } = limitedApp(5);
+    const token = await register(app, 'same-chat@example.com');
+    await send(app, token);
+    const body = { content: 'Again', conversationId: (await ChatModel.findOne())!.id };
+
+    // Holds the first send inside the count, which is when the second one arrives.
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const consume = dailyUsageDAO.consume.bind(dailyUsageDAO);
+    const spy = vi.spyOn(dailyUsageDAO, 'consume').mockImplementationOnce(async (...args) => {
+      await gate;
+      return consume(...args);
+    });
+
+    const first = send(app, token, body).then((response) => response);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    const second = await send(app, token, body);
+    release();
+
+    expect((await first).status).toBe(200);
+    expect(second.status).toBe(409);
+    expect((await usedToday(app, token)).used).toBe(2);
+  });
+
+  it('frees the chat again when a send is refused at the limit', async () => {
+    const { app } = limitedApp(1);
+    const token = await register(app, 'release@example.com');
+    await send(app, token);
+    const body = { content: 'Again', conversationId: (await ChatModel.findOne())!.id };
+
+    expect((await send(app, token, body)).status).toBe(429);
+    // A guard that was never released would answer 409 here.
+    expect((await send(app, token, body)).status).toBe(429);
+  });
 });
