@@ -12,6 +12,7 @@ type Props = {
   sidebarCollapsed: boolean;
   onMenuClick: () => void;
   messages?: readonly Message[];
+  onShortcutsClick?: () => void;
   busy?: boolean;
   onFindClick?: () => void;
   findDisabled?: boolean;
@@ -23,6 +24,7 @@ export function AppHeader({
   sidebarCollapsed,
   onMenuClick,
   messages = [],
+  onShortcutsClick,
   busy = false,
   onFindClick,
   findDisabled = false,
@@ -97,6 +99,11 @@ export function AppHeader({
       >
         <Icon name="download" />
       </IconButton>
+            {onShortcutsClick && (
+        <IconButton label="Keyboard shortcuts" onClick={onShortcutsClick}>
+          <Icon name="keyboard" />
+        </IconButton>
+      )}
       <ThemeToggle />
     </header>
   );

@@ -151,6 +151,10 @@ const AssistantMessage = memo(function AssistantMessage({
         </div>
       )}
       {message.content && (
+<<<<<<< HEAD
+=======
+
+>>>>>>> upstream/main
         <div className="markdown-content leading-8">
           <ReactMarkdown
             rehypePlugins={markdownRehypePlugins}
@@ -159,6 +163,10 @@ const AssistantMessage = memo(function AssistantMessage({
             {message.content}
           </ReactMarkdown>
         </div>
+<<<<<<< HEAD
+=======
+
+>>>>>>> upstream/main
       )}
 
       {!pending && message.content && (
@@ -198,10 +206,18 @@ function CopyButton({ text }: { text: string }) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
+<<<<<<< HEAD
     } catch {
       // Clipboard access may be blocked by the browser; the button simply stays unchanged.
     }
   }
+=======
+
+         } catch {
+  // Clipboard access may be blocked by the browser; the button simply stays unchanged.
+}
+    }
+>>>>>>> upstream/main
 
   return (
     <IconButton
