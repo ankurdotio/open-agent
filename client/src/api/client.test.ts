@@ -197,6 +197,136 @@ describe('API client refresh handling', () => {
       message: 'Bad Gateway',
     });
   });
+
+  it('falls back to ApiError when error envelope is missing error or has malformed details in request()', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ success: false, message: 'unavailable' }), {
+            status: 502,
+            statusText: 'Bad Gateway',
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: false,
+              message: 'Validation failed',
+              error: { code: 'VALIDATION_ERROR', details: 'not-an-array' },
+            }),
+            {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        ),
+    );
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      message: 'Bad Gateway',
+      errors: [],
+    });
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      message: 'Bad Request',
+      errors: [],
+    });
+  });
+
+  it('falls back to ApiError when error envelope is missing error or has malformed details in requestStream()', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ success: false, message: 'unavailable' }), {
+            status: 502,
+            statusText: 'Bad Gateway',
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: false,
+              message: 'Validation failed',
+              error: { code: 'VALIDATION_ERROR', details: [{ message: 123 }] },
+            }),
+            {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        )
+        .mockResolvedValueOnce(failure(401))
+        .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ success: false, message: 'unavailable' }), {
+            status: 502,
+            statusText: 'Bad Gateway',
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(failure(401))
+        .mockResolvedValueOnce(success({ accessToken: 'fresh' }))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: false,
+              message: 'Validation failed',
+              error: { code: 'VALIDATION_ERROR', details: 'not-an-array' },
+            }),
+            {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        ),
+    );
+
+    await expect(
+      requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      message: 'Bad Gateway',
+      errors: [],
+    });
+
+    await expect(
+      requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      message: 'Bad Request',
+      errors: [],
+    });
+
+    await expect(
+      requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      message: 'Bad Gateway',
+      errors: [],
+    });
+
+    await expect(
+      requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 500,
+      message: 'Request failed',
+      errors: [],
+    });
+  });
 });
 
 describe('exportUserData size limit', () => {

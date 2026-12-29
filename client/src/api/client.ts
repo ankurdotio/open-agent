@@ -30,17 +30,43 @@ export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
 }
 
-async function parseJsonSafe<T>(response: Response): Promise<ApiEnvelope<T> | null> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isErrorDetail(value: unknown): value is { field?: string; message: string } {
+  return (
+    isRecord(value) &&
+    typeof value.message === 'string' &&
+    (value.field === undefined || typeof value.field === 'string')
+  );
+}
+
+function isSuccessEnvelope<T>(
+  payload: unknown,
+): payload is { success: true; message: string; data: T } {
+  return isRecord(payload) && payload.success === true && 'data' in payload;
+}
+
+async function parseJsonSafe(response: Response): Promise<unknown> {
   try {
-    return (await response.json()) as ApiEnvelope<T>;
+    return await response.json();
   } catch (error) {
     if (error instanceof SyntaxError) return null;
     throw error;
   }
 }
 
-function toApiError(response: Response, payload: ApiEnvelope<unknown> | null): ApiError {
-  if (payload && payload.success === false) {
+function toApiError(response: Response, payload: unknown): ApiError {
+  if (
+    isRecord(payload) &&
+    payload.success === false &&
+    typeof payload.message === 'string' &&
+    payload.message.trim().length > 0 &&
+    isRecord(payload.error) &&
+    Array.isArray(payload.error.details) &&
+    payload.error.details.every(isErrorDetail)
+  ) {
     return new ApiError(payload.message, response.status, payload.error.details);
   }
   const fallback =
@@ -97,8 +123,8 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
-  const payload = await parseJsonSafe<T>(response);
-  if (!response.ok || !payload?.success) {
+  const payload = await parseJsonSafe(response);
+  if (!response.ok || !isSuccessEnvelope<T>(payload)) {
     throw toApiError(response, payload);
   }
   return payload.data;
@@ -127,7 +153,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
       onUnauthorized();
     }
     if (!retried.ok) {
-      throw toApiError(retried, await parseJsonSafe<unknown>(retried));
+      throw toApiError(retried, await parseJsonSafe(retried));
     }
     return retried;
   }
@@ -136,7 +162,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
     onUnauthorized();
   }
   if (!response.ok) {
-    throw toApiError(response, await parseJsonSafe<unknown>(response));
+    throw toApiError(response, await parseJsonSafe(response));
   }
   return response;
 }
