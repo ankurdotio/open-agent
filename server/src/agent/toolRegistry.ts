@@ -1,5 +1,21 @@
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import * as registeredTools from '../tools/index.tools.js';
+import { createToolCache } from './toolCache.js';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/**
+ * How long the result of a tool is saved. Tools that are not listed here are never cached.
+ * Never list a tool that must answer fresh each time, such as current_time or safe_joke. Never list one that
+ * depends on the user either, because everyone shares the saved results.
+ */
+const CACHE_TIMES: Readonly<Record<string, number>> = {
+  get_current_weather: 10 * MINUTE,
+  npm_package_info: HOUR,
+  public_holidays: 24 * HOUR,
+  tv_show_info: HOUR,
+};
 
 /** Validates registry names, descriptions, and uniqueness before the agent starts. */
 export function validateTools(tools: readonly StructuredToolInterface[]): StructuredToolInterface[] {
@@ -19,5 +35,12 @@ export function validateTools(tools: readonly StructuredToolInterface[]): Struct
   return [...tools];
 }
 
-/** The validated tools explicitly registered in index.tools.ts. */
-export const tools = validateTools(Object.values(registeredTools));
+const withCache = createToolCache();
+
+/** The validated tools explicitly registered in index.tools.ts, with a cache in front of the listed ones. */
+export const tools = validateTools(
+  Object.values(registeredTools).map((registeredTool) => {
+    const cacheTime = CACHE_TIMES[registeredTool.name];
+    return cacheTime ? withCache(registeredTool, cacheTime) : registeredTool;
+  }),
+);
