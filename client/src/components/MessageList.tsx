@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -11,15 +11,81 @@ import { Skeleton } from './Skeleton.tsx';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
+type Greeting = {
+  fromHour: number;
+  heading: string;
+  reminder: string;
+};
+
 type Props = {
   messages: Message[];
   loading?: boolean;
   busy: boolean;
+  userName?: string;
   activeTools: ActiveTool[];
   onSuggestion: (text: string) => void;
   onRegenerate: (messageId: string) => void;
 };
 
+const weekdayGreetings: Greeting[] = [
+  {
+    fromHour: 0,
+    heading: 'Good Morning',
+    reminder: 'A fresh weekday — what will you focus on?',
+  },
+  {
+    fromHour: 12,
+    heading: 'Good Afternoon',
+    reminder: 'Keep your weekday momentum going.',
+  },
+  {
+    fromHour: 17,
+    heading: 'Good Evening',
+    reminder: 'Finish your weekday strong.',
+  },
+  {
+    fromHour: 20,
+    heading: 'Good Night',
+    reminder: 'Burning the midnight oil?',
+  },
+];
+
+const weekendGreetings: Greeting[] = [
+  {
+    fromHour: 0,
+    heading: 'Good Morning',
+    reminder: 'Happy weekend — take it easy.',
+  },
+  {
+    fromHour: 12,
+    heading: 'Good Afternoon',
+    reminder: 'Enjoy your weekend afternoon.',
+  },
+  {
+    fromHour: 17,
+    heading: 'Good Evening',
+    reminder: 'A relaxing weekend evening.',
+  },
+  {
+    fromHour: 20,
+    heading: 'Good Night',
+    reminder: 'Winding down for the weekend?',
+  },
+];
+
+function greetingFor(date: Date): Greeting {
+  const day = date.getDay();
+  const isWeekend = day === 0 || day === 6;
+  const schedule = isWeekend ? weekendGreetings : weekdayGreetings;
+  const hour = date.getHours();
+  let current = schedule[0];
+
+  for (const greeting of schedule) {
+    if (hour >= greeting.fromHour) current = greeting;
+  }
+
+  return current;
+}
 const suggestions = [
   'What time is it in Tokyo right now?',
   'What is 18% of 2,450?',
@@ -33,8 +99,18 @@ export function MessageList({
   busy,
   activeTools,
   onSuggestion,
+  userName,
   onRegenerate,
 }: Props) {
+  const [greeting, setGreeting] = useState(() => greetingFor(new Date()));
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setGreeting(greetingFor(new Date()));
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
+
   if (loading) {
     return (
       <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
@@ -48,8 +124,13 @@ export function MessageList({
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
-        <h1 className="font-display text-4xl leading-tight sm:text-5xl">What would you like to explore?</h1>
-        <p className="mt-4 text-muted">Ask a question, work through an idea, or get help with a task.</p>
+        <h1 className="font-display text-4xl leading-tight sm:text-5xl">
+          {userName
+            ? `${greeting.heading}, ${userName}`
+            : 'What would you like to explore?'}
+        </h1>
+        <p className="mt-4 text-muted">{greeting.reminder}</p>
+        <p className="mt-2 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
           {suggestions.map((text) => (
             <button

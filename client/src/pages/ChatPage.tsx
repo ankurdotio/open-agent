@@ -544,6 +544,7 @@ export function ChatPage() {
             activeTools={activeTools}
             onSuggestion={applySuggestion}
             onRegenerate={regenerate}
+            userName={user?.name}
           />
           <div ref={bottom} />
         </section>

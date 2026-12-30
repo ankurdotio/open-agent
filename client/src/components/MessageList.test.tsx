@@ -1,7 +1,7 @@
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 
@@ -17,25 +17,111 @@ const userMessage = (content: string): Message => ({
   content,
 });
 
-function renderMessages(messages: Message[]) {
+function renderMessages(messages: Message[], userName?: string) {
   return render(
     <MessageList
       messages={messages}
       busy={false}
       activeTools={[]}
+      userName={userName}
       onSuggestion={vi.fn()}
       onRegenerate={vi.fn()}
     />,
   );
 }
 
-describe('MessageList Markdown rendering', () => {
+describe('MessageList', () => {
   beforeEach(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: {
         writeText: vi.fn().mockResolvedValue(undefined),
       },
+    });
+  });
+
+  describe('greeting', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      [0, 'Good Morning'],
+      [11, 'Good Morning'],
+      [12, 'Good Afternoon'],
+      [16, 'Good Afternoon'],
+      [17, 'Good Evening'],
+      [19, 'Good Evening'],
+      [20, 'Good Night'],
+      [23, 'Good Night'],
+    ])('shows the correct greeting at hour %i', (hour, greeting) => {
+      vi.setSystemTime(new Date(2026, 0, 1, hour, 0));
+
+      renderMessages([], 'Student');
+
+      expect(
+        screen.getByRole('heading', { name: `${greeting}, Student` }),
+      ).toBeInTheDocument();
+    });
+
+    it('shows the username after the greeting', () => {
+      vi.setSystemTime(new Date(2026, 0, 1, 11, 59));
+
+      renderMessages([], 'Student');
+
+      expect(
+        screen.getByRole('heading', { name: 'Good Morning, Student' }),
+      ).toBeInTheDocument();
+    });
+
+    it('shows the fallback heading when there is no username', () => {
+      vi.setSystemTime(new Date(2026, 0, 1, 11, 59));
+
+      renderMessages([]);
+
+      expect(
+        screen.getByRole('heading', { name: 'What would you like to explore?' }),
+      ).toBeInTheDocument();
+    });
+
+    it('changes from Good Morning to Good Afternoon after noon', () => {
+      vi.setSystemTime(new Date(2026, 0, 1, 11, 59, 30));
+      renderMessages([], 'Student');
+
+      expect(
+        screen.getByRole('heading', { name: 'Good Morning, Student' }),
+      ).toBeInTheDocument();
+
+      vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 30));
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      expect(
+        screen.getByRole('heading', { name: 'Good Afternoon, Student' }),
+      ).toBeInTheDocument();
+    });
+
+    it('uses the weekday reminder on Monday', () => {
+      vi.setSystemTime(new Date(2026, 0, 5, 10, 0));
+      renderMessages([]);
+
+      expect(
+        screen.getByText('A fresh weekday — what will you focus on?'),
+      ).toBeInTheDocument();
+    });
+
+    it('uses the weekend reminder on Saturday', () => {
+      vi.setSystemTime(new Date(2026, 0, 3, 10, 0));
+      renderMessages([]);
+
+      expect(
+        screen.getByText('Happy weekend — take it easy.'),
+      ).toBeInTheDocument();
     });
   });
 
