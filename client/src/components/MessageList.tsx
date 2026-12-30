@@ -88,15 +88,19 @@ export function MessageList({
               {message.content}
             </div>
 
-            {!busy && !message.stopped && isPersistedMessageId(message.id) && (
-              <IconButton
-                label="Branch from this message"
-                onClick={() => onBranch(message.id)}
-                className="ml-auto mt-1 size-9"
-              >
-                <Icon name="git-branch" />
-              </IconButton>
-            )}
+            <div className="mt-1 flex justify-end">
+              <CopyButton text={message.content} />
+
+              {!busy && !message.stopped && isPersistedMessageId(message.id) && (
+                <IconButton
+                  label="Branch from this message"
+                  onClick={() => onBranch(message.id)}
+                  className="size-9"
+                >
+                  <Icon name="git-branch" />
+                </IconButton>
+              )}
+            </div>
           </article>
         ) : (
           <AssistantMessage
@@ -206,7 +210,19 @@ function AssistantMessage({
   );
 }
 
-function CopyButton({ text }: { text: string }) {
+export function CopyButton({
+  text,
+  disabled = false,
+  label = 'Copy message',
+  showLabel = false,
+  className = '-ml-2.5 mt-2 size-9',
+}: {
+  text: string | (() => string);
+  disabled?: boolean
+  label?: string;
+  showLabel?: boolean;
+  className?: string;
+}) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const resetTimer = useRef<number | undefined>(undefined);
 
@@ -219,7 +235,7 @@ function CopyButton({ text }: { text: string }) {
     setStatus('idle');
 
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(typeof text === 'function' ? text() : text);
       setStatus('copied');
 
       resetTimer.current = window.setTimeout(() => {
@@ -231,14 +247,12 @@ function CopyButton({ text }: { text: string }) {
   }
   return (
     <div className="mt-2 flex items-center gap-2">
-      <IconButton
-        label={status === 'copied' ? 'Copied' : 'Copy message'}
-        onClick={() => void copy()}
-        className="-ml-2.5 size-9"
-      >
-        <Icon name={status === 'copied' ? 'check' : 'copy'} className="size-4.5" />
-      </IconButton>
-
+    <IconButton label={status === 'copied' ? 'Copied' : label} onClick={() => void copy()} disabled={disabled} className={className}>
+      <span className={showLabel ? 'flex items-center gap-2' : undefined}>
+        <Icon name={status === 'copied' ? 'check' : 'copy'} className="size-[18px]" />
+        {showLabel && <span>{status === 'copied' ? 'Copied' : label}</span>}
+      </span>
+    </IconButton>
       {status === 'error' && (
         <span role="alert" className="text-sm text-danger">
           Could not copy. Please try again.
