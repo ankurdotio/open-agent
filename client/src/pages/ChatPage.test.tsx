@@ -2828,7 +2828,11 @@ describe('chat loading placeholders', () => {
   it('shows the welcome screen at once for a new chat', () => {
     renderPage('/chats', never);
 
-    expect(screen.getByText('What would you like to explore?')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', {
+        name: /(?:Good (?:Morning|Afternoon|Evening|Night)|Happy weekend), Student/,
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('message-placeholders')).not.toBeInTheDocument();
   });
 
