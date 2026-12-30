@@ -2822,17 +2822,13 @@ describe('chat loading placeholders', () => {
 
     expect(screen.getByTestId('message-placeholders')).toBeInTheDocument();
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(screen.queryByText('What would you like to explore?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: /, Student$/ })).not.toBeInTheDocument();
   });
 
   it('shows the welcome screen at once for a new chat', () => {
     renderPage('/chats', never);
 
-    expect(
-      screen.getByRole('heading', {
-        name: /(?:Good (?:Morning|Afternoon|Evening|Night)|Happy weekend), Student/,
-      }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /, Student$/ })).toBeInTheDocument();
     expect(screen.queryByTestId('message-placeholders')).not.toBeInTheDocument();
   });
 
