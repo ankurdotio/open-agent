@@ -1,6 +1,7 @@
 
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 import { withSources } from './sources.js';
 
 const packageNameRegex = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i;
@@ -12,28 +13,17 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ packageName }) => {
-    const validation = z
-      .string()
-      .min(1)
-      .max(214)
-      .regex(packageNameRegex, 'Invalid package name')
-      .refine((name) => !/^[._]/.test(name), {
-        message: 'Invalid package name',
-      })
-      .safeParse(packageName);
+  async ({ packageName }, config) => {
+    const validation = packageNameSchema.safeParse(packageName);
 
     if (!validation.success) {
       throw new Error('Invalid package name');
     }
 
     try {
-      const res = await fetch(
-        `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
-        {
-          signal: AbortSignal.timeout(10_000),
-        },
-      );
+      const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`, {
+        signal: combineAbortSignal(config?.signal, 10_000),
+      });
 
       if (res.status === 404) {
         throw new Error('Package not found');
@@ -66,6 +56,10 @@ export default tool(
       ['registry.npmjs.org'],
     );
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
+
       if (error instanceof Error) {
         if (error.name === 'TimeoutError') {
           throw new Error('npm registry request timed out after 10 seconds');

@@ -2,6 +2,7 @@
 import { tool } from 'langchain';
 import validator from 'validator';
 import { z } from 'zod';
+import { combineAbortSignal } from '../utils/toolSignal.js';
 import { withSources } from './sources.js';
 
 const CALENDARIFIC_API_URL = 'https://calendarific.com/api/v2/holidays';
@@ -24,7 +25,7 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ country, year }) => {
+  async ({ country, year }, config) => {
     const apiKey = process.env.CALENDARIFIC_API_KEY?.trim();
 
     if (!apiKey) {
@@ -39,7 +40,7 @@ export default tool(
     });
 
     const res = await fetch(`${CALENDARIFIC_API_URL}?${params}`, {
-      signal: AbortSignal.timeout(10_000),
+      signal: combineAbortSignal(config?.signal, 10_000),
     });
 
     if (!res.ok) {
