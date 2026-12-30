@@ -2,7 +2,8 @@ import { AIMessage } from '@langchain/core/messages';
 import express from 'express';
 import { Types } from 'mongoose';
 import request from 'supertest';
-import { describe, expect, it, vi } from 'vitest';
+import { memoryDAO } from './DAO/memory.dao.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAgent } from './agent/agent.js';
 import { HISTORY_WINDOW, PROMPT_MESSAGE_LIMIT, buildSummaryAgent } from './agent/summaryAgent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
@@ -11,6 +12,14 @@ import { errorMiddleware } from './middleware/error.middleware.js';
 import { createChatRouter } from './routes/chat.routes.js';
 import { ScriptedModel } from './test/scriptedModel.js';
 import { createAccessToken } from './utils/tokens.js';
+
+beforeEach(() => {
+  vi.spyOn(memoryDAO, 'getSettings').mockResolvedValue({ memoryEnabled: false } as Awaited<ReturnType<typeof memoryDAO.getSettings>>);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const USER_ID = new Types.ObjectId().toString();
 const CHAT_ID = new Types.ObjectId();
