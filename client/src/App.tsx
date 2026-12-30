@@ -4,21 +4,32 @@ import { ChatPage } from './pages/ChatPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { RegisterPage } from './pages/RegisterPage.tsx';
 import NotFoundPage from './pages/NotFoundPage.tsx';
+import UpdatePrompt from './components/UpdatePrompt.tsx';
+import { useState } from 'react';
 
-function ProtectedChat() {
+
+interface ProtectedChatProps {
+  onChatActivityChange: (active: boolean) => void;
+}
+
+function ProtectedChat({
+  onChatActivityChange,
+}: ProtectedChatProps) {
   const { user, loading } = useAuth();
   if (loading) return <main className="grid min-h-screen place-items-center text-muted">Loading…</main>;
-  return user ? <ChatPage /> : <Navigate to="/login" replace />;
+  return user ? <ChatPage onChatActivityChange={onChatActivityChange } /> : <Navigate to="/login" replace />;
 }
 
 export default function App() {
+  const [isChatActive, setIsChatActive] = useState(false);
   return (
     <BrowserRouter>
+      <UpdatePrompt isChatActive={isChatActive} />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
-        <Route path="/chats" element={<ProtectedChat />} />
-        <Route path="/chats/:chatId" element={<ProtectedChat />} />
+        <Route path="/chats" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
+        <Route path="/chats/:chatId" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/" element={<Navigate to="/chats" replace />} />
         <Route path='*' element={<NotFoundPage/>}/>
       </Routes>

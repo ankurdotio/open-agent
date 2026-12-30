@@ -21,6 +21,7 @@ afterEach(() => {
 });
 
 it('scrolls to loaded messages without treating the scroll promise as effect cleanup', async () => {
+  const mockOnChatActivityChange = vi.fn();
   vi.stubGlobal('matchMedia', () => ({ matches: false }));
   vi.stubGlobal(
     'fetch',
@@ -45,7 +46,7 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
         <MemoryRouter initialEntries={['/chats/chat-1']}>
           <ThemeProvider>
             <Routes>
-              <Route path="/chats/:chatId" element={<ChatPage />} />
+              <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
             </Routes>
           </ThemeProvider>
         </MemoryRouter>
@@ -75,12 +76,13 @@ describe('chat workspace', () => {
   ];
 
   function renderChat(path: string) {
+     const mockOnChatActivityChange = vi.fn();
     return render(
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
-            <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+            <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -2600,6 +2602,7 @@ describe('chat loading placeholders', () => {
   const never = () => new Promise<Response>(() => {});
 
   function renderPage(path: string, respond: (url: string) => Response | Promise<Response>) {
+    const mockOnChatActivityChange = vi.fn();
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     vi.stubGlobal(
       'fetch',
@@ -2610,8 +2613,8 @@ describe('chat loading placeholders', () => {
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
-            <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+            <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,

@@ -62,7 +62,14 @@ export function isNearBottom(
   return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
 }
 
-export function ChatPage() {
+// Chatpage Props type
+interface ChatPageProps {
+  onChatActivityChange: (active: boolean) => void;
+}
+
+export function ChatPage({
+  onChatActivityChange,
+}: ChatPageProps) {
   const { chatId } = useParams();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -117,6 +124,11 @@ export function ChatPage() {
     isNearBottomRef.current = true;
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
   }
+
+// On Activity Change
+  useEffect(() => {
+    onChatActivityChange(busy);
+  }, [busy, onChatActivityChange]);
 
   useEffect(() => {
     currentChatId.current = chatId;
@@ -377,6 +389,7 @@ export function ChatPage() {
       }
     } finally {
       setBusy(false);
+      onChatActivityChange(false);
     }
   }
 
@@ -477,6 +490,7 @@ export function ChatPage() {
       if (requestId === regenerationId.current) {
         regenerationInProgress.current = false;
         setBusy(false);
+        onChatActivityChange(false);
       }
     }
   }
