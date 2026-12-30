@@ -6,6 +6,7 @@ import { BlockList, isIP } from 'node:net';
 import type { LookupFunction, Socket } from 'node:net';
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal } from '../utils/toolSignal.js';
 
 const MAX_TEXT_LENGTH = 4_000;
 const MAX_TITLE_LENGTH = 200;
@@ -142,6 +143,7 @@ function guardSocket(req: ClientRequest, socket: Socket): void {
 
 /** Sends one GET request with the node http or https module. The same guard is used on every call. */
 function requestPage(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
+function requestPage(url: URL, signal: AbortSignal, callerSignal?: AbortSignal): Promise<IncomingMessage> {
   const send = (url.protocol === 'https:' ? httpsRequest : httpRequest) as typeof httpRequest;
 
   return new Promise((resolve, reject) => {
@@ -157,6 +159,10 @@ function requestPage(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
       resolve,
     );
     req.on('error', (error) => reject(signal.aborted ? new Error(TIMEOUT_MESSAGE) : error));
+    req.on('error', (error) => {
+      if (callerSignal?.aborted) reject(callerSignal.reason ?? error);
+      else reject(signal.aborted ? new Error(TIMEOUT_MESSAGE) : error);
+    });
     req.on('socket', (socket) => guardSocket(req, socket));
     req.end();
   });
@@ -173,6 +179,12 @@ async function fetchPage(startUrl: string, signal: AbortSignal): Promise<Incomin
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const res = await requestPage(current, signal);
+async function fetchPage(startUrl: string, signal: AbortSignal, callerSignal?: AbortSignal): Promise<IncomingMessage> {
+  let current = parseSafeUrl(startUrl);
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    callerSignal?.throwIfAborted();
+    const res = await requestPage(current, signal, callerSignal);
     const status = res.statusCode ?? 0;
 
     if (status >= 300 && status < 400) {
@@ -189,6 +201,7 @@ async function fetchPage(startUrl: string, signal: AbortSignal): Promise<Incomin
 
 /** Reads the body in chunks and stops once enough bytes have arrived, so a huge page is never downloaded in full. */
 async function readBody(res: IncomingMessage, signal: AbortSignal): Promise<string> {
+async function readBody(res: IncomingMessage, signal: AbortSignal, callerSignal?: AbortSignal): Promise<string> {
   const decoder = new TextDecoder();
   let text = '';
   let bytes = 0;
@@ -202,6 +215,7 @@ async function readBody(res: IncomingMessage, signal: AbortSignal): Promise<stri
       if (bytes >= MAX_BODY_BYTES) break;
     }
   } catch (error) {
+    if (callerSignal?.aborted) throw callerSignal.reason ?? error;
     if (signal.aborted) throw new Error(TIMEOUT_MESSAGE);
     throw error;
   } finally {
@@ -334,6 +348,7 @@ function extractPage(html: string): { title: string; text: string } {
 /** Reads one public web page so the assistant can answer from its real content. */
 export default tool(
   async ({ url }) => {
+  async ({ url }, config) => {
     // Refuse bad URLs first, so only requests that will really connect use up the budget below.
     parseSafeUrl(url);
     // Budget for outbound requests: extra calls fail fast instead of queuing without limit.
@@ -345,6 +360,9 @@ export default tool(
     try {
       const signal = AbortSignal.timeout(10_000);
       const res = await fetchPage(url, signal);
+      const callerSignal = config?.signal;
+      const signal = combineAbortSignal(callerSignal, 10_000);
+      const res = await fetchPage(url, signal, callerSignal);
 
       const status = res.statusCode ?? 0;
       if (status < 200 || status >= 300) {
@@ -359,6 +377,7 @@ export default tool(
       }
 
       const { title, text } = extractPage(await readBody(res, signal));
+      const { title, text } = extractPage(await readBody(res, signal, callerSignal));
       const capped = text.slice(0, MAX_TEXT_LENGTH).trim();
       const shortTitle = title.slice(0, MAX_TITLE_LENGTH).trim();
 
