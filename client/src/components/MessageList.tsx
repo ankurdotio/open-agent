@@ -86,6 +86,12 @@ function greetingFor(date: Date): Greeting {
 
   return current;
 }
+
+function isWeekend(date: Date): boolean {
+  const day = date.getDay();
+  return day === 0 || day === 6;
+}
+
 const suggestions = [
   'What time is it in Tokyo right now?',
   'What is 18% of 2,450?',
@@ -103,13 +109,16 @@ export function MessageList({
   onRegenerate,
 }: Props) {
   const [greeting, setGreeting] = useState(() => greetingFor(new Date()));
+  const [useWeekendAlternative] = useState(() => Math.random() < 0.2);
 
   useEffect(() => {
+    if (messages.length > 0) return;
+
     const interval = window.setInterval(() => {
       setGreeting(greetingFor(new Date()));
     }, 60_000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [messages.length]);
 
   if (loading) {
     return (
@@ -122,14 +131,17 @@ export function MessageList({
     );
   }
   if (messages.length === 0) {
+    const weekendAlternative = Boolean(userName) && isWeekend(new Date()) && useWeekendAlternative;
+    const heading = weekendAlternative
+      ? `Happy weekend, ${userName}`
+      : userName
+        ? `${greeting.heading}, ${userName}`
+        : 'What would you like to explore?';
+
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
-        <h1 className="font-display text-4xl leading-tight sm:text-5xl">
-          {userName
-            ? `${greeting.heading}, ${userName}`
-            : 'What would you like to explore?'}
-        </h1>
-        <p className="mt-4 text-muted">{greeting.reminder}</p>
+        <h1 className="font-display text-4xl leading-tight sm:text-5xl">{heading}</h1>
+        {!weekendAlternative && <p className="mt-4 text-muted">{greeting.reminder}</p>}
         <p className="mt-2 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
           {suggestions.map((text) => (

@@ -47,6 +47,7 @@ describe('MessageList', () => {
 
     afterEach(() => {
       vi.useRealTimers();
+      vi.restoreAllMocks();
     });
 
     it.each([
@@ -122,6 +123,65 @@ describe('MessageList', () => {
       expect(
         screen.getByText('Happy weekend — take it easy.'),
       ).toBeInTheDocument();
+    });
+
+    it('shows the standard greeting when the weekend alternative is not selected', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.9);
+      vi.setSystemTime(new Date(2026, 0, 3, 10, 0));
+
+      renderMessages([], 'Student');
+
+      expect(
+        screen.getByRole('heading', { name: 'Good Morning, Student' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Happy weekend — take it easy.'),
+      ).toBeInTheDocument();
+    });
+
+    it('shows the weekend alternative when selected', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.1);
+      vi.setSystemTime(new Date(2026, 0, 3, 10, 0));
+
+      renderMessages([], 'Student');
+
+      expect(
+        screen.getByRole('heading', { name: 'Happy weekend, Student' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText('Happy weekend — take it easy.'),
+      ).not.toBeInTheDocument();
+    });
+
+    it('keeps the weekend alternative choice stable across rerenders', () => {
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0.1);
+      vi.setSystemTime(new Date(2026, 0, 3, 10, 0));
+      const view = renderMessages([], 'Student');
+
+      random.mockReturnValue(0.9);
+      view.rerender(
+        <MessageList
+          messages={[]}
+          busy={false}
+          activeTools={[]}
+          userName="Student"
+          onSuggestion={vi.fn()}
+          onRegenerate={vi.fn()}
+        />,
+      );
+
+      expect(
+        screen.getByRole('heading', { name: 'Happy weekend, Student' }),
+      ).toBeInTheDocument();
+      expect(random).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not start the minute timer while a conversation is displayed', () => {
+      const interval = vi.spyOn(window, 'setInterval');
+
+      renderMessages([assistantMessage('Hello')]);
+
+      expect(interval).not.toHaveBeenCalled();
     });
   });
 
