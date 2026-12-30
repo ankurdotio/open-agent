@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import onThisDayTool from "./onthisday.js";
+import onThisDayTool from "./onThisDay.js";
 
 const mockFetch = vi.fn();
 
@@ -53,8 +53,8 @@ describe("on_this_day tool", () => {
   });
 
   it("rejects invalid calendar dates like February 30", async () => {
-    const result = await onThisDayTool.invoke({ month: 2, day: 30 });
-    expect(result).toContain("Invalid date");
+    await expect(onThisDayTool.invoke({ month: 2, day: 30 })).rejects.toThrow(/Invalid calendar date/);
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("rejects out-of-range month values", async () => {
@@ -70,7 +70,6 @@ describe("on_this_day tool", () => {
       statusText: "Internal Server Error",
     });
 
-    const result = await onThisDayTool.invoke({ month: 1, day: 1 });
-    expect(result.toLowerCase()).toMatch(/error|failed|unable/);
+    await expect(onThisDayTool.invoke({ month: 1, day: 1 })).rejects.toThrow(/failed with status 500/);
   });
 });
