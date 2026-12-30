@@ -24,6 +24,7 @@ import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
 import { MessageList } from '../components/MessageList.tsx';
+import { SearchDialog } from '../components/SearchDialog.tsx';
 import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 import { ReplyAnnouncer } from '../components/ReplyAnnouncer.tsx';
@@ -77,11 +78,13 @@ export function ChatPage() {
   const [attachment, setAttachment] = useState<ChatAttachment>();
   const [attachmentResetKey, setAttachmentResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -96,6 +99,7 @@ export function ChatPage() {
   const startedChatId = useRef<string | null>(null);
   const savedStyleCount = useRef(0);
   const currentChatId = useRef(chatId);
+  const streamControllerRef = useRef<AbortController | null>(null);
   const regenerationId = useRef(0);
   const regenerationInProgress = useRef(false);
   const isNearBottomRef = useRef(true);
@@ -224,6 +228,7 @@ export function ChatPage() {
       document.title = 'QuietChat';
     };
   }, [activeTitle]);
+
   const markResponseDone = useBackgroundDoneTitle(activeTitle);
 
   // The server creates a conversation with the first message, so a new chat is just the empty composer.
@@ -335,6 +340,26 @@ export function ChatPage() {
     );
   }
 
+  function stopGeneration() {
+    streamControllerRef.current?.abort();
+  }
+
+  function finishAbortedResponse(submittedChatId?: string, responseChatId?: string, receivedConversation = false) {
+    setAnnouncement('');
+    setActiveTools([]);
+    const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
+      || (responseChatId !== undefined && startedChatId.current === responseChatId);
+    if (responseIsVisible) {
+      setMessages((current) => current.flatMap((message) => {
+        if (message.id !== 'assistant-pending') return [message];
+        return message.content ? [{ ...message, id: crypto.randomUUID(), stopped: true }] : [];
+      }));
+    }
+    if (!receivedConversation) {
+      listChats().then(setChats).catch(() => {});
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = prompt.trim();
@@ -343,12 +368,17 @@ export function ChatPage() {
     const submittedDisabledTools = disabledTools;
     const submittedStyle = style;
     let responseChatId = chatId;
+    let receivedConversation = false;
+    const controller = new AbortController();
+    streamControllerRef.current = controller;
     abortVoice();
     setPrompt('');
     setAttachment(undefined);
+    setAttachmentResetKey((current) => current + 1);
     setError('');
     setActiveTools([]);
     setBusy(true);
+    setStreaming(true);
     setAnnouncement('QuietChat is replying');
     resetAutoScroll();
     setMessages((current) => [
@@ -363,17 +393,26 @@ export function ChatPage() {
         attachment,
         chatId ? undefined : submittedDisabledTools,
         submittedStyle,
+        controller.signal,
       );
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
-        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools, submittedStyle);
+        if (controller.signal.aborted) break;
+        if (streamEvent.type === 'conversation') receivedConversation = true;
+        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools, submittedStyle, controller);
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
       }
+      if (controller.signal.aborted) {
+        finishAbortedResponse(submittedChatId, responseChatId, receivedConversation);
+      }
     } catch (reason) {
+      if (controller.signal.aborted) {
+        finishAbortedResponse(submittedChatId, responseChatId, receivedConversation);
+        return;
+      }
       const responseIsVisible =
         currentChatId.current === (responseChatId ?? submittedChatId) ||
         (responseChatId !== undefined && startedChatId.current === responseChatId);
-
       if (responseIsVisible) {
         setAnnouncement('');
         setError(
@@ -382,7 +421,11 @@ export function ChatPage() {
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
     } finally {
-      setBusy(false);
+      if (streamControllerRef.current === controller) {
+        streamControllerRef.current = null;
+        setBusy(false);
+        setStreaming(false);
+      }
     }
   }
 
@@ -395,6 +438,7 @@ export function ChatPage() {
     if (
       !targetMessage ||
       targetMessage.role !== 'assistant' ||
+      targetMessage.stopped ||
       messageIndex !== messages.length - 1 ||
       messages[messageIndex - 1]?.role !== 'user'
     ) {
@@ -529,6 +573,7 @@ export function ChatPage() {
     responseChatId?: string,
     initialTools: string[] = [],
     initialStyle: ResponseStyle = 'default',
+    controller?: AbortController,
   ) {
     const responseIsVisible =
       currentChatId.current === (responseChatId ?? submittedChatId) ||
@@ -587,6 +632,7 @@ export function ChatPage() {
         return [...existing, { name: event.name, status: event.status }];
       });
     } else if (event.type === 'done') {
+      if (controller && streamControllerRef.current === controller) setStreaming(false);
       markResponseDone();
       if (!responseIsVisible) return;
       setAnnouncement('Reply ready');
@@ -616,6 +662,7 @@ export function ChatPage() {
         current.map((chat) => (chat.id === event.conversationId ? { ...chat, title: event.title } : chat)),
       );
     } else if (event.type === 'error') {
+      if (controller && streamControllerRef.current === controller) setStreaming(false);
       if (!responseIsVisible) return;
       setAnnouncement('');
       setError(event.message);
@@ -646,11 +693,11 @@ export function ChatPage() {
           title={title}
           sidebarCollapsed={sidebarCollapsed}
           onMenuClick={openSidebar}
+          onSearchClick={() => setSearchOpen(true)}
           messages={messages}
           busy={busy}
           onShortcutsClick={() => setShortcutsOpen(true)}
         />
-
         <section
           ref={scrollContainerRef}
           className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
@@ -708,6 +755,7 @@ export function ChatPage() {
           <MessageInput
             value={prompt}
             busy={busy || savingTools || Boolean(pendingStyle)}
+            streaming={streaming}
             attachment={attachment}
             attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
             inputRef={input}
@@ -715,12 +763,21 @@ export function ChatPage() {
             onChange={setPrompt}
             onAttachmentChange={setAttachment}
             onSubmit={submit}
+            onStop={stopGeneration}
           />
           <p className="mt-3 text-center text-xs text-muted">
             AI can make mistakes. Check important information.
           </p>
         </div>
       </main>
+      <SearchDialog
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(result) => {
+          setSearchOpen(false);
+          navigate(`/chats/${result.chatId}`);
+        }}
+      />
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
