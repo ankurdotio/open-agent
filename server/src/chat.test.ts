@@ -1911,9 +1911,13 @@ describe('conversation API', () => {
     };
 
     try {
-      // Stop during the search on send: no model call, no assistant message.
+      // Stop during the search on send: the page already has the conversation
+      // event, so it stays on this chat. No model call, no assistant message.
       const sendReq = rawPost('/api/conversation', { content: 'What is the latest release?', webSearch: true });
+      let received = '';
+      sendReq.on('response', (response) => response.on('data', (chunk) => { received += String(chunk); }));
       await started;
+      await vi.waitFor(() => expect(received).toContain('event: conversation'));
       sendReq.destroy();
       await waitForAbort();
       expect(searchSignal?.aborted).toBe(true);

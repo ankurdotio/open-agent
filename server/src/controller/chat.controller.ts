@@ -269,6 +269,21 @@ export class ChatController {
       const recentMessages = await this.messages.findRecentForChat(chatId, 20);
 
       if (!isOpen(res)) return;
+
+      // Send the conversation event before searching so stopping during the
+      // search still leaves the page on this chat instead of splitting it.
+      res.status(200).set({
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.flushHeaders();
+
+      const stopPing = startSsePing(res);
+
+      writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
+
       // One basic search request, only when this message opted in. Provider
       // problems return a notice and ordinary chat continues without sources.
       const searchOutcome = webSearch ? await searchWeb(content, abortController.signal) : undefined;
@@ -279,7 +294,9 @@ export class ChatController {
       // If the client left during the search, do not call the model.
       if (res.destroyed) abortController.abort();
       if (abortController.signal.aborted) {
+        stopPing();
         res.off('close', onClose);
+        if (isOpen(res)) res.end();
         return;
       }
 
@@ -303,17 +320,6 @@ export class ChatController {
         return { role: message.role, content: parts.join('\n\n') };
       });
 
-      res.status(200).set({
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-      res.flushHeaders();
-
-      const stopPing = startSsePing(res);
-
-      writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
       if (sources.length > 0) writeSseEvent(res, { type: 'sources', sources });
 
       try {
