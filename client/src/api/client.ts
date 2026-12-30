@@ -32,6 +32,79 @@ export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isErrorDetail(value: unknown): value is { field?: string; message: string } {
+  return (
+    isRecord(value) &&
+    typeof value.message === 'string' &&
+    (value.field === undefined || typeof value.field === 'string')
+  );
+}
+
+type ErrorEnvelope = {
+  success: false;
+  message: string;
+  error: { code?: string; details: { field?: string; message: string }[] };
+};
+
+function isSuccessEnvelope<T>(
+  payload: unknown,
+): payload is { success: true; message: string; data: T } {
+  return isRecord(payload) && payload.success === true && 'data' in payload;
+}
+
+function isErrorEnvelope(payload: unknown): payload is ErrorEnvelope {
+  return (
+    isRecord(payload) &&
+    payload.success === false &&
+    typeof payload.message === 'string' &&
+    payload.message.trim().length > 0 &&
+    isRecord(payload.error) &&
+    Array.isArray(payload.error.details) &&
+    payload.error.details.every(isErrorDetail)
+  );
+}
+
+function fallbackErrorMessage(response: Response): string {
+  return response.statusText && response.statusText !== 'OK'
+    ? response.statusText
+    : 'Request failed';
+}
+
+async function parseJsonSafe<T>(
+  response: Response,
+): Promise<{ success: true; message: string; data: T } | ErrorEnvelope> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new ApiError(fallbackErrorMessage(response), response.status);
+    }
+    throw error;
+  }
+
+  if (isSuccessEnvelope<T>(payload)) {
+    return payload;
+  }
+
+  if (isErrorEnvelope(payload)) {
+    return payload;
+  }
+
+  throw new ApiError(fallbackErrorMessage(response), response.status);
+}
+
+function toApiError(response: Response, payload: unknown): ApiError {
+  if (isErrorEnvelope(payload)) {
+    return new ApiError(payload.message, response.status, payload.error.details);
+  }
+  return new ApiError(fallbackErrorMessage(response), response.status);
+}
+
 async function refreshAccessToken(): Promise<string | null> {
   if (!refreshRequest) {
     refreshRequest = fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
@@ -80,10 +153,9 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
-  const payload = (await response.json()) as ApiEnvelope<T>;
+  const payload = await parseJsonSafe<T>(response);
   if (!response.ok || !payload.success) {
-    if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
-    throw new ApiError(response.statusText || 'Request failed', response.status);
+    throw toApiError(response, payload);
   }
   return payload.data;
 }
@@ -112,9 +184,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
     }
     if (retried.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
     if (!retried.ok) {
-      const payload = (await retried.json()) as ApiEnvelope<unknown>;
-      if (!payload.success) throw new ApiError(payload.message, retried.status, payload.error.details);
-      throw new ApiError(retried.statusText || 'Request failed', retried.status);
+      throw toApiError(retried, await parseJsonSafe(retried));
     }
     return retried;
   }
@@ -124,9 +194,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
   }
   if (response.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
   if (!response.ok) {
-    const payload = (await response.json()) as ApiEnvelope<unknown>;
-    if (!payload.success) throw new ApiError(payload.message, response.status, payload.error.details);
-    throw new ApiError(response.statusText || 'Request failed', response.status);
+    throw toApiError(response, await parseJsonSafe(response));
   }
   return response;
 }

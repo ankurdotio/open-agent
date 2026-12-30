@@ -15,6 +15,7 @@ export function ShortcutsDialog({ onClose }: Props) {
 
   const shortcuts = [
     { label: 'New chat', keys: [mod, 'Shift', 'O'] },
+    { label: 'Quick switcher', keys: [mod, 'K'] },
     { label: 'Focus message box', keys: ['Shift', 'Esc'] },
     { label: 'Show keyboard shortcuts', keys: [mod, '/'] },
   ];
