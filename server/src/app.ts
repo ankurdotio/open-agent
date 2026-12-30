@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { buildAgent } from './agent/agent.js';
 import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from './agent/responseStyles.js';
+import { buildSummaryAgent } from './agent/summaryAgent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
@@ -37,6 +38,7 @@ function lazy<T>(create: () => T): () => T {
 export function createApp(deps: {
   buildAgent?: typeof buildAgent;
   buildTitleAgent?: typeof buildTitleAgent;
+  buildSummaryAgent?: typeof buildSummaryAgent;
   authController?: AuthController;
   rateLimitStore?: RateLimitStore;
   trustedProxies?: false | number | string[];
@@ -53,6 +55,7 @@ export function createApp(deps: {
       ? buildReplyAgent(undefined, disabledTools, style)
       : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
+  const getSummaryAgent = lazy(() => (deps.buildSummaryAgent ?? buildSummaryAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
   // Registered before the rate limiter, so health checks are never limited.
@@ -74,7 +77,7 @@ export function createApp(deps: {
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
-  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
+  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getSummaryAgent)));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use('/api/usage', createUsageRouter(new UsageController()));
   app.use(notFoundMiddleware);
