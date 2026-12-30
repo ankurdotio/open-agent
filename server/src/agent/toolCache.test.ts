@@ -215,6 +215,33 @@ describe('tool cache', () => {
     expect(run).toHaveBeenCalledTimes(502);
   });
 
+  it.each([
+    ['fails', () => Promise.reject(new Error('Service is down'))],
+    ['returns more than 20 KB', () => Promise.resolve('a'.repeat(20 * 1024 + 1))],
+  ])('keeps a newer call when an older removed call %s', async (_name, finishOldCall) => {
+    let endOldCall = () => {};
+    const run = vi
+      .fn<Run>()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (endOldCall = resolve)).then(finishOldCall))
+      .mockImplementation(slowRun(1_000));
+    const cached = createToolCache()(lookupTool(run), MINUTE);
+
+    const oldCall = Promise.allSettled([cached.invoke({ city: 'Pune' })]);
+    const others = Array.from({ length: 500 }, (_, index) => cached.invoke({ city: `City ${index}` }));
+    const newCall = cached.invoke({ city: 'Pune' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run).toHaveBeenCalledTimes(502);
+
+    endOldCall();
+    await oldCall;
+    const thirdCall = cached.invoke({ city: 'Pune' });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await Promise.all([newCall, thirdCall])).toEqual(['Sunny', 'Sunny']);
+    expect(run).toHaveBeenCalledTimes(502);
+    await Promise.all(others);
+  });
+
   it('does not save results over 20 KB', async () => {
     const allowed = 'अ'.repeat(6_826) + 'ab';
     expect(Buffer.byteLength(allowed)).toBe(20 * 1024);

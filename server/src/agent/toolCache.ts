@@ -38,11 +38,14 @@ export function createToolCache() {
 
     result
       .then((value) => {
+        // A call that was removed while it was loading stays removed and leaves any newer call for this key alone.
+        if (saved.get(key) !== pending) return;
         if (sizeInBytes(value) > MAX_RESULT_BYTES) saved.delete(key);
-        // A result that was removed while it was loading stays removed, so the limit holds.
-        else if (saved.get(key) === pending) saved.set(key, { result, expiresAt: Date.now() + ttlMs });
+        else saved.set(key, { result, expiresAt: Date.now() + ttlMs });
       })
-      .catch(() => saved.delete(key));
+      .catch(() => {
+        if (saved.get(key) === pending) saved.delete(key);
+      });
     return result;
   }
 
