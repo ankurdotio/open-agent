@@ -1,3 +1,4 @@
+import type { MemoryDAO } from '../DAO/memory.dao.js';
 import { EventEmitter } from 'node:events';
 import { AIMessageChunk } from '@langchain/core/messages';
 import type { Request, Response } from 'express';
@@ -116,6 +117,7 @@ describe('ChatController sendMessage abort handling', () => {
       () => titleAgent,
       chats,
       messages,
+      { getSettings: vi.fn().mockResolvedValue({ memoryEnabled: false }) } as unknown as MemoryDAO,
     );
 
     let disconnected = false;
@@ -176,6 +178,7 @@ describe('ChatController sendMessage abort handling', () => {
       () => titleAgent,
       chats,
       messages,
+      { getSettings: vi.fn().mockResolvedValue({ memoryEnabled: false }) } as unknown as MemoryDAO,
     );
 
     const req = await makeRequest('Hello', userId);
@@ -235,6 +238,7 @@ describe('ChatController sendMessage abort handling', () => {
       () => titleAgent,
       chats,
       messages,
+      { getSettings: vi.fn().mockResolvedValue({ memoryEnabled: false }) } as unknown as MemoryDAO,
     );
 
     const req = await makeRequest('Hello', userId);
