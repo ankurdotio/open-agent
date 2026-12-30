@@ -2755,6 +2755,7 @@ describe('chat workspace', () => {
       await act(async () => {
         stream.push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
       });
+      await user.click(await screen.findByRole('button', { name: /Using 1 tool/i }));
       expect(await screen.findByText(/calculator/i)).toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Stop generating' }));
