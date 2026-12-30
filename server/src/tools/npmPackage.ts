@@ -6,6 +6,15 @@ import { withSources } from './sources.js';
 
 const packageNameRegex = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i;
 
+const packageNameSchema = z
+  .string()
+  .min(1)
+  .max(214)
+  .regex(packageNameRegex, 'Invalid package name')
+  .refine((name) => !/^[._]/.test(name), {
+    message: 'Invalid package name',
+  });
+
 const responseSchema = z.object({
   name: z.string(),
   version: z.string(),
