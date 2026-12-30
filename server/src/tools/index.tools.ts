@@ -20,6 +20,7 @@ export { default as distanceBetween } from './distanceBetween.js';
 export { default as dnsLookup } from './dnsLookup.js';
 export { default as domainLookup } from './domainLookup.js';
 export { default as githubRepo } from './githubRepo.js';
+export { default as githubUser } from './githubUser.js';
 export { default as gstCalculator } from './gstCalculator.js';
 export { default as hackerNewsTopStories } from './hackerNewsTopStories.js';
 export { default as huggingFaceModelSearch } from './huggingFaceModelSearch.js';
