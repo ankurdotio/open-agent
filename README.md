@@ -6,6 +6,8 @@ An open-source AI chat assistant whose abilities come from tools (plugins), star
 
 1. Install Node.js 24 and Docker Compose.
 2. Copy `server/.env.example` to `server/.env`; set two distinct random JWT secrets of at least 32 characters and a Cohere API key. Google sign-in is optional; configure it below.
+
+   `CALENDARIFIC_API_KEY` is optional. It is only needed for the public holidays tool. The server starts without it, and that tool returns an error until the key is set (see `server/.env.example`).
 3. Run `docker compose up --build`.
 4. Open `http://localhost:5173`. Edits to `server/` and `client/` reload automatically.
 
@@ -42,3 +44,12 @@ After changing dependencies, run `docker compose up --build` again. Each contain
 Both auth screens start the same Passport.js flow at `GET /api/auth/google`. Passport exchanges Google's authorization code on the server. QuietChat checks OAuth state and requires a verified Google email, then creates an account or signs in an existing one. A matching email links to the existing account without removing password login. Leave both credentials blank to keep password sign-in available without Google.
 
 Client checks: `cd client && npm run typecheck && npm run lint && npm test && npm run build`.
+
+## Stopping a streaming reply
+
+When you stop a reply (or disconnect mid-stream):
+
+- Your sent **user message is saved**.
+- Any **partial assistant reply is not saved**. It stays visible in the open tab until you reload or switch chats, then disappears.
+- If the assistant reply **completed before the disconnect**, it stays saved.
+- In-flight model requests, network tool calls, and automatic title generation are aborted when the client disconnects.

@@ -42,6 +42,12 @@ jobs:
           fi
           echo "No generated build output, dependencies, or .env files are tracked."
 
+      - name: Build server Docker image
+        run: docker build --tag quietchat-server:ci ./server
+
+      - name: Build client Docker image
+        run: docker build --tag quietchat-client:ci ./client
+
       - name: Install server dependencies
         working-directory: server
         run: npm ci

@@ -18,7 +18,13 @@ describe('streamAgentReply', () => {
     const events = await collect(streamAgentReply(agent, [{ role: 'user', content: 'Hello' }]));
 
     expect(events).toContainEqual({ type: 'token', text: 'Hello there.' });
-    expect(events.at(-1)).toEqual({ type: 'done', text: 'Hello there.', toolsUsed: [] });
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        text: 'Hello there.',
+        toolsUsed: [],
+      }),
+    );
   });
 
   it('reports a tool call and includes the tool result in the final answer', async () => {
@@ -42,11 +48,13 @@ describe('streamAgentReply', () => {
 
     expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'started' });
     expect(events).toContainEqual({ type: 'tool', name: 'calculator', status: 'finished' });
-    expect(events.at(-1)).toEqual({
-      type: 'done',
-      text: 'The result is 449.82.',
-      toolsUsed: ['calculator'],
-    });
+    expect(events.at(-1)).toEqual(
+      expect.objectContaining({
+        type: 'done',
+        text: 'The result is 449.82.',
+        toolsUsed: ['calculator'],
+      }),
+    );
   });
 
   it('propagates an already-aborted signal', async () => {
@@ -57,4 +65,37 @@ describe('streamAgentReply', () => {
 
     await expect(generator.next()).rejects.toThrow();
   });
+
+ it('omits usage when a multi-turn reply is missing usage metadata on one turn', async () => {
+   const agent = buildAgent(
+     new ScriptedModel([
+       new AIMessage({
+         content: 'Checking that calculation.',
+         tool_calls: [
+           {
+             name: 'calculator',
+             args: { expression: '18 * 2499 / 100' },
+             id: 'calculator-call',
+             type: 'tool_call',
+           },
+         ],
+         usage_metadata: {
+           input_tokens: 40,
+           output_tokens: 15,
+           total_tokens: 55,
+         },
+       }),
+       new AIMessage('The result is 449.82.'),
+     ]),
+   );
+   const events = await collect(
+     streamAgentReply(agent, [{ role: 'user', content: 'Calculate 18% of 2499' }]),
+   );
+
+   expect(events.at(-1)).toEqual({
+     type: 'done',
+     text: 'The result is 449.82.',
+     toolsUsed: ['calculator'],
+   });
+ });
 });
