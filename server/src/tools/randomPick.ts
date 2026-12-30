@@ -81,6 +81,9 @@ const randomPick = tool(
     async (input) => {
         switch (input.mode) {
             case "pick": {
+                if (new Set(input.items).size !== input.items.length) {
+                    throw new Error("Duplicate items are not allowed in pick mode.");
+                }
                 if (input.count > input.items.length) {
                     throw new Error(
                         "Count cannot be greater than the number of items."
