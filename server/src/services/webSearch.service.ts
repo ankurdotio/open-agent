@@ -1,4 +1,5 @@
 import type { WebSource } from '../models/message.model.js';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const TAVILY_SEARCH_URL = 'https://api.tavily.com/search';
 const MAX_RESULTS = 5;
@@ -62,7 +63,7 @@ function parseSources(payload: unknown): WebSource[] | undefined {
  * Runs one Tavily Basic Search for an opted-in message. Provider problems are
  * returned as a clear outcome instead of throwing, so ordinary chat continues.
  */
-export async function searchWeb(query: string): Promise<WebSearchOutcome> {
+export async function searchWeb(query: string, signal?: AbortSignal): Promise<WebSearchOutcome> {
   const apiKey = process.env.TAVILY_API_KEY?.trim();
   if (!apiKey) {
     return {
@@ -87,9 +88,16 @@ export async function searchWeb(query: string): Promise<WebSearchOutcome> {
         max_results: MAX_RESULTS,
         include_answer: false,
       }),
-      signal: AbortSignal.timeout(10_000),
+      signal: combineAbortSignal(signal, 10_000),
     });
   } catch (error) {
+    if (isCallerAbort(error, signal)) {
+      return {
+        status: 'unavailable',
+        sources: [],
+        message: 'Web search was stopped, so this answer was not checked against the web.',
+      };
+    }
     const timedOut = error instanceof Error && error.name === 'TimeoutError';
     return {
       status: 'unavailable',

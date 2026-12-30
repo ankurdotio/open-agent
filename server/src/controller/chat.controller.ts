@@ -271,7 +271,7 @@ export class ChatController {
       if (!isOpen(res)) return;
       // One basic search request, only when this message opted in. Provider
       // problems return a notice and ordinary chat continues without sources.
-      const searchOutcome = webSearch ? await searchWeb(content) : undefined;
+      const searchOutcome = webSearch ? await searchWeb(content, abortController.signal) : undefined;
       const sources: WebSource[] = searchOutcome?.sources ?? [];
       const searchNotice =
         searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
@@ -424,7 +424,7 @@ export class ChatController {
       // A web answer stays a web answer: search once more so sources do not
       // silently disappear. Failure keeps chat going with a clear notice.
       const shouldSearch = Boolean(userMessage.webSearch);
-      const searchOutcome = shouldSearch ? await searchWeb(userMessage.content) : undefined;
+      const searchOutcome = shouldSearch ? await searchWeb(userMessage.content, abortController.signal) : undefined;
       const sources: WebSource[] = searchOutcome?.sources ?? [];
       const searchNotice =
         searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;

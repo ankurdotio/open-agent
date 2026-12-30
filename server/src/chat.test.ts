@@ -1832,4 +1832,125 @@ describe('conversation API', () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
+
+  it('aborts the web search on disconnect during send and regenerate, starts no model call, and releases the guard', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const replyModel = new ScriptedModel([
+      new AIMessage('Version 2 is out [1](https://example.com/release).'),
+      new AIMessage('Version 2 is still out [1](https://example.com/release).'),
+    ]);
+    const replySpy = vi.spyOn(replyModel, '_generate');
+    const app = createApp({
+      buildAgent: (_model, disabledTools) => buildAgent(replyModel, disabledTools),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Release')])),
+    });
+    const token = await register(app, 'web-search-abort@example.com');
+    const authorization = { Authorization: `Bearer ${token}` };
+
+    let mode: 'hang' | 'ok' = 'hang';
+    let searchSignal: AbortSignal | undefined;
+    let markStarted!: () => void;
+    let markAborted!: () => void;
+    let started = new Promise<void>((resolve) => { markStarted = resolve; });
+    let aborted = new Promise<void>((resolve) => { markAborted = resolve; });
+    const resetSearchWait = () => {
+      started = new Promise<void>((resolve) => { markStarted = resolve; });
+      aborted = new Promise<void>((resolve) => { markAborted = resolve; });
+    };
+    const results = [{ title: 'Release notes', url: 'https://example.com/release', content: 'Version 2 is out.' }];
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (mode === 'ok') {
+        return Promise.resolve(new Response(JSON.stringify({ results }), { status: 200 }));
+      }
+      searchSignal = init?.signal ?? undefined;
+      markStarted();
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          markAborted();
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        signal?.addEventListener('abort', () => {
+          markAborted();
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const { port } = server.address() as AddressInfo;
+    const rawPost = (path: string, body?: object) => {
+      const text = body ? JSON.stringify(body) : '';
+      const clientReq = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path,
+        method: 'POST',
+        headers: {
+          ...authorization,
+          ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) } : {}),
+        },
+      });
+      clientReq.on('error', () => {
+        // Expected when the client destroys the socket during the search.
+      });
+      if (text) clientReq.write(text);
+      clientReq.end();
+      return clientReq;
+    };
+    const waitForAbort = async () => {
+      await Promise.race([
+        aborted,
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error('Timed out waiting for web search to abort')), 2000)),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    };
+
+    try {
+      // Stop during the search on send: no model call, no assistant message.
+      const sendReq = rawPost('/api/conversation', { content: 'What is the latest release?', webSearch: true });
+      await started;
+      sendReq.destroy();
+      await waitForAbort();
+      expect(searchSignal?.aborted).toBe(true);
+      expect(replySpy).not.toHaveBeenCalled();
+      const chat = await ChatModel.findOne({});
+      const chatId = chat!._id.toString();
+      expect((await MessageModel.find({ chatId })).map((message) => message.role)).toEqual(['user']);
+
+      // The guard is released, so the same chat can send again.
+      mode = 'ok';
+      const sent = await request(app).post('/api/conversation').set(authorization)
+        .send({ content: 'What is the latest release?', conversationId: chatId, webSearch: true });
+      expect(sent.text).toContain('event: done');
+      expect(replySpy).toHaveBeenCalledTimes(1);
+
+      // Stop during the search on regenerate: no new model call, answer unchanged.
+      mode = 'hang';
+      resetSearchWait();
+      const regenerateReq = rawPost(`/api/conversation/${chatId}/regenerate`);
+      await started;
+      regenerateReq.destroy();
+      await waitForAbort();
+      expect(searchSignal?.aborted).toBe(true);
+      expect(replySpy).toHaveBeenCalledTimes(1);
+      const answer = await MessageModel.findOne({ chatId, role: 'assistant' });
+      expect(answer?.content).toBe('Version 2 is out [1](https://example.com/release).');
+
+      // The guard is released again, so regenerate can run to completion.
+      mode = 'ok';
+      const regenerated = await request(app).post(`/api/conversation/${chatId}/regenerate`).set(authorization);
+      expect(regenerated.text).toContain('event: done');
+      expect(replySpy).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
