@@ -105,7 +105,9 @@ describe('keyboard shortcuts', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
     const user = renderChat();
     await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
-    expect(screen.getAllByText(key)).toHaveLength(2);
+    expect(screen.getAllByText(key)).toHaveLength(3);
+    const switcher = screen.getByText('Quick switcher', { selector: 'dt' });
+    expect(switcher.parentElement).toHaveTextContent(`Quick switcher${key}K`);
     vi.restoreAllMocks();
   });
 
@@ -147,5 +149,4 @@ describe('keyboard shortcuts', () => {
     await user.click(await screen.findByRole('link', { name: 'Old chat' }));
     expect(messageBox()).toHaveValue('unsent draft');
   });
-  
 });
