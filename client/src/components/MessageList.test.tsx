@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageList } from './MessageList.tsx';
@@ -46,6 +46,84 @@ describe('MessageList Markdown rendering', () => {
         writeText: vi.fn().mockResolvedValue(undefined),
       },
     });
+  });
+
+  it('copies the complete raw assistant message', async () => {
+    const content = 'Here is **some code**:\n\n```js\nconst x = 10;\n```';
+
+    renderMessages([assistantMessage(content)]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Copied',
+      }),
+    ).toBeInTheDocument();
+
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(content);
+  });
+
+  it('resets the copied confirmation after two seconds', async () => {
+    vi.useFakeTimers();
+
+    try {
+      renderMessages([assistantMessage('Hello world')]);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+      });
+
+      expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(1999);
+      });
+
+      expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+
+      expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows an error when clipboard access fails', async () => {
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('Clipboard access denied'));
+
+    renderMessages([assistantMessage('Hello world')]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not copy. Please try again.');
+
+    expect(screen.getByRole('button', { name: 'Copy message' })).toBeInTheDocument();
+  });
+
+  it('does not show a copy button for a streaming assistant message', () => {
+    renderMessages(
+      [
+        {
+          id: 'assistant-pending',
+          role: 'assistant',
+          content: 'This answer is still streaming...',
+        },
+      ],
+      vi.fn(),
+      true,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
+  });
+
+  it('does not show a copy button for user messages', () => {
+    renderMessages([userMessage('What is React?')]);
+
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
   });
 
   it('renders assistant Markdown headings and bold text', () => {
@@ -115,9 +193,9 @@ describe('MessageList Markdown rendering', () => {
     expect(writeText).toHaveBeenCalledWith('const answer = 42;\n');
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
-
   it('provides a separate copy button for each code block', async () => {
     const user = userEvent.setup();
+
     const writeText = vi.fn().mockResolvedValue(undefined);
 
     Object.defineProperty(navigator, 'clipboard', {
