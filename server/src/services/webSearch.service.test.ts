@@ -78,15 +78,36 @@ describe('searchWeb', () => {
 
   it('reports quota errors without exposing the key', async () => {
     vi.stubEnv('TAVILY_API_KEY', 'secret-test-key');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('quota', { status: 429 })));
-
-    const outcome = await searchWeb('anything');
-
-    expect(outcome).toMatchObject({ status: 'unavailable', sources: [] });
-    if (outcome.status !== 'ok') {
-      expect(outcome.message).toContain('quota');
-      expect(outcome.message).not.toContain('secret-test-key');
+    for (const status of [432, 433]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('quota', { status })));
+      const outcome = await searchWeb('anything');
+      expect(outcome).toMatchObject({ status: 'unavailable', sources: [] });
+      if (outcome.status !== 'ok') {
+        expect(outcome.message).toContain('quota');
+        expect(outcome.message).not.toContain('secret-test-key');
+      }
     }
+  });
+
+  it('reports 429 as rate limiting, not quota', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('slow down', { status: 429 })));
+    const outcome = await searchWeb('anything');
+    if (outcome.status !== 'ok') {
+      expect(outcome.message).toContain('too many requests');
+      expect(outcome.message).not.toContain('quota');
+    }
+  });
+
+  it('shortens long queries to the provider limit', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ results: [] }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await searchWeb('x'.repeat(4_000));
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string).query).toHaveLength(1_500);
   });
 
   it('reports provider timeouts clearly', async () => {
@@ -127,5 +148,15 @@ describe('web search citations', () => {
   it('keeps only links to returned source URLs', () => {
     const text = 'Fact [1](https://example.com/one). Invented [2](https://evil.example/x).';
     expect(validateCitations(text, sources)).toBe('Fact [1](https://example.com/one). Invented 2.');
+  });
+
+  it('keeps source URLs containing brackets', () => {
+    const wiki = [{
+      title: 'Python',
+      url: 'https://en.wikipedia.org/wiki/Python_(programming_language)',
+      snippet: 'Snippet',
+    }];
+    const text = 'Fact [1](https://en.wikipedia.org/wiki/Python_(programming_language)).';
+    expect(validateCitations(text, wiki)).toBe(text);
   });
 });

@@ -222,6 +222,10 @@ export class ChatController {
     activeGenerationChats.add(chatId);
 
     const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on('close', onClose);
     let titleTask: Promise<string | undefined> | undefined;
 
     try {
@@ -238,6 +242,13 @@ export class ChatController {
       const sources: WebSource[] = searchOutcome?.sources ?? [];
       const searchNotice =
         searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
+
+      // If the client left during the search, do not call the model.
+      if (res.destroyed) abortController.abort();
+      if (abortController.signal.aborted) {
+        res.off('close', onClose);
+        return;
+      }
 
       const history = recentMessages.map((message) => {
         if (message._id.toString() !== userMessage._id.toString()) {
@@ -267,11 +278,6 @@ export class ChatController {
       });
       res.flushHeaders();
 
-      const onClose = () => {
-        if (!res.writableEnded) abortController.abort();
-      };
-
-      res.on('close', onClose);
       const stopPing = startSsePing(res);
 
       writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
@@ -294,7 +300,7 @@ export class ChatController {
 
             // Generate the title only after the first successful assistant reply.
             if (chat.title === DEFAULT_CHAT_TITLE) {
-              titleTask = this.nameConversation(chatId, finalText);
+              titleTask = this.nameConversation(chatId, citedText);
             }
 
             writeSseEvent(res, {
@@ -374,11 +380,39 @@ export class ChatController {
       const [userMessage, assistantMessage] = latestPair;
       const agent = this.getAgent(chat.disabledTools, chat.style);
 
+      const onClose = () => {
+        if (!res.writableEnded) abortController.abort();
+      };
+      res.on('close', onClose);
+
+      // A web answer stays a web answer: search once more so sources do not
+      // silently disappear. Failure keeps chat going with a clear notice.
+      const hadSources = Boolean(assistantMessage.sources?.length);
+      const searchOutcome = hadSources ? await searchWeb(userMessage.content) : undefined;
+      const sources: WebSource[] = searchOutcome?.sources ?? [];
+      const searchNotice =
+        searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
+
+      if (res.destroyed) abortController.abort();
+      if (abortController.signal.aborted) {
+        res.off('close', onClose);
+        return;
+      }
+
       // Keep the latest user prompt in history, but exclude its old assistant answer.
-      const history = recentMessages.slice(0, -1).map((message) => ({
-        role: message.role,
-        content: message.content,
-      }));
+      const history = recentMessages.slice(0, -1).map((message) => {
+        if (message._id.toString() !== userMessage._id.toString()) {
+          return { role: message.role, content: message.content };
+        }
+        const parts = [message.content];
+        if (sources.length > 0) parts.push(webSearchContext(sources));
+        if (searchNotice) {
+          parts.push(
+            `[Web search was requested but unavailable: ${searchNotice} Answer normally and do not claim the answer was checked against the web.]`,
+          );
+        }
+        return { role: message.role, content: parts.join('\n\n') };
+      });
 
       res.status(200).set({
         'Content-Type': 'text/event-stream',
@@ -388,16 +422,14 @@ export class ChatController {
       });
       res.flushHeaders();
 
-      const onClose = () => {
-        if (!res.writableEnded) abortController.abort();
-      };
-
-      res.on('close', onClose);
       const stopPing = startSsePing(res);
+      if (sources.length > 0) writeSseEvent(res, { type: 'sources', sources });
 
       try {
         for await (const event of streamAgentReply(agent, history, abortController.signal)) {
           if (event.type === 'done') {
+            const citedText = sources.length > 0 ? validateCitations(event.text, sources) : event.text;
+            const finalText = searchNotice ? `${searchNotice}\n\n${citedText}` : citedText;
             // Verify that the conversation still has the pair we originally read.
             const currentPair = await this.messages.findRecentForChat(conversationId, 2);
 
@@ -417,9 +449,10 @@ export class ChatController {
               messageId: assistantMessage._id.toString(),
               chatId: conversationId,
               userId,
-              content: event.text,
+              content: finalText,
               toolsUsed: event.toolsUsed,
               usage: event.usage,
+              ...(sources.length > 0 ? { sources } : {}),
             });
 
             if (!updatedMessage) {
@@ -439,13 +472,15 @@ export class ChatController {
             writeSseEvent(res, {
               type: 'done',
               messageId: updatedMessage._id.toString(),
-              text: event.text,
+              text: finalText,
               toolsUsed: event.toolsUsed,
               ...(updatedMessage.usage ? { usage: updatedMessage.usage } : {}),
+              ...(sources.length > 0 ? { sources } : {}),
             });
             break;
           }
 
+          if (hadSources && event.type === 'token') continue;
           writeSseEvent(res, event);
         }
       } catch (error) {

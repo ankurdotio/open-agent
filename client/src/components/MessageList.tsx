@@ -151,6 +151,12 @@ function AssistantMessage({
     components={{
       pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
       img: () => null,
+      a: ({ href, children }) =>
+        message.sources?.length && !message.sources.some((source) => source.url === href) ? (
+          <>{children}</>
+        ) : (
+          <a href={href} target="_blank" rel="noreferrer">{children}</a>
+        ),
         }}
        >
       {message.content}
@@ -169,7 +175,7 @@ function AssistantMessage({
                   className="font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
                   [{index + 1}] {source.title}
                 </a>
-                {source.snippet && <span className="block text-muted">{source.snippet}</span>}
+                {source.snippet && <span className="line-clamp-2 block text-muted">{source.snippet}</span>}
               </li>
             ))}
           </ol>

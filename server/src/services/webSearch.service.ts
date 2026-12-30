@@ -4,6 +4,7 @@ const TAVILY_SEARCH_URL = 'https://api.tavily.com/search';
 const MAX_RESULTS = 5;
 const MAX_TITLE_LENGTH = 200;
 const MAX_SNIPPET_LENGTH = 500;
+const MAX_QUERY_LENGTH = 1_500;
 
 export type WebSearchOutcome =
   | { status: 'ok'; sources: WebSource[] }
@@ -80,7 +81,7 @@ export async function searchWeb(query: string): Promise<WebSearchOutcome> {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        query,
+        query: query.slice(0, MAX_QUERY_LENGTH),
         search_depth: 'basic',
         auto_parameters: false,
         max_results: MAX_RESULTS,
@@ -101,9 +102,11 @@ export async function searchWeb(query: string): Promise<WebSearchOutcome> {
 
   if (!response.ok) {
     const message =
-      response.status === 429
+      response.status === 432 || response.status === 433
         ? 'Web search quota is used up, so this answer was not checked against the web.'
-        : 'Web search is unavailable right now, so this answer was not checked against the web.';
+        : response.status === 429
+          ? 'Web search is receiving too many requests right now, so this answer was not checked against the web.'
+          : 'Web search is unavailable right now, so this answer was not checked against the web.';
     return { status: 'unavailable', sources: [], message };
   }
 
@@ -156,7 +159,7 @@ export function webSearchContext(sources: WebSource[]): string {
  */
 export function validateCitations(text: string, sources: WebSource[]): string {
   const allowed = new Set(sources.map((source) => source.url));
-  return text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, label: string, url: string) =>
+  return text.replace(/\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/g, (match, label: string, url: string) =>
     allowed.has(url) ? match : label,
   );
 }

@@ -273,5 +273,19 @@ describe('MessageList web search sources', () => {
     expect(link).toHaveAttribute('target', '_blank');
     expect(screen.getByText('Useful snippet')).toBeInTheDocument();
   });
+
+  it('does not render non-source links as clickable on web answers', () => {
+    renderMessages([
+      {
+        ...assistantMessage(
+          'Real [1](https://example.com/one). Auto <https://evil.example/a> ' +
+            'Titled [2](https://evil.example/a "Title") Ref [3][s].\n\n[s]: https://evil.example/a',
+        ),
+        sources: [{ title: 'Example source', url: 'https://example.com/one', snippet: 'Useful snippet' }],
+      },
+    ]);
+    const links = screen.getAllByRole('link');
+    expect(links.every((link) => link.getAttribute('href') === 'https://example.com/one')).toBe(true);
+  });
 });
 

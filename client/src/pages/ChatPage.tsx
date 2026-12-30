@@ -23,6 +23,7 @@ import { AppHeader } from '../components/AppHeader.tsx';
 import { ChatSidebar } from '../components/ChatSidebar.tsx';
 import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
+import { Icon } from '../components/Icon.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
@@ -160,6 +161,7 @@ export function ChatPage() {
     abortVoice();
     setError('');
     setAttachment(undefined);
+    setWebSearch(false);
 
     if (!chatId) {
       resetAutoScroll();
@@ -229,6 +231,7 @@ export function ChatPage() {
     setDrafts((current) => ({ ...current, new: '' }));
     setError('');
     setAttachment(undefined);
+    setWebSearch(false);
     setAttachmentResetKey((current) => current + 1);
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
@@ -432,6 +435,12 @@ export function ChatPage() {
             const existing = current.filter((tool) => tool.name !== event.name);
             return [...existing, { name: event.name, status: event.status }];
           });
+        } else if (event.type === 'sources') {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === temporaryId ? { ...message, sources: event.sources } : message,
+            ),
+          );
         } else if (event.type === 'done') {
           completed = true;
 
@@ -700,6 +709,15 @@ export function ChatPage() {
               onLoad={loadChatTools}
               onChange={changeChatTools}
             />
+            <button type="button" aria-label="Web search" aria-pressed={webSearch}
+              disabled={busy || voice.status !== 'idle'}
+              onClick={() => setWebSearch((current) => !current)}
+              className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
+                webSearch ? 'bg-accent-soft font-medium text-accent' : 'bg-field text-muted hover:bg-hover hover:text-text'
+              }`}>
+              <Icon name="search" className="size-[18px]" />
+              <span>Web search</span>
+            </button>
             <ResponseStylePicker
               style={style}
               disabled={busy || chatIsMissing}
@@ -714,8 +732,6 @@ export function ChatPage() {
             attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
             inputRef={input}
             voice={voice}
-            webSearch={webSearch}
-            onWebSearchChange={setWebSearch}
             onChange={setPrompt}
             onAttachmentChange={setAttachment}
             onSubmit={submit}

@@ -1065,6 +1065,22 @@ describe('chat workspace', () => {
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
+  it('sends web search for one message and then turns it off', async () => {
+    const { sent } = stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+      + 'event: done\ndata: {"messageId":"reply-1","text":"Done.","toolsUsed":[]}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await user.click(screen.getByRole('button', { name: 'Web search' }));
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Latest news{Enter}');
+
+    expect(await screen.findByText('Done.')).toBeInTheDocument();
+    expect(sent).toEqual([{ content: 'Latest news', webSearch: true }]);
+    expect(screen.getByRole('button', { name: 'Web search' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('attaches a valid text file and sends it with the message', async () => {
     const { sent } = stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
