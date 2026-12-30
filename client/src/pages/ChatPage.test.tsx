@@ -2942,7 +2942,7 @@ describe('chat workspace', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(screen.getByText('Partial answer')).toBeInTheDocument();
       expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: 'Copy message' })).toHaveLength(2);
+      expect(screen.getAllByRole('button', { name: 'Copy message' })).toHaveLength(3);
       expect(screen.queryByRole('button', { name: 'Branch from this message' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
