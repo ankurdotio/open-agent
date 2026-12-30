@@ -116,6 +116,141 @@ describe('chat workspace', () => {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
+  describe('quick switcher', () => {
+    beforeEach(() => {
+      // jsdom does not implement native modal dialogs.
+      HTMLDialogElement.prototype.showModal = function () {
+        this.open = true;
+      };
+      HTMLDialogElement.prototype.close = function () {
+        this.open = false;
+      };
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+    });
+
+    it.each(['ctrlKey', 'metaKey'])('opens with %s+K and returns focus to the composer', async (key) => {
+      renderChat('/chats');
+      await screen.findByRole('link', { name: 'Trip to Kyoto' });
+      const composer = screen.getByRole('textbox', { name: 'Message' });
+      composer.focus();
+      expect(fireEvent.keyDown(composer, { key: 'k', [key]: true })).toBe(false);
+      expect(screen.getByRole('combobox', { name: 'Search chat titles' })).toHaveFocus();
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(composer).toHaveFocus();
+    });
+
+    it.each(['ctrlKey', 'metaKey'])('keeps message search active on %s+K', async (key) => {
+      const user = userEvent.setup();
+      renderChat('/chats');
+      const opener = screen.getByRole('button', { name: 'Search messages' });
+      await user.click(opener);
+      const search = screen.getByRole('searchbox', { name: 'Search messages' });
+      await user.keyboard('k');
+      expect(fireEvent.keyDown(search, { key: 'k', [key]: true })).toBe(false);
+      expect(screen.getByRole('dialog')).toHaveAccessibleName('Search messages');
+      expect(search).toHaveValue('k');
+      expect(search).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Esc' })).toHaveFocus();
+      await user.tab();
+      expect(search).toHaveFocus();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(opener).toHaveFocus();
+
+      fireEvent.keyDown(opener, { key: 'k', [key]: true });
+      expect(screen.getByRole('dialog')).toHaveAccessibleName('Quick switcher');
+      await user.keyboard('{Escape}');
+      expect(opener).toHaveFocus();
+    });
+
+    it('keeps the switcher active until dismissed, then allows message search', async () => {
+      const user = userEvent.setup();
+      renderChat('/chats');
+      const opener = screen.getByRole('button', { name: 'Quick switcher' });
+      const search = screen.getByRole('button', { name: 'Search messages' });
+      await user.click(opener);
+      // jsdom does not make the controls behind a modal inert.
+      fireEvent.click(search);
+      expect(screen.getByRole('dialog')).toHaveAccessibleName('Quick switcher');
+      expect(screen.getByRole('combobox', { name: 'Search chat titles' })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      expect(opener).toHaveFocus();
+      await user.click(search);
+      expect(screen.getByRole('dialog')).toHaveAccessibleName('Search messages');
+      await user.keyboard('{Escape}');
+      expect(search).toHaveFocus();
+    });
+
+    it('shows the eight most recently active chats regardless of sidebar pin order', async () => {
+      const user = userEvent.setup();
+      const recent = Array.from({ length: 8 }, (_, i) => ({
+        id: String(i),
+        title: `Conversation ${i}`,
+        updatedAt: new Date(2026, 0, 9 - i).toISOString(),
+      }));
+      const conversations = [
+        { id: 'old', title: 'Old favorite', updatedAt: '2025-12-01', pinnedAt: '2026-01-12' },
+        { ...recent[7], pinnedAt: '2026-01-11' },
+        ...recent.slice(0, 7),
+      ];
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json({ success: true, data: { conversations } }));
+
+      renderChat('/chats');
+      await screen.findByRole('button', { name: 'Unpin Old favorite' });
+      await user.click(screen.getByRole('button', { name: 'Quick switcher' }));
+      const list = within(screen.getByRole('listbox'));
+      const options = list.getAllByRole('option');
+      expect(options).toHaveLength(9);
+      recent.forEach(({ title }, index) => expect(options[index]).toHaveAccessibleName(title));
+      expect(options[8]).toHaveAccessibleName('New chat');
+
+      await user.keyboard('favorite');
+      expect(list.getByRole('option')).toHaveAccessibleName('Old favorite');
+      await user.keyboard('{Escape}');
+    });
+
+    it('navigates recent chats and opens the selected chat with Enter', async () => {
+      const user = userEvent.setup();
+      renderChat('/chats');
+      await screen.findByRole('link', { name: 'Trip to Kyoto' });
+      await user.click(screen.getByRole('button', { name: 'Quick switcher' }));
+      const input = screen.getByRole('combobox', { name: 'Search chat titles' });
+      expect(input).toHaveAttribute('aria-controls', screen.getByRole('listbox').id);
+      await user.keyboard('{ArrowDown}');
+      const second = screen.getByRole('option', { name: 'Team time zones', selected: true });
+      expect(input).toHaveAttribute('aria-activedescendant', second.id);
+      await user.keyboard('{ArrowUp}{Enter}');
+      expect(await screen.findByText('Kyoto is mild this weekend.')).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('ignores message text and Enter with no results, then offers New chat when cleared', async () => {
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.click(screen.getByRole('button', { name: 'Quick switcher' }));
+      const dialog = within(screen.getByRole('dialog', { name: 'Quick switcher' }));
+      const input = dialog.getByRole('combobox');
+      await user.keyboard('weekend{Enter}');
+      expect(screen.getByText('No matching chats')).toBeVisible();
+      expect(input).not.toHaveAttribute('aria-activedescendant');
+      await user.clear(input);
+      await user.keyboard('zones');
+      expect(dialog.getAllByRole('option')).toHaveLength(1);
+      expect(dialog.getByRole('option', { selected: true })).toHaveTextContent('Team time zones');
+      await user.clear(input);
+      await user.click(screen.getByRole('option', { name: 'New chat' }));
+      expect(screen.queryByText('Kyoto is mild this weekend.')).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
   it('starts with the sidebar expanded when no preference is saved', async () => {
     renderChat('/chats');
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
@@ -1976,6 +2111,212 @@ describe('chat workspace', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
+  it('copies a user message', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: { conversations: chats }
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'Hi.'
+              }
+            ]
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup()
+    renderChat('/chats/chat-1');
+    await screen.findByText("Hi.");
+    await user.click(screen.getByRole('button', {name:'Copy message'}));
+    await expect(navigator.clipboard.readText()).resolves.toBe('Hi.');
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  })
+
+  it('copies whole conversation', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: { conversations: chats }
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'Hi.'
+              },
+              {
+                id: 'assistant-1',
+                role: 'assistant',
+                content: "Hello!, what's up?"
+              }
+            ]
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup()
+    renderChat('/chats/chat-1');
+    await screen.findByText("Hi.");
+    await screen.findByText("Hello!, what's up?");
+    await user.click(screen.getByRole('button', {name:'Copy conversation'}));
+    await expect(navigator.clipboard.readText()).resolves.toBe("user: Hi.\n\nassistant: Hello!, what's up?");
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  })
+
+  it('copies conversation after switching chats', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({
+          success: true,
+          data: { conversations: chats }
+        });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'Hi.'
+              },
+              {
+                id: 'assistant-1',
+                role: 'assistant',
+                content: "Hello!, what's up?"
+              }
+            ]
+          }
+        });
+      }
+
+      if (url === '/api/conversation/chat-2/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              {
+                id: 'user-1',
+                role: 'user',
+                content: 'who deserve cricket world cup?'
+              },
+              {
+                id: 'assistant-1',
+                role: 'assistant',
+                content: "Rohit Sharma."
+              }
+            ]
+          }
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup()
+    renderChat('/chats/chat-1');
+    await screen.findByText('Hi.');
+    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+    await screen.findByText("who deserve cricket world cup?");
+    await screen.findByText("Rohit Sharma.");
+    await user.click(screen.getByRole('button', {name:'Copy conversation'}));
+    await expect(navigator.clipboard.readText()).resolves.toBe("user: who deserve cricket world cup?\n\nassistant: Rohit Sharma.");
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  })
+
+ it('disables copy conversation when there are no messages', async () => {
+    renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeDisabled();
+  });
+
+  it('disables copy conversation while chat messages are loading', async () => {
+    let resolveMessages!: (response: Response) => void;
+
+    const messagesResponse = new Promise<Response>((resolve) => {
+      resolveMessages = resolve;
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+
+      if (url === '/api/conversation/chat-1/messages') {
+        return messagesResponse;
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    renderChat('/chats/chat-1');
+
+    expect(await screen.findByRole('button', { name: 'Copy conversation' })).toBeDisabled();
+
+    // Resolve the request to avoid leaving pending work behind.
+    await act(async () => {
+      resolveMessages(Response.json({
+        success: true,
+        data: { messages: [] },
+      }));
+    });
+  });
+
+  it('disables copy conversation while the assistant is streaming', async () => {
+    const controlled = stubControlledConversation();
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+
+    await screen.findByText('Kyoto is mild this weekend.');
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Message' }),
+      'Tell me more{Enter}',
+    );
+
+    expect(await screen.findByText('Thinking…')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeDisabled();
+
+    // Finish the stream so the test cleans up properly.
+    await act(async () => {
+      controlled.push(
+        'event: done\ndata: {"messageId":"reply-1","text":"Here is more information.","toolsUsed":[]}\n\n',
+      );
+      controlled.close();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeEnabled();
+    });
+  });
+
   it('shows exact and estimated token usage for loaded messages', async () => {
     vi.stubGlobal(
       'fetch',
@@ -2200,6 +2541,96 @@ describe('chat workspace', () => {
 
     await act(async () => {
       controlled.push('event: done\ndata: {"messageId":"reply-1","text":"First second.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
+
+  it('shows the jump-to-latest button when scrolling up and hides it near the bottom', async () => {
+    stubControlledConversation();
+    renderChat('/chats/chat-1');
+
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    setScrollMetrics(scrollContainer, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+      scrollTop: 500,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    setScrollMetrics(scrollContainer, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+      scrollTop: 400,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
+
+    setScrollMetrics(scrollContainer, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+      scrollTop: 480,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+  });
+
+  it('smoothly jumps to the latest message and resumes auto-scrolling', async () => {
+    const controlled = stubControlledConversation();
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+
+    const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+    const scrollContainer = firstMessage.closest('section')!;
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+
+    setScrollMetrics(scrollContainer, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+      scrollTop: 500,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    setScrollMetrics(scrollContainer, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+      scrollTop: 100,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    scrollIntoView.mockClear();
+
+    await user.click(screen.getByRole('button', { name: 'Jump to latest' }));
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' });
+    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
+
+    setScrollMetrics(scrollContainer, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+      scrollTop: 500,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
+
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Latest reply."}\n\n');
+    });
+
+    expect(await screen.findByText('Latest reply.')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-1","text":"Latest reply.","toolsUsed":[]}\n\n');
       controlled.close();
     });
   });
@@ -2692,7 +3123,7 @@ describe('chat workspace', () => {
       await act(async () => {
         stream.push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
       });
-      expect(await screen.findByText(/calculator/i)).toBeInTheDocument();
+      expect(await screen.findAllByText(/calculator/i)).toHaveLength(2);
 
       await user.click(screen.getByRole('button', { name: 'Stop generating' }));
 
@@ -2752,7 +3183,7 @@ describe('chat workspace', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(screen.getByText('Partial answer')).toBeInTheDocument();
       expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
-      expect(screen.getAllByRole('button', { name: 'Copy message' })).toHaveLength(2);
+      expect(screen.getAllByRole('button', { name: 'Copy message' })).toHaveLength(3);
       expect(screen.queryByRole('button', { name: 'Branch from this message' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();

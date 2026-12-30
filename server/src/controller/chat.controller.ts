@@ -7,6 +7,17 @@ import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
 import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
+import {
+  checkpointOf,
+  fitHistoryToTokenBudget,
+  HISTORY_WINDOW,
+  MAX_CONCURRENT_SUMMARIES,
+  PROMPT_MESSAGE_LIMIT,
+  PROMPT_TOKEN_BUDGET,
+  refreshChatSummary,
+  withSummaryContext,
+} from '../agent/summaryAgent.js';
+import type { SummaryAgent } from '../agent/summaryAgent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
@@ -20,6 +31,7 @@ import type { WebSource } from '../models/message.model.js';
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle) => Agent;
 type TitleAgentGetter = () => TitleAgent;
+type SummaryAgentGetter = () => SummaryAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
 
@@ -35,12 +47,31 @@ function isOpen(res: Response): boolean {
 
 /** Handles owner-scoped conversations and their server-sent assistant replies. */
 export class ChatController {
+  private readonly getSummaryAgent?: SummaryAgentGetter;
+  private readonly chats: ChatDAO;
+  private readonly messages: MessageDAO;
+  private readonly maxConcurrentSummaries: number;
+
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    private readonly chats: ChatDAO = chatDAO,
-    private readonly messages: MessageDAO = messageDAO,
-  ) { }
+    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?]
+  ) {
+    // Controllers created with only the two DAOs do not schedule model work.
+    if (typeof deps[0] === 'function') {
+      this.getSummaryAgent = deps[0];
+      this.chats = (deps[1] as ChatDAO | undefined) ?? chatDAO;
+      this.messages = deps[2] ?? messageDAO;
+      this.maxConcurrentSummaries = deps[3] ?? MAX_CONCURRENT_SUMMARIES;
+    } else {
+      this.chats = deps[0];
+      this.messages = deps[1] as MessageDAO;
+      this.maxConcurrentSummaries = 0;
+    }
+  }
+
+  /** Global count of summary jobs currently running on this server instance. */
+  private activeSummaries = 0;
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -266,8 +297,18 @@ export class ChatController {
       // Update chat activity as soon as the user's message is saved.
       await this.chats.touch(chatId);
 
-      const recentMessages = await this.messages.findRecentForChat(chatId, 20);
-
+      // Load up to PROMPT_MESSAGE_LIMIT newest unsummarized messages and enforce PROMPT_TOKEN_BUDGET.
+      // If the backlog exceeds either bound, disclose the omitted count explicitly in the prompt.
+      const checkpoint = checkpointOf(chat);
+      const recentMessages = await this.messages.findRecentForChat(
+        chatId,
+        PROMPT_MESSAGE_LIMIT,
+        checkpoint,
+      );
+      const omittedByLimit =
+        recentMessages.length === PROMPT_MESSAGE_LIMIT
+          ? Math.max(0, (await this.messages.countAfter(chatId, checkpoint)) - recentMessages.length)
+          : 0;
       if (!isOpen(res)) return;
 
       // Send the conversation event before searching so stopping during the
@@ -300,7 +341,7 @@ export class ChatController {
         return;
       }
 
-      const history = recentMessages.map((message) => {
+      const enriched = recentMessages.map((message) => {
         if (message._id.toString() !== userMessage._id.toString()) {
           return { role: message.role, content: message.content };
         }
@@ -318,6 +359,15 @@ export class ChatController {
           );
         }
         return { role: message.role, content: parts.join('\n\n') };
+      });
+
+      const budgeted = fitHistoryToTokenBudget(
+        enriched,
+        recentMessages.length <= HISTORY_WINDOW ? Infinity : PROMPT_TOKEN_BUDGET,
+      );
+
+      const history = withSummaryContext(budgeted.messages, chat.summary, {
+        omittedCount: omittedByLimit + budgeted.omittedCount,
       });
 
       if (sources.length > 0) writeSseEvent(res, { type: 'sources', sources });
@@ -353,6 +403,7 @@ export class ChatController {
                 ...(event.usage ? { usage: event.usage } : {}),
               });
             }
+            this.startSummaryUpdate(chatId, userId);
             break;
           }
 
@@ -408,7 +459,7 @@ export class ChatController {
 
     try {
       // Read one snapshot while this request owns the generation guard.
-      const recentMessages = await this.messages.findRecentForChat(conversationId, 21);
+      const recentMessages = await this.messages.findRecentForChat(conversationId, HISTORY_WINDOW + 1, checkpointOf(chat));
       const latestPair = recentMessages.slice(-2);
 
       if (latestPair.length !== 2 || latestPair[0].role !== 'user' || latestPair[1].role !== 'assistant') {
@@ -442,7 +493,7 @@ export class ChatController {
       }
 
       // Keep the latest user prompt in history, but exclude its old assistant answer.
-      const history = recentMessages.slice(0, -1).map((message) => {
+      const history = withSummaryContext(recentMessages.slice(0, -1).map((message) => {
         if (message._id.toString() !== userMessage._id.toString()) {
           return { role: message.role, content: message.content };
         }
@@ -454,7 +505,7 @@ export class ChatController {
           );
         }
         return { role: message.role, content: parts.join('\n\n') };
-      });
+      }), chat.summary);
 
       res.status(200).set({
         'Content-Type': 'text/event-stream',
@@ -544,6 +595,32 @@ export class ChatController {
       activeGenerationChats.delete(conversationId);
     }
   };
+
+  /**
+   * Starts a summary update in the background after the reply is saved; the reply never waits for it.
+   * Global concurrency is bounded per process, and cross-instance deduplication uses a durable MongoDB lease.
+   */
+  private startSummaryUpdate(chatId: string, userId: string): void {
+    const getSummaryAgent = this.getSummaryAgent;
+    if (!getSummaryAgent || this.activeSummaries >= this.maxConcurrentSummaries) return;
+    this.activeSummaries += 1;
+    void (async () => {
+      try {
+        await refreshChatSummary({
+          chats: this.chats,
+          messages: this.messages,
+          agent: getSummaryAgent(),
+          chatId,
+          userId,
+        });
+      } catch {
+        // Building the agent can fail (for example without an API key); the previous summary stays.
+        console.error('Chat summary update failed; keeping the previous summary.');
+      } finally {
+        this.activeSummaries -= 1;
+      }
+    })();
+  }
 
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
