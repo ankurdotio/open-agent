@@ -4,6 +4,7 @@ type Handlers = {
 
     onNewChat: () => void;
     onFocusInput: () => void;
+    onOpenSwitcher: () => void;
     onOpenHelp: () => void;
 
 }
@@ -31,18 +32,15 @@ function isOtherField(target: EventTarget | null, messageBox: HTMLElement | null
 }
 
 export function useShortcuts(
-    { onNewChat, onFocusInput, onOpenHelp }: Handlers,
+    { onNewChat, onFocusInput, onOpenSwitcher, onOpenHelp }: Handlers,
     messageBox: { readonly current: HTMLElement | null },
     enabled = true,
   ) {
     useEffect(() => {
-      if (!enabled) return;
-
       function handleKeyDown(event: KeyboardEvent) {
         // Ignore unwanted keyboard events.
         if (
           event.defaultPrevented ||
-          event.repeat ||
           event.isComposing ||
           event.keyCode === 229 ||
           event.altKey
@@ -51,6 +49,14 @@ export function useShortcuts(
         }
 
         const isModifierPressed = event.ctrlKey || event.metaKey;
+        // Keep the browser from taking focus, even when a dialog already owns it.
+        if (isModifierPressed && !event.shiftKey && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          if (enabled && !event.repeat) onOpenSwitcher();
+          return;
+        }
+
+        if (!enabled || event.repeat) return;
         const isOtherInput = isOtherField(event.target, messageBox.current);
 
         // Shift + Escape: Focus the message input.
