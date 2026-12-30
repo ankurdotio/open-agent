@@ -2837,6 +2837,51 @@ describe('chat workspace', () => {
       expect(await screen.findByText('Complete second answer')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
+
+    it('keeps the running tool visible after a new chat navigates to its conversation and clears it on Stop', async () => {
+      let streamSignal: AbortSignal | undefined;
+      let stream!: ReturnType<typeof createAbortableStream>;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          streamSignal = init.signal ?? undefined;
+          stream = createAbortableStream(streamSignal);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-new') {
+          return Response.json({
+            success: true,
+            data: { conversation: { id: 'chat-new', title: 'New chat', updatedAt: new Date().toISOString() } },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats');
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Check something{Enter}');
+      await waitFor(() => expect(stream).toBeDefined());
+
+      await act(async () => {
+        stream.push('event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n');
+        stream.push('event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n');
+        stream.push('event: token\ndata: {"text":"Partial answer"}\n\n');
+      });
+
+      expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Using 1 tool' }));
+      expect(screen.getByRole('status', { name: 'Calculator running' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+      await waitFor(() => expect(streamSignal?.aborted).toBe(true));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Using 1 tool/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Partial answer')).toBeInTheDocument();
+      expect(input).toHaveFocus();
+    });
   });
 });
 

@@ -158,7 +158,9 @@ export function ChatPage() {
       setBusy(false);
     }
 
-    setActiveTools([]);
+    // The first message navigates from /chats to /chats/:id while the reply is still streaming.
+    const isStartedChatStream = chatId !== undefined && startedChatId.current === chatId;
+    if (!isStartedChatStream) setActiveTools([]);
     abortVoice();
     setError('');
     setAttachment(undefined);
@@ -167,7 +169,7 @@ export function ChatPage() {
       resetAutoScroll();
       setSettledChatId(undefined);
       setMessages([]);
-    } else if (startedChatId.current === chatId) {
+    } else if (isStartedChatStream) {
       // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
