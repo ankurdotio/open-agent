@@ -25,7 +25,6 @@ import { Icon } from '../components/Icon.tsx';
 import { IconButton } from '../components/IconButton.tsx';
 import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
-import { Icon } from '../components/Icon.tsx';
 import { MessageList } from '../components/MessageList.tsx';
 import { QuickSwitcher } from '../components/QuickSwitcher.tsx';
 import { SearchDialog } from '../components/SearchDialog.tsx';
