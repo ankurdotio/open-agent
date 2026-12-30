@@ -44,23 +44,20 @@ function isErrorDetail(value: unknown): value is { field?: string; message: stri
   );
 }
 
+type ErrorEnvelope = {
+  success: false;
+  message: string;
+  error: { code?: string; details: { field?: string; message: string }[] };
+};
+
 function isSuccessEnvelope<T>(
   payload: unknown,
 ): payload is { success: true; message: string; data: T } {
   return isRecord(payload) && payload.success === true && 'data' in payload;
 }
 
-async function parseJsonSafe(response: Response): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch (error) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
-  }
-}
-
-function toApiError(response: Response, payload: unknown): ApiError {
-  if (
+function isErrorEnvelope(payload: unknown): payload is ErrorEnvelope {
+  return (
     isRecord(payload) &&
     payload.success === false &&
     typeof payload.message === 'string' &&
@@ -68,14 +65,44 @@ function toApiError(response: Response, payload: unknown): ApiError {
     isRecord(payload.error) &&
     Array.isArray(payload.error.details) &&
     payload.error.details.every(isErrorDetail)
-  ) {
+  );
+}
+
+function fallbackErrorMessage(response: Response): string {
+  return response.statusText && response.statusText !== 'OK'
+    ? response.statusText
+    : 'Request failed';
+}
+
+async function parseJsonSafe<T>(
+  response: Response,
+): Promise<{ success: true; message: string; data: T } | ErrorEnvelope> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new ApiError(fallbackErrorMessage(response), response.status);
+    }
+    throw error;
+  }
+
+  if (isSuccessEnvelope<T>(payload)) {
+    return payload;
+  }
+
+  if (isErrorEnvelope(payload)) {
+    return payload;
+  }
+
+  throw new ApiError(fallbackErrorMessage(response), response.status);
+}
+
+function toApiError(response: Response, payload: unknown): ApiError {
+  if (isErrorEnvelope(payload)) {
     return new ApiError(payload.message, response.status, payload.error.details);
   }
-  const fallback =
-    response.statusText && response.statusText !== 'OK'
-      ? response.statusText
-      : 'Request failed';
-  return new ApiError(fallback, response.status);
+  return new ApiError(fallbackErrorMessage(response), response.status);
 }
 
 async function refreshAccessToken(): Promise<string | null> {
@@ -126,8 +153,8 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
-  const payload = await parseJsonSafe(response);
-  if (!response.ok || !isSuccessEnvelope<T>(payload)) {
+  const payload = await parseJsonSafe<T>(response);
+  if (!response.ok || !payload.success) {
     throw toApiError(response, payload);
   }
   return payload.data;

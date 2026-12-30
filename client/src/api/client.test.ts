@@ -239,6 +239,34 @@ describe('API client refresh handling', () => {
               headers: { 'Content-Type': 'application/json' },
             },
           ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: false,
+              message: 'Validation failed',
+              error: { code: 'VALIDATION_ERROR', details: [{ message: 123 }] },
+            }),
+            {
+              status: 422,
+              statusText: 'Unprocessable Entity',
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: false,
+              message: '   ',
+              error: { code: 'BAD_REQUEST', details: [] },
+            }),
+            {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
         ),
     );
 
@@ -246,6 +274,20 @@ describe('API client refresh handling', () => {
       name: 'ApiError',
       status: 502,
       message: 'Bad Gateway',
+      errors: [],
+    });
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      message: 'Bad Request',
+      errors: [],
+    });
+
+    await expect(request('/conversation')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 422,
+      message: 'Unprocessable Entity',
       errors: [],
     });
 
@@ -305,6 +347,19 @@ describe('API client refresh handling', () => {
               headers: { 'Content-Type': 'application/json' },
             },
           ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: false,
+              error: { code: 'BAD_REQUEST', details: [] },
+            }),
+            {
+              status: 400,
+              statusText: 'Bad Request',
+              headers: { 'Content-Type': 'application/json' },
+            },
+          ),
         ),
     );
 
@@ -341,6 +396,15 @@ describe('API client refresh handling', () => {
       name: 'ApiError',
       status: 500,
       message: 'Request failed',
+      errors: [],
+    });
+
+    await expect(
+      requestStream('/conversation', { method: 'POST', body: JSON.stringify({ content: 'hi' }) }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 400,
+      message: 'Bad Request',
       errors: [],
     });
   });
