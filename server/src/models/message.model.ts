@@ -23,6 +23,7 @@ interface MessageFields {
   updatedAt: Date;
   usage?: TokenUsage;
   sources?: WebSource[];
+  webSearch?: boolean;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -52,6 +53,7 @@ const messageSchema = new Schema<MessageFields>(
     toolsUsed: { type: [String], default: [] },
     usage: { type: tokenUsageSchema, required: false },
     sources: { type: [webSourceSchema], required: false },
+    webSearch: { type: Boolean, required: false },
   },
   {
     timestamps: true,

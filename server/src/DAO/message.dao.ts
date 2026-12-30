@@ -11,6 +11,7 @@ export class MessageDAO {
     toolsUsed?: string[];
     usage?: TokenUsage;
     sources?: WebSource[];
+    webSearch?: boolean;
   }) {
     return MessageModel.create(input);
   }

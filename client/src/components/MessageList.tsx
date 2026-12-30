@@ -175,7 +175,7 @@ function AssistantMessage({
                   className="font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
                   [{index + 1}] {source.title}
                 </a>
-                {source.snippet && <span className="line-clamp-2 block text-muted">{source.snippet}</span>}
+                {source.snippet && <span className="line-clamp-2 text-muted">{source.snippet}</span>}
               </li>
             ))}
           </ol>

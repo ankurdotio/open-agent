@@ -123,6 +123,7 @@ export class ChatController {
             toolsUsed: message.toolsUsed,
             ...(message.usage ? { usage: message.usage } : {}),
             ...(message.sources?.length ? { sources: message.sources } : {}),
+            ...(message.webSearch ? { webSearch: message.webSearch } : {}),
           });
         }
 
@@ -229,7 +230,13 @@ export class ChatController {
     let titleTask: Promise<string | undefined> | undefined;
 
     try {
-      const userMessage = await this.messages.create({ chatId, userId, role: 'user', content });
+      const userMessage = await this.messages.create({
+        chatId,
+        userId,
+        role: 'user',
+        content,
+        ...(webSearch ? { webSearch } : {}),
+      });
 
       // Update chat activity as soon as the user's message is saved.
       await this.chats.touch(chatId);
@@ -387,8 +394,8 @@ export class ChatController {
 
       // A web answer stays a web answer: search once more so sources do not
       // silently disappear. Failure keeps chat going with a clear notice.
-      const hadSources = Boolean(assistantMessage.sources?.length);
-      const searchOutcome = hadSources ? await searchWeb(userMessage.content) : undefined;
+      const shouldSearch = Boolean(userMessage.webSearch);
+      const searchOutcome = shouldSearch ? await searchWeb(userMessage.content) : undefined;
       const sources: WebSource[] = searchOutcome?.sources ?? [];
       const searchNotice =
         searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
@@ -480,7 +487,7 @@ export class ChatController {
             break;
           }
 
-          if (hadSources && event.type === 'token') continue;
+          if (shouldSearch && event.type === 'token') continue;
           writeSseEvent(res, event);
         }
       } catch (error) {

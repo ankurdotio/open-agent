@@ -1434,4 +1434,34 @@ describe('conversation API', () => {
     expect(messages[1].sources ?? []).toEqual([]);
     vi.unstubAllEnvs();
   });
+
+  it('searches again when an answer whose web search failed is regenerated', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const results = [{ title: 'Release notes', url: 'https://example.com/release', content: 'Version 2 is out.' }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('slow down', { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ results }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const app = scriptedApp(
+      [new AIMessage('Normal answer.'), new AIMessage('Version 2 is out [1](https://example.com/release).')],
+      [new AIMessage('Release')],
+    );
+    const token = await register(app, 'web-search-regenerate@example.com');
+    const sent = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the latest release?', webSearch: true });
+    const chatId = conversationIdFrom(sent.text);
+    await request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`);
+    const answer = await MessageModel.findOne({ chatId, role: 'assistant' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(answer?.content).toBe('Version 2 is out [1](https://example.com/release).');
+    expect(answer?.sources).toHaveLength(1);
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
 });
