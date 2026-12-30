@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -6,15 +6,19 @@ import { StatusChip, ToolBadge } from './ToolBadge.tsx';
 import { AvailableTools } from './AvailableTools.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
-import type { ReactNode } from 'react';
+import { Skeleton } from './Skeleton.tsx';
+import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
 type Props = {
   messages: Message[];
+  loading?: boolean;
   busy: boolean;
   activeTools: ActiveTool[];
   onSuggestion: (text: string) => void;
+  onBranch: (messageId: string) => void;
+  onRegenerate: (messageId: string) => void;
 };
 
 const suggestions = [
@@ -24,23 +28,43 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
+function MessageTime({ value }: { value?: string }) {
+  if (!value || Number.isNaN(Date.parse(value))) return null;
+  return (
+    <time dateTime={value} className="mt-1 block text-xs text-muted">
+      {new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}
+    </time>
+  );
+}
+
+function isPersistedMessageId(id: string) {
+  return /^[a-f\d]{24}$/i.test(id);
+}
+
 export function MessageList({
   messages,
+  loading = false,
   busy,
   activeTools,
   onSuggestion,
+  onBranch,
+  onRegenerate,
 }: Props) {
+  if (loading) {
+    return (
+      <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10">
+        <Skeleton className="ml-auto h-14 w-1/2 rounded-card" />
+        <Skeleton className="h-24 w-full rounded-card" />
+        <Skeleton className="ml-auto h-14 w-2/5 rounded-card" />
+        <Skeleton className="h-32 w-5/6 rounded-card" />
+      </div>
+    );
+  }
   if (messages.length === 0) {
     return (
       <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
-        <h1 className="font-display text-4xl leading-tight sm:text-5xl">
-          What would you like to explore?
-        </h1>
-
-        <p className="mt-4 text-muted">
-          Ask a question, work through an idea, or get help with a task.
-        </p>
-
+        <h1 className="font-display text-4xl leading-tight sm:text-5xl">What would you like to explore?</h1>
+        <p className="mt-4 text-muted">Ask a question, work through an idea, or get help with a task.</p>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
           {suggestions.map((text) => (
             <button
@@ -53,35 +77,36 @@ export function MessageList({
             </button>
           ))}
         </div>
-
         <AvailableTools />
       </div>
     );
   }
-
   return (
     <div className="mx-auto max-w-3xl space-y-10">
-      {messages.map((message) =>
-        message.role === 'user' ? (
-          <article
-            key={message.id}
-            className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap rounded-card bg-accent px-5 py-2 leading-7 text-accent-text"
-          >
-            {message.content}
+      {messages.map((message, index) => {
+        const canRegenerate =
+          !busy &&
+          message.role === 'assistant' &&
+          !message.stopped &&
+          index === messages.length - 1 &&
+          messages[index - 1]?.role === 'user';
 
-            {message.createdAt &&
-              !Number.isNaN(Date.parse(message.createdAt)) && (
-                <time
-                  dateTime={message.createdAt}
-                  className="block text-right text-xs opacity-90"
-                >
-                  {new Date(message.createdAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: true,
-                  })}
-                </time>
-              )}
+        return message.role === 'user' ? (
+          <article key={message.id} className="ml-auto w-fit max-w-[85%]">
+            <div className="whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
+              {message.content}
+            </div>
+            <MessageTime value={message.createdAt} />
+
+            {!busy && !message.stopped && isPersistedMessageId(message.id) && (
+              <IconButton
+                label="Branch from this message"
+                onClick={() => onBranch(message.id)}
+                className="ml-auto mt-1 size-9"
+              >
+                <Icon name="git-branch" />
+              </IconButton>
+            )}
           </article>
         ) : (
           <AssistantMessage
@@ -89,9 +114,12 @@ export function MessageList({
             message={message}
             busy={busy}
             activeTools={activeTools}
+            canRegenerate={canRegenerate}
+            onRegenerate={() => onRegenerate(message.id)}
+            onBranch={onBranch}
           />
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }
@@ -100,26 +128,22 @@ function AssistantMessage({
   message,
   busy,
   activeTools,
+  canRegenerate,
+  onRegenerate,
+  onBranch,
 }: {
   message: Message;
   busy: boolean;
   activeTools: ActiveTool[];
+  canRegenerate: boolean;
+  onRegenerate: () => void;
+  onBranch: (messageId: string) => void;
 }) {
-  const pending = message.id === 'assistant-pending';
-
+  const pending = message.id === 'assistant-pending' || message.id === 'assistant-regenerating';
   const tools = pending
     ? activeTools
-    : (message.toolsUsed ?? []).map((name) => ({
-        name,
-        status: 'finished' as const,
-      }));
-
-  const thinking =
-    pending &&
-    busy &&
-    !message.content &&
-    !tools.some((tool) => tool.status === 'started');
-
+    : (message.toolsUsed ?? []).map((name) => ({ name, status: 'finished' as const }));
+  const thinking = pending && busy && !message.content && !tools.some((tool) => tool.status === 'started');
   return (
     <article>
       {(tools.length > 0 || thinking) && (
@@ -130,15 +154,12 @@ function AssistantMessage({
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
-
       {message.content && (
         <div className="markdown-content leading-8">
           <ReactMarkdown
             rehypePlugins={[rehypeHighlight]}
             components={{
-              pre: ({ children }: { children?: ReactNode }) => (
-                <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
-              ),
+              pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
               img: () => null,
             }}
           >
@@ -147,10 +168,19 @@ function AssistantMessage({
         </div>
       )}
 
+      <MessageTime value={message.createdAt} />
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
-
+          {!busy && !message.stopped && isPersistedMessageId(message.id) && (
+            <IconButton
+              label="Branch from this message"
+              onClick={() => onBranch(message.id)}
+              className="mt-2 size-9"
+            >
+              <Icon name="git-branch" />
+            </IconButton>
+          )}
           {message.usage && (
             <span className="text-xs text-muted">
               {message.usage.isEstimated ? '~' : ''}
@@ -158,76 +188,55 @@ function AssistantMessage({
               {message.usage.isEstimated ? ' (est.)' : ''}
             </span>
           )}
+          {canRegenerate && (
+            <IconButton label="Regenerate answer" onClick={onRegenerate} className="size-9">
+              <Icon name="refresh" className="size-[18px]" />
+            </IconButton>
+          )}
         </div>
       )}
-
-      {message.createdAt &&
-        !Number.isNaN(Date.parse(message.createdAt)) && (
-          <time
-            dateTime={message.createdAt}
-            className="mr-auto block text-xs text-muted"
-          >
-            {new Date(message.createdAt).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: true,
-            })}
-          </time>
-        )}
     </article>
   );
 }
 
 function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const resetTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => window.clearTimeout(resetTimer.current);
+  }, []);
 
   async function copy() {
+    window.clearTimeout(resetTimer.current);
+    setStatus('idle');
+
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      setStatus('copied');
+
+      resetTimer.current = window.setTimeout(() => {
+        setStatus('idle');
+      }, 2000);
     } catch {
-      // Clipboard access can be blocked by the browser.
+      setStatus('error');
     }
   }
-
   return (
-    <IconButton
-      label={copied ? 'Copied' : 'Copy message'}
-      onClick={() => void copy()}
-      className="-ml-2.5 mt-2 size-9"
-    >
-      <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
-    </IconButton>
-  );
-}
-
-function MarkdownCodeBlock({ children }: { children?: ReactNode }) {
-  const [copied, setCopied] = useState(false);
-  const codeRef = useRef<HTMLPreElement>(null);
-
-  async function copy() {
-    try {
-      const code = codeRef.current?.textContent ?? '';
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard access can be blocked by the browser.
-    }
-  }
-
-  return (
-    <div className="relative my-4">
+    <div className="mt-2 flex items-center gap-2">
       <IconButton
-        label={copied ? 'Copied' : 'Copy code'}
+        label={status === 'copied' ? 'Copied' : 'Copy message'}
         onClick={() => void copy()}
-        className="absolute right-2 top-2 size-8"
+        className="-ml-2.5 size-9"
       >
-        <Icon name={copied ? 'check' : 'copy'} />
+        <Icon name={status === 'copied' ? 'check' : 'copy'} className="size-4.5" />
       </IconButton>
 
-      <pre ref={codeRef}>{children}</pre>
+      {status === 'error' && (
+        <span role="alert" className="text-sm text-danger">
+          Could not copy. Please try again.
+        </span>
+      )}
     </div>
   );
 }
