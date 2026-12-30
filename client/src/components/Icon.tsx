@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 const paths = {
   'arrow-up': <path d="M12 19V5m-6 6 6-6 6 6" />,
+  'arrow-down': <path d="M12 5v14m-6-6 6 6 6-6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
   'chevron-down': <path d="m6 9 6 6 6-6" />,
