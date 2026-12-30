@@ -2676,7 +2676,7 @@ describe('chat workspace', () => {
       await act(async () => {
         stream.push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
       });
-      expect(await screen.findByText(/calculator/i)).toBeInTheDocument();
+      expect(await screen.findAllByText(/calculator/i)).toHaveLength(2);
 
       await user.click(screen.getByRole('button', { name: 'Stop generating' }));
 
