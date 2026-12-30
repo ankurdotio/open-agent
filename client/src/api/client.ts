@@ -18,6 +18,8 @@ export class ApiError extends Error {
   }
 }
 
+const REQUEST_TOO_LARGE_MESSAGE = 'The request is too large. Choose a smaller attachment or shorten your message.';
+
 let accessToken: string | null = null;
 let refreshRequest: Promise<string | null> | null = null;
 let onUnauthorized: () => void = () => undefined;
@@ -92,6 +94,7 @@ async function refreshAccessToken(): Promise<string | null> {
   }
   return refreshRequest;
 }
+const NO_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/logout'];
 
 export async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   if (path === '/auth/refresh') {
@@ -106,7 +109,7 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
   const response = await fetch(`/api${path}`, { ...init, headers, credentials: 'include' });
-  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+  if (response.status === 401 && retry && !NO_REFRESH_PATHS.includes(path)) {
     let token: string | null;
     try {
       token = await refreshAccessToken();
@@ -119,7 +122,7 @@ export async function request<T>(path: string, init: RequestInit = {}, retry = t
     accessToken = null;
     onUnauthorized();
   }
-  if (response.status === 401 && !retry && !path.startsWith('/auth/')) {
+  if (response.status === 401 && !retry && !NO_REFRESH_PATHS.includes(path)) {
     accessToken = null;
     onUnauthorized();
   }
@@ -152,6 +155,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
       accessToken = null;
       onUnauthorized();
     }
+    if (retried.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
     if (!retried.ok) {
       throw toApiError(retried, await parseJsonSafe(retried));
     }
@@ -161,6 +165,7 @@ export async function requestStream(path: string, init: RequestInit): Promise<Re
     accessToken = null;
     onUnauthorized();
   }
+  if (response.status === 413) throw new ApiError(REQUEST_TOO_LARGE_MESSAGE, 413);
   if (!response.ok) {
     throw toApiError(response, await parseJsonSafe(response));
   }
