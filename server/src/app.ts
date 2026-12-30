@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { buildAgent } from './agent/agent.js';
 import { buildFollowUpAgent } from './agent/followUpAgent.js';
 import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from './agent/responseStyles.js';
+import { buildSummaryAgent } from './agent/summaryAgent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
@@ -36,6 +37,7 @@ function lazy<T>(create: () => T): () => T {
 export function createApp(deps: {
   buildAgent?: typeof buildAgent;
   buildTitleAgent?: typeof buildTitleAgent;
+  buildSummaryAgent?: typeof buildSummaryAgent;
   buildFollowUpAgent?: typeof buildFollowUpAgent;
   authController?: AuthController;
   rateLimitStore?: RateLimitStore;
@@ -53,6 +55,7 @@ export function createApp(deps: {
       ? buildReplyAgent(undefined, disabledTools, style)
       : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
+  const getSummaryAgent = lazy(() => (deps.buildSummaryAgent ?? buildSummaryAgent)());
   const getFollowUpAgent = lazy(() => (deps.buildFollowUpAgent ?? buildFollowUpAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
@@ -75,7 +78,7 @@ export function createApp(deps: {
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
-  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getFollowUpAgent)));
+  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getSummaryAgent, undefined, undefined, undefined, getFollowUpAgent)));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
