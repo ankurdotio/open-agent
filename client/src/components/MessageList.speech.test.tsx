@@ -11,7 +11,7 @@ const messages: Message[] = [
 ];
 
 function list(chatId = 'chat-1') {
-  return <MessageList chatId={chatId} messages={messages} busy={false} activeTools={[]} onSuggestion={vi.fn()} />;
+  return <MessageList onBranch={vi.fn()} onRegenerate={vi.fn()} chatId={chatId} messages={messages} busy={false} activeTools={[]} onSuggestion={vi.fn()} />;
 }
 
 const readButtons = () => screen.queryAllByRole('button', { name: 'Read aloud' });
@@ -99,7 +99,7 @@ describe('MessageList read aloud', () => {
 
     it('shows no button on user or streaming messages', () => {
     render(
-      <MessageList busy activeTools={[]} onSuggestion={vi.fn()}
+      <MessageList onBranch={vi.fn()} onRegenerate={vi.fn()} busy activeTools={[]} onSuggestion={vi.fn()}
         messages={[
           { id: 'user-1', role: 'user', content: 'Hi' },
           { id: 'assistant-pending', role: 'assistant', content: 'Typing' },
@@ -113,7 +113,7 @@ describe('MessageList read aloud', () => {
     const { rerender } = await readFirst();
     synthesis.cancel.mockClear();
 
-    rerender(<MessageList chatId="chat-1" messages={messages} busy activeTools={[]} onSuggestion={vi.fn()} />);
+    rerender(<MessageList onBranch={vi.fn()} onRegenerate={vi.fn()} chatId="chat-1" messages={messages} busy activeTools={[]} onSuggestion={vi.fn()} />);
 
     expect(synthesis.cancel).toHaveBeenCalledTimes(1);
     expect(stopButtons()).toHaveLength(0);
