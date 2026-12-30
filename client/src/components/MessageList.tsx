@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import type { Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -78,6 +78,7 @@ export function MessageList({
         const canRegenerate =
           !busy &&
           message.role === 'assistant' &&
+          !message.stopped &&
           index === messages.length - 1 &&
           messages[index - 1]?.role === 'user';
 
@@ -90,7 +91,7 @@ export function MessageList({
             <div className="mt-1 flex justify-end">
               <CopyButton text={message.content} />
 
-              {!busy && isPersistedMessageId(message.id) && (
+              {!busy && !message.stopped && isPersistedMessageId(message.id) && (
                 <IconButton
                   label="Branch from this message"
                   onClick={() => onBranch(message.id)}
@@ -147,24 +148,24 @@ function AssistantMessage({
           {thinking && <StatusChip active>Thinking…</StatusChip>}
         </div>
       )}
-      {message.content && (        
+      {message.content && (
         <div className="markdown-content leading-8">
-      <ReactMarkdown
-    rehypePlugins={[rehypeHighlight]}
-    components={{
-      pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
-      img: () => null,
-        }}
-       >
-      {message.content}
-       </ReactMarkdown>
+          <ReactMarkdown
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+              img: () => null,
+            }}
+          >
+            {message.content}
+          </ReactMarkdown>
         </div>
       )}
 
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <CopyButton text={message.content} />
-          {!busy && isPersistedMessageId(message.id) && (
+          {!busy && !message.stopped && isPersistedMessageId(message.id) && (
             <IconButton
               label="Branch from this message"
               onClick={() => onBranch(message.id)}
@@ -198,30 +199,47 @@ export function CopyButton({
   showLabel = false,
   className = '-ml-2.5 mt-2 size-9',
 }: {
-  text: string;
+  text: string | (() => string);
   disabled?: boolean
   label?: string;
   showLabel?: boolean;
   className?: string;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const resetTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    return () => window.clearTimeout(resetTimer.current);
+  }, []);
+
   async function copy() {
+    window.clearTimeout(resetTimer.current);
+    setStatus('idle');
+
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(typeof text === 'function' ? text() : text);
+      setStatus('copied');
 
-         } catch {
-          // Clipboard access can fail if browser permission is denied.
-}
+      resetTimer.current = window.setTimeout(() => {
+        setStatus('idle');
+      }, 2000);
+    } catch {
+      setStatus('error');
     }
-
+  }
   return (
-    <IconButton label={copied ? 'Copied' : label} onClick={() => void copy()} disabled={disabled} className={className}>
+    <div className="mt-2 flex items-center gap-2">
+    <IconButton label={status === 'copied' ? 'Copied' : label} onClick={() => void copy()} disabled={disabled} className={className}>
       <span className={showLabel ? 'flex items-center gap-2' : undefined}>
-        <Icon name={copied ? 'check' : 'copy'} className="size-[18px]" />
-        {showLabel && <span>{copied ? 'Copied' : label}</span>}
+        <Icon name={status === 'copied' ? 'check' : 'copy'} className="size-[18px]" />
+        {showLabel && <span>{status === 'copied' ? 'Copied' : label}</span>}
       </span>
     </IconButton>
+      {status === 'error' && (
+        <span role="alert" className="text-sm text-danger">
+          Could not copy. Please try again.
+        </span>
+      )}
+    </div>
   );
 }
