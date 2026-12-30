@@ -142,7 +142,6 @@ function guardSocket(req: ClientRequest, socket: Socket): void {
 }
 
 /** Sends one GET request with the node http or https module. The same guard is used on every call. */
-function requestPage(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
 function requestPage(url: URL, signal: AbortSignal, callerSignal?: AbortSignal): Promise<IncomingMessage> {
   const send = (url.protocol === 'https:' ? httpsRequest : httpRequest) as typeof httpRequest;
 
@@ -158,7 +157,6 @@ function requestPage(url: URL, signal: AbortSignal, callerSignal?: AbortSignal):
       },
       resolve,
     );
-    req.on('error', (error) => reject(signal.aborted ? new Error(TIMEOUT_MESSAGE) : error));
     req.on('error', (error) => {
       if (callerSignal?.aborted) reject(callerSignal.reason ?? error);
       else reject(signal.aborted ? new Error(TIMEOUT_MESSAGE) : error);
@@ -174,11 +172,6 @@ function discardBody(res: IncomingMessage): void {
 }
 
 /** Fetches a page and follows redirects by hand, so each destination is checked before it is requested. */
-async function fetchPage(startUrl: string, signal: AbortSignal): Promise<IncomingMessage> {
-  let current = parseSafeUrl(startUrl);
-
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const res = await requestPage(current, signal);
 async function fetchPage(startUrl: string, signal: AbortSignal, callerSignal?: AbortSignal): Promise<IncomingMessage> {
   let current = parseSafeUrl(startUrl);
 
@@ -200,7 +193,6 @@ async function fetchPage(startUrl: string, signal: AbortSignal, callerSignal?: A
 }
 
 /** Reads the body in chunks and stops once enough bytes have arrived, so a huge page is never downloaded in full. */
-async function readBody(res: IncomingMessage, signal: AbortSignal): Promise<string> {
 async function readBody(res: IncomingMessage, signal: AbortSignal, callerSignal?: AbortSignal): Promise<string> {
   const decoder = new TextDecoder();
   let text = '';
@@ -347,7 +339,6 @@ function extractPage(html: string): { title: string; text: string } {
 
 /** Reads one public web page so the assistant can answer from its real content. */
 export default tool(
-  async ({ url }) => {
   async ({ url }, config) => {
     // Refuse bad URLs first, so only requests that will really connect use up the budget below.
     parseSafeUrl(url);
@@ -358,8 +349,6 @@ export default tool(
     activeReads++;
 
     try {
-      const signal = AbortSignal.timeout(10_000);
-      const res = await fetchPage(url, signal);
       const callerSignal = config?.signal;
       const signal = combineAbortSignal(callerSignal, 10_000);
       const res = await fetchPage(url, signal, callerSignal);
@@ -376,7 +365,6 @@ export default tool(
         throw new Error(`Cannot read this page: unsupported content type "${contentType || 'unknown'}".`);
       }
 
-      const { title, text } = extractPage(await readBody(res, signal));
       const { title, text } = extractPage(await readBody(res, signal, callerSignal));
       const capped = text.slice(0, MAX_TEXT_LENGTH).trim();
       const shortTitle = title.slice(0, MAX_TITLE_LENGTH).trim();
