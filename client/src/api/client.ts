@@ -123,6 +123,7 @@ async function refreshAccessToken(): Promise<string | null> {
 }
 const NO_REFRESH_PATHS = ['/auth/login', '/auth/register', '/auth/logout'];
 
+
 export async function request<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   if (path === '/auth/refresh') {
     const token = await refreshAccessToken();
