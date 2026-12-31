@@ -129,6 +129,23 @@ describe('Mermaid diagrams in answers', () => {
     expect(svgOf(await diagram())).toContain('<title>Dark</title>');
   });
 
+  it('drops the old diagram and its file at once when a regenerated answer has other code', async () => {
+    const { rerender } = render(chat(block(FLOWCHART)));
+    await diagram();
+    let finish!: (value: Drawing) => void;
+    mermaid.render.mockReturnValue(new Promise<Drawing>((resolve) => { finish = resolve; }));
+
+    // Regenerating keeps the id of the message and only replaces its content.
+    rerender(chat(block('pie\n  "New" : 1')));
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Download diagram' })).not.toBeInTheDocument();
+    expect(screen.getByText(/"New" : 1/)).toBeInTheDocument();
+
+    await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(2));
+    await act(async () => finish(drawing('Second')));
+    expect(svgOf(await diagram())).toContain('<title>Second</title>');
+  });
+
   it('keeps the chosen view and does not redraw when the next message is sent', async () => {
     const { rerender } = render(chat(block(FLOWCHART)));
     await diagram();

@@ -35,7 +35,8 @@ async function draw(id: string, code: string, theme: 'light' | 'dark'): Promise<
 export function AnswerCodeBlock({ children }: { children?: ReactNode }) {
   const code = mermaidCode(children);
   if (code === null || code.length > MAX_CODE_LENGTH) return <MarkdownCodeBlock>{children}</MarkdownCodeBlock>;
-  return <MermaidDiagram code={code}>{children}</MermaidDiagram>;
+  // A regenerated answer keeps its message id. The key makes sure an old diagram is never shown for new code.
+  return <MermaidDiagram key={code} code={code}>{children}</MermaidDiagram>;
 }
 
 /** Shows the code until its diagram is ready, then lets the user switch between the two. */
