@@ -9,6 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import { Skeleton } from './Skeleton.tsx';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
+import { TranslateMenu } from './TranslateMenu.tsx';
 
 
 type Greeting = {
@@ -19,6 +20,7 @@ type Greeting = {
 export type FollowUps = { messageId: string; suggestions: string[] };
 
 type Props = {
+  conversationId?: string;
   messages: Message[];
   loading?: boolean;
   busy: boolean;
@@ -116,6 +118,7 @@ function isPersistedMessageId(id: string) {
 }
 
 export function MessageList({
+  conversationId,
   messages,
   loading = false,
   busy,
@@ -223,6 +226,7 @@ export function MessageList({
         ) : (
           <AssistantMessage
             key={message.id}
+            conversationId={conversationId}
             message={message}
             busy={busy}
             activeTools={activeTools}
@@ -255,6 +259,7 @@ function FollowUpChips({ suggestions, disabled, onPick }: { suggestions: string[
 }
 
 const AssistantMessage = memo(function AssistantMessage({
+  conversationId,
   message,
   busy,
   activeTools,
@@ -263,6 +268,7 @@ const AssistantMessage = memo(function AssistantMessage({
   onYes,
   onBranch,
 }: {
+  conversationId?: string;
   message: Message;
   busy: boolean;
   activeTools: ActiveTool[];
@@ -347,6 +353,14 @@ const AssistantMessage = memo(function AssistantMessage({
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3 print:hidden">
           <CopyButton text={message.content} />
+          {conversationId && isPersistedMessageId(message.id) && (
+            <TranslateMenu
+              key={`${message.id}:${message.content}`}
+              conversationId={conversationId}
+              messageId={message.id}
+              translations={message.translations}
+            />
+          )}
           {!busy && !message.stopped && isPersistedMessageId(message.id) && (
             <IconButton
               label="Branch from this message"

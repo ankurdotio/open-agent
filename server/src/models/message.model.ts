@@ -1,5 +1,6 @@
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
+import type { TranslationLanguage } from '../agent/translateAgent.js';
 
 export interface TokenUsage {
   inputTokens: number;
@@ -19,6 +20,7 @@ interface MessageFields {
   content: string;
   toolsUsed: string[];
   toolSteps: ToolStep[];
+  translations?: Map<TranslationLanguage, string>;
   createdAt: Date;
   updatedAt: Date;
   usage?: TokenUsage;
@@ -53,6 +55,7 @@ const messageSchema = new Schema<MessageFields>(
     content: { type: String, required: true },
     toolsUsed: { type: [String], default: [] },
     toolSteps: { type: [toolStepSchema], default: [] },
+    translations: { type: Map, of: String, required: false },
     usage: { type: tokenUsageSchema, required: false },
     sources: {
       type: [
@@ -68,6 +71,7 @@ const messageSchema = new Schema<MessageFields>(
   {
     timestamps: true,
     toJSON: {
+      flattenMaps: true,
       transform: (_doc, record) => {
         const { _id, __v, ...data } = record;
         void __v;
