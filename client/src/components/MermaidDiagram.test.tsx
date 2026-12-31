@@ -57,6 +57,8 @@ describe('Mermaid diagrams in answers', () => {
     screen.getByRole('button', { name: 'Code' }).focus();
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    // Only the code's own download button is left, so the two can't be mixed up.
+    expect(screen.queryByRole('link', { name: 'Download diagram' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Code' })).toHaveAttribute('aria-pressed', 'true');
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
     expect(writeText).toHaveBeenCalledWith(`${FLOWCHART}\n`);
@@ -74,6 +76,16 @@ describe('Mermaid diagrams in answers', () => {
     const link = screen.getByRole('link', { name: 'Download diagram' });
     expect(link).toHaveAttribute('download', 'diagram.svg');
     expect(link).toHaveAttribute('href', image.getAttribute('src'));
+  });
+
+  it('downloads the light colors from the dark theme too, because files are usually opened on white', async () => {
+    window.localStorage.setItem('theme', 'dark');
+    mermaid.render.mockImplementation(async (_id: string, _code: string, options: { config: { theme: string } }) => drawing(options.config.theme));
+    render(chat(block(FLOWCHART)));
+
+    expect(svgOf(await diagram())).toContain('<title>dark</title>');
+    const file = decodeURIComponent(screen.getByRole('link', { name: 'Download diagram' }).getAttribute('href')!);
+    expect(file).toContain('<title>default</title>');
   });
 
   it('keeps a normal code block while the reply is streaming', async () => {
@@ -99,16 +111,20 @@ describe('Mermaid diagrams in answers', () => {
   });
 
   it('redraws when the theme changes and ignores an older drawing that arrives late', async () => {
-    const finish: Record<string, (value: Drawing) => void> = {};
+    const calls: { theme: string; finish: (value: Drawing) => void }[] = [];
     mermaid.render.mockImplementation((_id: string, _code: string, options: { config: { theme: string } }) =>
-      new Promise<Drawing>((resolve) => { finish[options.config.theme] = resolve; }));
+      new Promise<Drawing>((finish) => { calls.push({ theme: options.config.theme, finish }); }));
     render(chat(block(FLOWCHART)));
-    await waitFor(() => expect(finish.default).toBeDefined());
+    await waitFor(() => expect(calls).toHaveLength(1));
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Switch to dark theme' }));
-    await waitFor(() => expect(finish.dark).toBeDefined());
-    await act(async () => finish.dark!(drawing('Dark')));
-    await act(async () => finish.default!(drawing('Light')));
+    // The dark theme draws twice: the light version for the file, then the dark one for the screen.
+    await waitFor(() => expect(calls).toHaveLength(2));
+    calls[1]!.finish(drawing('File'));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls.map(({ theme }) => theme)).toEqual(['default', 'default', 'dark']);
+    await act(async () => calls[2]!.finish(drawing('Dark')));
+    await act(async () => calls[0]!.finish(drawing('Too late')));
 
     expect(svgOf(await diagram())).toContain('<title>Dark</title>');
   });
@@ -135,6 +151,11 @@ describe('Mermaid diagrams in answers', () => {
     await act(async () => {});
     expect(mermaid.render).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument();
+  });
+
+  it('accepts the language name in any case', async () => {
+    render(chat(block(FLOWCHART, 'Mermaid')));
+    expect(await diagram()).toBeInTheDocument();
   });
 
   it('leaves other languages alone', async () => {
@@ -165,6 +186,19 @@ describe('Mermaid diagrams in answers', () => {
       expect(svgs[1]!.textContent).toContain('Two');
       expect(svgs[0]!.id).not.toBe(svgs[1]!.id);
       expect(screen.getAllByText(/can’t be drawn/)).toHaveLength(1);
+    });
+
+    it.each([
+      ['an init line', '%%{init: {"theme":"default"}}%%\n'],
+      ['custom theme colors', '%%{init: {"theme":"base","themeVariables":{"primaryColor":"#ffffff","lineColor":"#000000"}}}%%\n'],
+      ['front matter', '---\nconfig:\n  theme: forest\n---\n'],
+    ])('keeps the dark theme of the app when the code asks for another one with %s', async (_name, header) => {
+      window.localStorage.setItem('theme', 'dark');
+      render(chat([block(FLOWCHART), block(header + FLOWCHART)].join('\n\n')));
+
+      await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(2));
+      const [plain, withTheme] = screen.getAllByRole('img').map((image) => svgOf(image).replaceAll(/_r_\w+_/g, 'id'));
+      expect(withTheme).toBe(plain);
     });
 
     // A mock can't prove that Mermaid's output is safe.

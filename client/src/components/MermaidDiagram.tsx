@@ -3,7 +3,7 @@ import { useTheme } from '../theme/ThemeProvider.tsx';
 import { Icon } from './Icon.tsx';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
 
-type Drawing = { src: string; width: number; height: number };
+type Drawing = { src: string; fileUrl: string; width: number; height: number };
 
 const MAX_CODE_LENGTH = 10_000;
 
@@ -11,18 +11,24 @@ const MAX_CODE_LENGTH = 10_000;
 function mermaidCode(block: ReactNode): string | null {
   if (!isValidElement<{ className?: string; children?: ReactNode }>(block)) return null;
   const { className, children } = block.props;
-  if (!className?.split(' ').includes('language-mermaid') || typeof children !== 'string') return null;
+  if (!/\blanguage-mermaid\b/i.test(className ?? '') || typeof children !== 'string') return null;
   return children.replace(/\n$/, '');
 }
+
+const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 
 /** Loads Mermaid on first use and turns the code into an image. Rejects when the code is invalid. */
 async function draw(id: string, code: string, theme: 'light' | 'dark'): Promise<Drawing> {
   const { default: mermaid } = await import('mermaid');
-  // Diagram text can't change `securityLevel`, and Mermaid 13 draws labels as plain SVG text, never as HTML.
-  const { svg, width, height } = await mermaid.render(id, code, {
-    config: { securityLevel: 'strict', theme: theme === 'dark' ? 'dark' : 'default' },
+  // Mermaid 13 draws labels as plain SVG text, never as HTML. The code can't change `securityLevel`
+  // or any `secure` key, so a diagram always follows the theme of the app.
+  const render = (name: 'default' | 'dark') => mermaid.render(id, code, {
+    config: { securityLevel: 'strict', theme: name, secure: ['theme', 'themeVariables'] },
   });
-  return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, width: Math.ceil(width), height: Math.ceil(height) };
+  const light = await render('default');
+  const { svg, width, height } = theme === 'dark' ? await render('dark') : light;
+  // A downloaded file is usually opened on a white page, so it always has the light colors.
+  return { src: svgUrl(svg), fileUrl: svgUrl(light.svg), width: Math.ceil(width), height: Math.ceil(height) };
 }
 
 /** A code block in a finished answer: mermaid code becomes a diagram, everything else stays code. */
@@ -70,10 +76,12 @@ function MermaidDiagram({ code, children }: { code: string; children: ReactNode 
             </button>
           ))}
         </div>
-        <a href={drawing.src} download="diagram.svg" aria-label="Download diagram" title="Download diagram"
-          className="inline-grid size-8 place-items-center rounded-full text-muted transition-colors hover:bg-hover hover:text-text">
-          <Icon name="download" />
-        </a>
+        {!showCode && (
+          <a href={drawing.fileUrl} download="diagram.svg" aria-label="Download diagram" title="Download diagram"
+            className="inline-grid size-8 place-items-center rounded-full text-muted transition-colors hover:bg-hover hover:text-text">
+            <Icon name="download" />
+          </a>
+        )}
       </div>
       {showCode ? codeBlock : (
         <div className="overflow-x-auto">
