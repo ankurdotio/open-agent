@@ -116,10 +116,11 @@ describe('MessageList Markdown rendering', () => {
     expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
   });
 
-  it('does not show a copy button for user messages', () => {
+  it('copies the complete user message', async () => {
     renderMessages([userMessage('What is React?')]);
-
-    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('What is React?');
   });
 
   it('renders assistant Markdown headings and bold text', () => {
