@@ -1,4 +1,4 @@
-import { MessageModel, type TokenUsage } from '../models/message.model.js';
+import { MessageModel, type TokenUsage, type ToolStep } from '../models/message.model.js';
 import { Types } from 'mongoose';
 
 /**
@@ -32,6 +32,7 @@ export class MessageDAO {
     role: 'user' | 'assistant';
     content: string;
     toolsUsed?: string[];
+    toolSteps?: ToolStep[];
     usage?: TokenUsage;
   }) {
     return MessageModel.create(input);
@@ -166,6 +167,7 @@ export class MessageDAO {
     userId: string;
     content: string;
     toolsUsed: string[];
+    toolSteps: ToolStep[];
     usage?: TokenUsage;
   }) {
     return MessageModel.findOneAndUpdate(
@@ -179,6 +181,7 @@ export class MessageDAO {
         $set: {
           content: input.content,
           toolsUsed: input.toolsUsed,
+          toolSteps: input.toolSteps,
           ...(input.usage ? { usage: input.usage } : {}),
         },
         ...(!input.usage ? { $unset: { usage: 1 } } : {}),

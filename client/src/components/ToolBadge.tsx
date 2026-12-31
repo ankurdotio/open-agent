@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-function toolLabel(name: string) {
+export function toolLabel(name: string) {
   const words = name.replace(/[_-]+/g, ' ').trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
