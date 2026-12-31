@@ -179,7 +179,14 @@ function scrollRangeIntoView(container: HTMLElement, range: Range) {
   anchorElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
-export function ChatPage() {
+// Chatpage Props type
+interface ChatPageProps {
+  onChatActivityChange?: (active: boolean) => void;
+}
+
+export function ChatPage({
+  onChatActivityChange,
+}: ChatPageProps) {
   const online = useOnlineStatus();
   const { chatId } = useParams();
   const navigate = useNavigate();
@@ -381,6 +388,10 @@ export function ChatPage() {
       scrollRangeIntoView(container, activeRange);
     }
   }, [activeMatchIndex, chatId, findOpen, findQuery, messages, messagesLoading]);
+// On Activity Change
+  useEffect(() => {
+    onChatActivityChange?.(busy);
+  }, [busy, onChatActivityChange]);
 
   useEffect(() => {
     currentChatId.current = chatId;
@@ -858,6 +869,7 @@ export function ChatPage() {
       if (requestId === regenerationId.current) {
         regenerationInProgress.current = false;
         setBusy(false);
+        onChatActivityChange?.(false);
       }
     }
   }

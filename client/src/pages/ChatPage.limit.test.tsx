@@ -20,8 +20,8 @@ function renderChat(path = '/chats') {
     <MemoryRouter initialEntries={[path]}>
       <ThemeProvider>
         <Routes>
-          <Route path="/chats" element={<ChatPage />} />
-          <Route path="/chats/:chatId" element={<ChatPage />} />
+          <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={vi.fn()} />} />
         </Routes>
       </ThemeProvider>
     </MemoryRouter>,
