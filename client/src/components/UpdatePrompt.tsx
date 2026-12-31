@@ -10,12 +10,19 @@ export default function UpdatePrompt({
 }: UpdatePromptProps) {
   const [needRefresh, setNeedRefresh] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
+  const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   const [updateSW, setUpdateSW] = useState<
     ((reloadPage?: boolean) => Promise<void>) | null
   >(null);
   const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
     const update = registerServiceWorker({
       onNeedRefresh() {
         setNeedRefresh(true);
@@ -27,6 +34,11 @@ export default function UpdatePrompt({
     });
 
     setUpdateSW(() => update);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, []);
 
   const handleUpdate = async () => {
@@ -46,7 +58,7 @@ export default function UpdatePrompt({
     setOfflineReady(false);
   };
 
-  if (!needRefresh && !offlineReady) return null;
+  if (!needRefresh && !offlineReady && !isOffline) return null;
 
   return (
     <div
@@ -54,11 +66,18 @@ export default function UpdatePrompt({
       aria-live="polite"
       className="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-md"
     >
-      <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-lg dark:border-gray-700 dark:bg-gray-900">
+      <div className="rounded-xl border border-hover bg-surface p-4 shadow-lg">
+        {isOffline && (
+          <p className="mb-3 text-sm text-text">
+            You’re offline. The app can open, but chats need an internet
+            connection to load.
+          </p>
+        )}
+
         {needRefresh ? (
           <>
             <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
                   width="22"
@@ -79,11 +98,11 @@ export default function UpdatePrompt({
               </div>
 
               <div className="min-w-0 flex-1">
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                <h3 className="text-sm font-semibold text-text">
                   Update available
                 </h3>
 
-                <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+                <p className="mt-1 text-sm text-muted">
                   A new version of QuietChat is ready.
                 </p>
               </div>
@@ -92,14 +111,14 @@ export default function UpdatePrompt({
                 type="button"
                 onClick={handleDismiss}
                 aria-label="Dismiss update notification"
-                className="text-gray-400 transition hover:text-gray-700 dark:hover:text-gray-200"
+                className="text-muted transition hover:text-text"
               >
                 ✕
               </button>
             </div>
 
             {isChatActive && (
-              <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">
+              <p className="mt-3 text-xs text-danger">
                 Finish your active chat before updating.
               </p>
             )}
@@ -108,7 +127,7 @@ export default function UpdatePrompt({
               <button
                 type="button"
                 onClick={handleDismiss}
-                className="rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+                className="rounded-lg px-4 py-2 text-sm font-medium text-muted transition hover:bg-hover"
               >
                 Later
               </button>
@@ -117,27 +136,28 @@ export default function UpdatePrompt({
                 type="button"
                 onClick={handleUpdate}
                 disabled={isChatActive || updating || !updateSW}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-text transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {updating ? 'Updating...' : 'Update now'}
               </button>
             </div>
           </>
-        ) : (
+        ) : offlineReady ? (
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-gray-700 dark:text-gray-300">
-              QuietChat is ready to work offline.
+            <p className="text-sm text-muted">
+              The app is cached for offline startup, but chats need an internet
+              connection to load.
             </p>
 
             <button
               type="button"
               onClick={handleDismiss}
-              className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400"
+              className="text-sm font-medium text-accent hover:text-accent-hover"
             >
               Got it
             </button>
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

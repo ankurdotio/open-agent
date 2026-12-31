@@ -17,6 +17,10 @@ describe('UpdatePrompt', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     callbacks = undefined;
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      value: true,
+    });
 
     vi.mocked(registerServiceWorker).mockImplementation((options) => {
       callbacks = options;
@@ -121,8 +125,35 @@ describe('UpdatePrompt', () => {
     });
 
     expect(
-      screen.getByText(/ready to work offline/i),
+      screen.getByText(/cached for offline startup.*chats need an internet connection/i),
     ).toBeInTheDocument();
+  });
+
+  it('explains unavailable chats on a cold offline launch', async () => {
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      value: false,
+    });
+
+    render(<UpdatePrompt />);
+
+    expect(
+      screen.getByText(/you’re offline.*chats need an internet connection to load/i),
+    ).toBeInTheDocument();
+
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      value: true,
+    });
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/you’re offline.*chats need an internet connection to load/i),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('restores the update button when updating fails', async () => {
