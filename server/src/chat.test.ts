@@ -25,10 +25,14 @@ function scriptedApp(
   replies: AIMessage[],
   titles: AIMessage[] = [],
   beforeGenerate?: (responseIndex: number) => Promise<void>,
+  styles?: string[],
 ) {
+  const model = new ScriptedModel(replies, beforeGenerate);
   return createApp({
-    buildAgent: (_model, disabledTools) =>
-      buildAgent(new ScriptedModel(replies, beforeGenerate), disabledTools),
+    buildAgent: (_model, disabledTools, style) => {
+      if (style) styles?.push(style);
+      return buildAgent(model, disabledTools);
+    },
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
     buildFollowUpAgent: noFollowUps,
   });
@@ -1163,8 +1167,20 @@ describe('conversation API', () => {
               type: 'tool_call',
             },
           ],
+          usage_metadata: {
+            input_tokens: 12,
+            output_tokens: 3,
+            total_tokens: 15,
+          },
         }),
-        new AIMessage('The result is 449.82.'),
+        new AIMessage({
+          content: 'The result is 449.82.',
+          usage_metadata: {
+            input_tokens: 30,
+            output_tokens: 7,
+            total_tokens: 37,
+          },
+        }),
       ],
       [new AIMessage('Percentage Calculation')],
     );
@@ -1176,10 +1192,184 @@ describe('conversation API', () => {
       .send({ content: 'Calculate 18% of 2499.' });
     const assistant = await MessageModel.findOne({ chatId: conversationIdFrom(response.text), role: 'assistant' });
 
-    expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"started"}');
-    expect(response.text).toContain('event: tool\ndata: {"name":"calculator","status":"finished"}');
+    expect(response.text).toContain(
+      'event: tool\ndata: {"id":"tool-call","name":"calculator","status":"started"}',
+    );
+    expect(response.text).toContain(
+      'event: tool\ndata: {"id":"tool-call","name":"calculator","status":"finished","input":"expression: 18 * 2499 / 100"}',
+    );
     expect(response.text).toContain('"toolsUsed":["calculator"]');
+    expect(response.text).toContain(
+      '"toolSteps":[{"name":"calculator","input":"expression: 18 * 2499 / 100"}]',
+    );
+    expect(response.text).toContain('"usage":{"inputTokens":42,"outputTokens":10}');
     expect(assistant?.toolsUsed).toEqual(['calculator']);
+    expect(assistant?.toolSteps.map((step) => ({ name: step.name, input: step.input }))).toEqual([
+      { name: 'calculator', input: 'expression: 18 * 2499 / 100' },
+    ]);
+    expect(assistant?.usage).toMatchObject({ inputTokens: 42, outputTokens: 10 });
+  });
+
+  it('keeps transient attachment text out of streamed and saved tool steps', async () => {
+    const attachmentText = '1234567890123456';
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'calculator',
+              args: { expression: `${attachmentText} + 1` },
+              id: 'attachment-tool-call',
+              type: 'tool_call',
+            },
+          ],
+          usage_metadata: {
+            input_tokens: 12,
+            output_tokens: 3,
+            total_tokens: 15,
+          },
+        }),
+        new AIMessage({
+          content: 'The attachment number was used.',
+          usage_metadata: {
+            input_tokens: 20,
+            output_tokens: 5,
+            total_tokens: 25,
+          },
+        }),
+      ],
+      [new AIMessage('Attachment Calculation')],
+    );
+
+    const token = await register(app, 'attachment-tool-steps@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        content: 'Use the number from the attachment.',
+        attachment: { name: 'numbers.txt', text: attachmentText },
+      });
+    const assistant = await MessageModel.findOne({
+      chatId: conversationIdFrom(response.text),
+      role: 'assistant',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain(
+      '"status":"finished","input":"expression: [redacted]"}',
+    );
+    expect(response.text).toContain(
+      '"toolSteps":[{"name":"calculator","input":"expression: [redacted]"}]',
+    );
+    expect(response.text).toContain('"usage":{"inputTokens":32,"outputTokens":8}');
+    expect(response.text).not.toContain(attachmentText);
+    expect(assistant?.toolsUsed).toEqual(['calculator']);
+    expect(assistant?.toolSteps.map((step) => ({ name: step.name, input: step.input }))).toEqual([
+      { name: 'calculator', input: 'expression: [redacted]' },
+    ]);
+    expect(assistant?.usage).toMatchObject({ inputTokens: 32, outputTokens: 8 });
+  });
+
+  it('preserves tool steps and usage when regenerating an answer in the current style', async () => {
+    const styles: string[] = [];
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'calculator',
+              args: { expression: '1 + 1' },
+              id: 'original-call',
+              type: 'tool_call',
+            },
+          ],
+          usage_metadata: {
+            input_tokens: 10,
+            output_tokens: 3,
+            total_tokens: 13,
+          },
+        }),
+        new AIMessage({
+          content: 'The original answer is 2.',
+          usage_metadata: {
+            input_tokens: 15,
+            output_tokens: 5,
+            total_tokens: 20,
+          },
+        }),
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'calculator',
+              args: { expression: '2 + 2' },
+              id: 'regenerated-call',
+              type: 'tool_call',
+            },
+          ],
+          usage_metadata: {
+            input_tokens: 20,
+            output_tokens: 8,
+            total_tokens: 28,
+          },
+        }),
+        new AIMessage({
+          content: 'The regenerated answer is 4.',
+          usage_metadata: {
+            input_tokens: 30,
+            output_tokens: 9,
+            total_tokens: 39,
+          },
+        }),
+      ],
+      [new AIMessage('"Arithmetic Check"')],
+      undefined,
+      styles,
+    );
+    const token = await register(app, 'tool-regenerate@example.com');
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Calculate 1 + 1.', style: 'concise' });
+    const chatId = conversationIdFrom(first.text);
+    const original = await MessageModel.findOne({ chatId, role: 'assistant' });
+
+    expect(first.text).toContain(
+      '"toolSteps":[{"name":"calculator","input":"expression: 1 + 1"}]',
+    );
+    expect(first.text).toContain('"usage":{"inputTokens":25,"outputTokens":8}');
+    expect(original?.toolSteps.map((step) => ({ name: step.name, input: step.input }))).toEqual([
+      { name: 'calculator', input: 'expression: 1 + 1' },
+    ]);
+
+    const styleUpdate = await request(app)
+      .patch(`/api/conversation/${chatId}/style`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ style: 'detailed' });
+    expect(styleUpdate.status).toBe(200);
+
+    const regenerated = await request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`);
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+    const updated = messages[1];
+
+    expect(regenerated.status).toBe(200);
+    expect(styles).toEqual(['concise', 'detailed']);
+    expect(regenerated.text).toContain(
+      '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]',
+    );
+    expect(regenerated.text).toContain('"usage":{"inputTokens":50,"outputTokens":17}');
+    expect(messages).toHaveLength(2);
+    expect(updated._id.toString()).toBe(original?._id.toString());
+    expect(updated.content).toBe('The regenerated answer is 4.');
+    expect(updated.toolSteps.map((step) => ({ name: step.name, input: step.input }))).toEqual([
+      { name: 'calculator', input: 'expression: 2 + 2' },
+    ]);
+    expect(updated.usage).toMatchObject({ inputTokens: 50, outputTokens: 17 });
   });
 
   it('rejects an empty message or an invalid conversation id before beginning the SSE stream', async () => {
