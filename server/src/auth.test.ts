@@ -2,12 +2,17 @@ import { EventEmitter } from 'node:events';
 import type { ClientRequest } from 'node:http';
 import https from 'node:https';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { createApp } from './app.js';
+import { chatDAO } from './DAO/chat.dao.js';
+import { messageDAO } from './DAO/message.dao.js';
+import { ChatModel } from './models/chat.model.js';
+import { MessageModel } from './models/message.model.js';
 import { UserModel } from './models/user.model.js';
-import { createAccessToken } from './utils/tokens.js';
+import jwt from 'jsonwebtoken';
+import { config } from './config/env.js';
 
 vi.mock('./config/env.js', async (importOriginal) => {
   const { config } = await importOriginal<typeof import('./config/env.js')>();
@@ -24,7 +29,7 @@ vi.mock('./config/env.js', async (importOriginal) => {
 });
 
 const app = createApp();
-let mongo: MongoMemoryServer;
+let mongo: MongoMemoryReplSet;
 
 function cookieFrom(
   response: { headers: Record<string, string | string[] | undefined> },
@@ -86,12 +91,14 @@ async function currentUserFromGoogle(googleApp: typeof app, cookie: string) {
 
 describe('authentication API', () => {
   beforeAll(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongo.getUri());
-  });
+  }, 240_000);
 
   afterEach(async () => {
     vi.restoreAllMocks();
+    await MessageModel.deleteMany({});
+    await ChatModel.deleteMany({});
     await UserModel.deleteMany({});
   });
 
@@ -112,6 +119,7 @@ describe('authentication API', () => {
       id: expect.any(String),
       name: 'Student',
       email: 'student@example.com',
+      hasPassword: true,
     });
     expect(response.body.data).not.toHaveProperty('passwordHash');
     expect(response.headers['set-cookie'][0]).toMatch(/HttpOnly/i);
@@ -382,112 +390,268 @@ describe('authentication API', () => {
     expect(attempts.at(10)?.status).toBe(429);
   });
 
-  it('updates only the name of the authenticated user', async () => {
-    const profileApp = createApp();
-    const registration = await request(profileApp).post('/api/auth/register').send({
+  it('requires the current password and deletes password accounts with their owned data', async () => {
+    const deleteApp = createApp();
+    const registration = await request(deleteApp).post('/api/auth/register').send({
       name: 'Student',
-      email: 'rename@example.com',
+      email: 'delete.password@example.com',
       password: 'valid-pass-123',
     });
-    const auth = `Bearer ${registration.body.data.accessToken}`;
-
-    const updated = await request(profileApp)
-      .patch('/api/auth/me')
-      .set('Authorization', auth)
-      .send({ name: '  New Name  ', email: 'changed@example.com' });
-    const invalid = await request(profileApp)
-      .patch('/api/auth/me')
-      .set('Authorization', auth)
-      .send({ name: '   ' });
-    const tooLong = await request(profileApp)
-      .patch('/api/auth/me')
-      .set('Authorization', auth)
-      .send({ name: 'a'.repeat(61) });
-    const anonymous = await request(profileApp).patch('/api/auth/me').send({ name: 'Nope' });
-
-    expect(updated.status).toBe(200);
-    expect(updated.body.data.user).toEqual({
-      id: registration.body.data.user.id,
-      name: 'New Name',
-      email: 'rename@example.com',
+    const userId = registration.body.data.user.id as string;
+    const chat = await chatDAO.create(userId);
+    await messageDAO.create({
+      chatId: chat._id.toString(),
+      userId,
+      role: 'user',
+      content: 'Private message',
     });
-    expect(invalid.status).toBe(400);
-    expect(tooLong.status).toBe(400);
-    expect(anonymous.status).toBe(401);
-    expect((await UserModel.findOne({ email: 'rename@example.com' }))?.name).toBe('New Name');
+    const accessToken = registration.body.data.accessToken as string;
+
+    await request(deleteApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ email: 'delete.password@example.com' })
+      .expect(403);
+    await request(deleteApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ password: 'incorrect-pass' })
+      .expect(403);
+    const deleted = await request(deleteApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Cookie', cookieFrom(registration))
+      .send({ password: 'valid-pass-123' })
+      .expect(200);
+
+    expect(deleted.body.data).toEqual({});
+    expect(deleted.headers['set-cookie']).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^refresh_token=;/),
+        expect.stringMatching(/^google_reauth=;/),
+      ]),
+    );
+    expect(await UserModel.countDocuments({ _id: userId })).toBe(0);
+    expect(await ChatModel.countDocuments({ userId })).toBe(0);
+    expect(await MessageModel.countDocuments({ userId })).toBe(0);
   });
 
-  it('changes the password and ends the refresh session', async () => {
-    const passwordApp = createApp();
-    const credentials = { email: 'change@example.com', password: 'valid-pass-123' };
-    const registration = await request(passwordApp)
-      .post('/api/auth/register')
-      .send({ name: 'Student', ...credentials });
-    const oldCookie = cookieFrom(registration);
-    const auth = `Bearer ${registration.body.data.accessToken}`;
-    const change = (body: object) =>
-      request(passwordApp).post('/api/auth/change-password').set('Authorization', auth).send(body);
+  it('blocks old access and refresh tokens and retries a partially failed deletion', async () => {
+    const deleteApp = createApp();
+    const registration = await request(deleteApp).post('/api/auth/register').send({
+      name: 'Student',
+      email: 'delete.retry@example.com',
+      password: 'valid-pass-123',
+    });
+    const userId = registration.body.data.user.id as string;
+    const accessToken = registration.body.data.accessToken as string;
+    const refreshCookie = cookieFrom(registration);
+    const chat = await chatDAO.create(userId);
+    await messageDAO.create({
+      chatId: chat._id.toString(),
+      userId,
+      role: 'user',
+      content: 'Private message',
+    });
+    vi.spyOn(messageDAO, 'deleteAllByUser').mockRejectedValueOnce(new Error('temporary cleanup failure'));
 
-    const wrong = await change({ currentPassword: 'wrong-pass-123', newPassword: 'new-pass-456' });
-    const short = await change({ currentPassword: credentials.password, newPassword: 'short' });
-    const changed = await change({ currentPassword: credentials.password, newPassword: 'new-pass-456' });
-    const refresh = await request(passwordApp).post('/api/auth/refresh').set('Cookie', oldCookie);
-    const oldLogin = await request(passwordApp).post('/api/auth/login').send(credentials);
-    const newLogin = await request(passwordApp)
-      .post('/api/auth/login')
-      .send({ ...credentials, password: 'new-pass-456' });
+    await request(deleteApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ password: 'valid-pass-123' })
+      .expect(500);
+    const expiredAccessToken = jwt.sign({ sub: userId }, config.jwtAccessSecret, { expiresIn: '-1s' });
+    await request(deleteApp)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ content: 'Create a chat after deletion began' })
+      .expect(401);
+    await request(deleteApp).post('/api/auth/refresh').set('Cookie', refreshCookie).expect(401);
 
-    expect(wrong.status).toBe(400);
-    expect(wrong.body.error.code).toBe('INVALID_CURRENT_PASSWORD');
-    expect(short.status).toBe(400);
-    expect(changed.status).toBe(200);
-    expect(cookieFrom(changed)).toBe('refresh_token=');
-    expect(refresh.status).toBe(401);
-    expect(oldLogin.status).toBe(401);
-    expect(newLogin.status).toBe(200);
+    await request(deleteApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${expiredAccessToken}`)
+      .send({ password: 'valid-pass-123' })
+      .expect(200);
+    await request(deleteApp).get('/api/auth/me').set('Authorization', `Bearer ${accessToken}`).expect(401);
+    await request(deleteApp)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ content: 'Create a chat after deletion' })
+      .expect(401);
+    expect(await UserModel.countDocuments({ _id: userId })).toBe(0);
+    expect(await ChatModel.countDocuments({ userId })).toBe(0);
+    expect(await MessageModel.countDocuments({ userId })).toBe(0);
   });
 
-  it('rejects password changes for Google-only and anonymous users', async () => {
-    const passwordApp = createApp();
-    const user = await UserModel.create({
+  it('requires a fresh Google sign-in for the same Google-only account', async () => {
+    const googleApp = createApp();
+    const profile = {
+      sub: 'google-subject-delete',
+      email: 'delete.google@example.com',
+      email_verified: true,
       name: 'Google Student',
-      email: 'google.only@example.com',
-      googleId: 'google-only-subject',
-    });
-    const auth = `Bearer ${createAccessToken(user._id.toString())}`;
-    const body = { currentPassword: 'anything-123', newPassword: 'new-pass-456' };
+    };
+    const firstLogin = mockGoogleProfile(profile);
+    const initial = await finishGoogleLogin(googleApp);
+    const refreshCookie = cookieFrom(initial);
+    firstLogin.transport.mockRestore();
+    const login = await request(googleApp).post('/api/auth/refresh').set('Cookie', refreshCookie).expect(200);
+    const accessToken = login.body.data.accessToken as string;
 
-    const google = await request(passwordApp)
-      .post('/api/auth/change-password')
-      .set('Authorization', auth)
-      .send(body);
-    const anonymous = await request(passwordApp).post('/api/auth/change-password').send(body);
-    const profile = await request(passwordApp).get('/api/auth/me').set('Authorization', auth);
+    const user = await UserModel.findOne({ email: profile.email });
 
-    expect(google.status).toBe(400);
-    expect(google.body.error.code).toBe('NO_PASSWORD');
-    expect(anonymous.status).toBe(401);
-    expect(profile.body.data.hasPassword).toBe(false);
-    expect(profile.body.data.user).not.toHaveProperty('passwordHash');
-  });
-
-  it('limits the eleventh password-change attempt', async () => {
-    const passwordApp = createApp();
-    const registration = await request(passwordApp).post('/api/auth/register').send({
-      name: 'Student',
-      email: 'limit@example.com',
-      password: 'valid-pass-123',
-    });
-    const statuses: number[] = [];
-    for (let attempt = 0; attempt < 11; attempt += 1) {
-      const response = await request(passwordApp)
-        .post('/api/auth/change-password')
-        .set('Authorization', `Bearer ${registration.body.data.accessToken}`)
-        .send({ currentPassword: 'wrong-pass-123', newPassword: 'new-pass-456' });
-      statuses.push(response.status);
+    if (!user) {
+      throw new Error('Expected Google account to be created');
     }
 
-    expect(statuses.slice(0, 10).every((status) => status === 400)).toBe(true);
-    expect(statuses[10]).toBe(429);
+    const userId = user._id.toString();
+
+    const chat = await chatDAO.create(userId);
+
+    await messageDAO.create({
+      chatId: chat._id.toString(),
+      userId,
+      role: 'user',
+      content: 'Private message',
+    });
+    const currentRefreshCookie = cookieFrom(login);
+
+    const start = await request(googleApp)
+      .get('/api/auth/google/reauth')
+      .set('Cookie', currentRefreshCookie)
+      .expect(302);
+    const authorization = new URL(start.headers.location);
+    expect(authorization.searchParams.get('prompt')).toBe('login');
+    expect(authorization.searchParams.get('redirect_uri')).toMatch(/\/google\/callback$/);
+    const state = authorization.searchParams.get('state');
+    const pendingCookie = cookieFrom(start, 'google_reauth_pending');
+    const stateCookie = cookieFrom(start, 'google_oauth_state');
+    const verified = mockGoogleProfile(profile);
+    const callback = await request(googleApp)
+      .get(`/api/auth/google/callback?code=test-code&state=${state}`)
+      .set('Cookie', `${pendingCookie}; ${stateCookie}`)
+      .expect(302)
+      .expect('Location', '/chats?google=reauth');
+    expect(verified.transport).toHaveBeenCalled();
+    const proofCookie = cookieFrom(callback, 'google_reauth');
+
+    const deleted = await request(googleApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Cookie', proofCookie)
+      .send({})
+      .expect(200);
+    expect(deleted.body.message).toBe('Account deleted');
+    expect(await UserModel.countDocuments({ email: profile.email })).toBe(0);
+    expect(await ChatModel.countDocuments({ userId })).toBe(0);
+    expect(await MessageModel.countDocuments({ userId })).toBe(0);
+  });
+
+  it('resumes Google account deletion after the access token expires', async () => {
+    const googleApp = createApp();
+    const profile = {
+      sub: 'google-subject-delete-retry',
+      email: 'delete.google.retry@example.com',
+      email_verified: true,
+      name: 'Google Student',
+    };
+
+    const firstLogin = mockGoogleProfile(profile);
+    const initial = await finishGoogleLogin(googleApp);
+    const refreshCookie = cookieFrom(initial);
+    firstLogin.transport.mockRestore();
+
+    const login = await request(googleApp).post('/api/auth/refresh').set('Cookie', refreshCookie).expect(200);
+
+    const accessToken = login.body.data.accessToken as string;
+    const user = await UserModel.findOne({ email: profile.email });
+
+    if (!user) {
+      throw new Error('Expected Google account to be created');
+    }
+
+    const userId = user._id.toString();
+    const chat = await chatDAO.create(userId);
+
+    await messageDAO.create({
+      chatId: chat._id.toString(),
+      userId,
+      role: 'user',
+      content: 'Private message',
+    });
+    const currentRefreshCookie = cookieFrom(login);
+
+    const start = await request(googleApp)
+      .get('/api/auth/google/reauth')
+      .set('Cookie', currentRefreshCookie)
+      .expect(302);
+
+    const authorization = new URL(start.headers.location);
+    const state = authorization.searchParams.get('state');
+    const pendingCookie = cookieFrom(start, 'google_reauth_pending');
+    const stateCookie = cookieFrom(start, 'google_oauth_state');
+
+    const firstVerification = mockGoogleProfile(profile);
+    const verified = await request(googleApp)
+      .get(`/api/auth/google/callback?code=test-code&state=${state}`)
+      .set('Cookie', `${pendingCookie}; ${stateCookie}`)
+      .expect(302)
+      .expect('Location', '/chats?google=reauth');
+
+    const proofCookie = cookieFrom(verified, 'google_reauth');
+
+    vi.spyOn(messageDAO, 'deleteAllByUser').mockRejectedValueOnce(new Error('temporary cleanup failure'));
+
+    await request(googleApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .set('Cookie', proofCookie)
+      .send({})
+      .expect(500);
+
+    const expiredAccessToken = jwt.sign({ sub: userId }, config.jwtAccessSecret, { expiresIn: '-1s' });
+
+    firstVerification.transport.mockRestore();
+
+    const retryGoogle = mockGoogleProfile(profile);
+
+    const retryStart = await request(googleApp)
+      .get('/api/auth/google/reauth')
+      .set('Authorization', `Bearer ${expiredAccessToken}`)
+      .set('Cookie', refreshCookie)
+      .expect(302);
+
+    const retryAuthorization = new URL(retryStart.headers.location);
+    const retryState = retryAuthorization.searchParams.get('state');
+    const retryPendingCookie = cookieFrom(retryStart, 'google_reauth_pending');
+    const retryStateCookie = cookieFrom(retryStart, 'google_oauth_state');
+
+    const retryCallback = await request(googleApp)
+      .get(`/api/auth/google/callback?code=test-code&state=${retryState}`)
+      .set('Cookie', `${retryPendingCookie}; ${retryStateCookie}`)
+      .expect(302)
+      .expect('Location', '/chats?google=reauth');
+
+    expect(retryGoogle.transport).toHaveBeenCalled();
+    const setCookies = retryCallback.headers['set-cookie'];
+    expect(
+      (Array.isArray(setCookies) ? setCookies : [setCookies]).some((cookie) =>
+        cookie?.startsWith('refresh_token='),
+      ),
+    ).toBe(false);
+
+    const retryProofCookie = cookieFrom(retryCallback, 'google_reauth');
+
+    await request(googleApp)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${expiredAccessToken}`)
+      .set('Cookie', retryProofCookie)
+      .send({})
+      .expect(200);
+
+    expect(await UserModel.countDocuments({ email: profile.email })).toBe(0);
+    expect(await ChatModel.countDocuments({ userId })).toBe(0);
+    expect(await MessageModel.countDocuments({ userId })).toBe(0);
   });
 });

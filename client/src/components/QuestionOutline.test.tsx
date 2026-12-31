@@ -1030,3 +1030,4 @@ describe('QuestionOutline', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });
+vi.mock('../auth/AuthContext.tsx', () => ({ useAuth: () => ({ user: null }) }));

@@ -13,6 +13,17 @@ import { createChatRouter } from './routes/chat.routes.js';
 import { ScriptedModel } from './test/scriptedModel.js';
 import { createAccessToken } from './utils/tokens.js';
 
+// Keep the auth guard and write lifecycle, with in-memory reservations for these summary tests.
+vi.mock('./DAO/user.dao.js', () => ({
+  userDAO: {
+    findInstructions: vi.fn(),
+    beginWrite: vi.fn(async () => new Types.ObjectId().toString()),
+    renewWrite: vi.fn(async () => true),
+    endWrite: vi.fn(async () => undefined),
+    findAuthState: vi.fn(async () => ({})),
+    withWriteFence: vi.fn(async (_user: string, _id: string, run: (session: object) => Promise<unknown>) => run({})),
+  },
+}));
 beforeEach(() => {
   vi.spyOn(userDAO, 'findInstructions').mockResolvedValue(null);
 });

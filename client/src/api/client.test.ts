@@ -83,6 +83,26 @@ describe('API client refresh handling', () => {
         return new Promise<Response>((resolve) => {
           resolveRefresh = resolve;
         });
+
+        it('sends a stored access token and JSON Accept header to Google reauthentication', async () => {
+          setAccessToken('expired');
+          const fetchMock = vi.fn().mockResolvedValueOnce(
+            success({ authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=test' }),
+          );
+          vi.stubGlobal('fetch', fetchMock);
+
+          await expect(
+            request<{ authorizationUrl: string }>('/auth/google/reauth', {
+              headers: { Accept: 'application/json' },
+            }),
+          ).resolves.toEqual({
+            authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=test',
+          });
+
+          const headers = fetchMock.mock.calls[0]?.[1]?.headers as Headers;
+          expect(headers.get('Authorization')).toBe('Bearer expired');
+          expect(headers.get('Accept')).toBe('application/json');
+        });
       }
       if (String(input) === '/api/chats' && chatCalls++ < 2) return Promise.resolve(failure(401));
       return Promise.resolve(success({ chats: [] }));

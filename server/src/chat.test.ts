@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIMessage, SystemMessage, ToolMessage } from '@langchain/core/messages';
 import type { BaseMessage } from '@langchain/core/messages';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { BASE_SYSTEM_PROMPT, buildAgent } from './agent/agent.js';
@@ -12,12 +12,13 @@ import { RESPONSE_STYLES } from './agent/responseStyles.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { buildTranslationAgent } from './agent/translateAgent.js';
 import { createApp } from './app.js';
+import { messageDAO } from './DAO/message.dao.js';
 import { ChatModel } from './models/chat.model.js';
 import { MessageModel } from './models/message.model.js';
 import { UserModel } from './models/user.model.js';
 import { ScriptedModel } from './test/scriptedModel.js';
 
-let mongo: MongoMemoryServer;
+let mongo: MongoMemoryReplSet;
 
 /** A follow-up agent with no scripted replies, so tests never reach a real model and send no suggestions. */
 const noFollowUps = () => buildFollowUpAgent(new ScriptedModel([]));
@@ -76,9 +77,9 @@ function conversationIdFrom(stream: string) {
 
 describe('conversation API', () => {
   beforeAll(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongo.getUri());
-  });
+  }, 240_000);
 
   beforeEach(() => {
     // Most tests use a follow-up agent that fails on purpose; keep its warning out of the test output.
@@ -1727,6 +1728,63 @@ describe('conversation API', () => {
     expect(branchMessages.map((message) => message.content)).toEqual(
       messages.map((message) => message.content),
     );
+  });
+
+  it('holds a write reservation while branching so account deletion removes the copied chat', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'branch-delete-race@example.com');
+    const user = await UserModel.findOne({ email: 'branch-delete-race@example.com' });
+    const chat = await ChatModel.create({ userId: user!._id, title: 'Source chat' });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: user!._id,
+      role: 'user',
+      content: 'Copied message',
+    });
+
+    let releaseBranch!: () => void;
+    let notifyBranchStarted!: () => void;
+    const branchGate = new Promise<void>((resolve) => {
+      releaseBranch = resolve;
+    });
+    const branchStarted = new Promise<void>((resolve) => {
+      notifyBranchStarted = resolve;
+    });
+    const originalFindMessage = messageDAO.findByIdForChat.bind(messageDAO);
+    vi.spyOn(messageDAO, 'findByIdForChat').mockImplementation(async (...args) => {
+      notifyBranchStarted();
+      await branchGate;
+      return originalFindMessage(...args);
+    });
+
+    const branchRequest = request(app)
+      .post(`/api/conversation/${chat._id}/messages/${message._id}/branch`)
+      .set('Authorization', `Bearer ${token}`)
+      .then((response) => response);
+
+    await branchStarted;
+    const deletionWhileBranching = await request(app)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 'valid-pass-123' });
+
+    releaseBranch();
+    expect(deletionWhileBranching.status).toBe(409);
+    expect(deletionWhileBranching.body.error.code).toBe('ACCOUNT_BUSY');
+
+    const branched = await branchRequest;
+    expect(branched.status).toBe(201);
+    expect(await ChatModel.countDocuments({ userId: user!._id })).toBe(2);
+
+    const deleted = await request(app)
+      .delete('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 'valid-pass-123' });
+
+    expect(deleted.status).toBe(200);
+    expect(await UserModel.countDocuments({ _id: user!._id })).toBe(0);
+    expect(await ChatModel.countDocuments({ userId: user!._id })).toBe(0);
+    expect(await MessageModel.countDocuments({ userId: user!._id })).toBe(0);
   });
 
   it('does not allow another user to branch a conversation', async () => {

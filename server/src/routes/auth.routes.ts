@@ -2,27 +2,25 @@ import { Router } from 'express';
 import { authController } from '../controller/auth.controller.js';
 import type { AuthController } from '../controller/auth.controller.js';
 import { exportController } from '../controller/export.controller.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
-import {
-  createAuthRateLimit,
-  createPasswordChangeRateLimit,
-} from '../middleware/authRateLimit.middleware.js';
+import { requireAuth, requireAuthForDeletion } from '../middleware/auth.middleware.js';
+import { createAuthRateLimit, createPasswordChangeRateLimit } from '../middleware/authRateLimit.middleware.js';
 import { createGoogleOAuth } from '../middleware/googleOAuth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
+  deleteAccountValidators,
   googleCallbackValidators,
   changePasswordValidators,
   instructionsValidators,
+  updateMeValidators,
   loginValidators,
   registerValidators,
-  updateMeValidators,
 } from '../validators/auth.validators.js';
 
 /** Creates the auth route group, with optional controller injection for tests. */
 export function createAuthRouter(controller: AuthController = authController): Router {
   const router = Router();
-  const rateLimit = createAuthRateLimit();
   const passwordChangeRateLimit = createPasswordChangeRateLimit();
+  const rateLimit = createAuthRateLimit();
   // Inputs per route (anything not listed is ignored):
   // POST /register: body name, email, password. POST /login: body email, password.
   // GET /google: none. GET /google/callback: query code, state (and the state cookie).
@@ -35,6 +33,12 @@ export function createAuthRouter(controller: AuthController = authController): R
   router.post('/login', rateLimit, loginValidators, validate, controller.login);
   const google = createGoogleOAuth();
   router.get('/google', rateLimit, google.initialize, google.start);
+  router.get(
+    '/google/reauth',
+    rateLimit,
+    google.initialize,
+    controller.beginGoogleReauth,
+  );
   router.get(
     '/google/callback',
     rateLimit,
@@ -55,6 +59,15 @@ export function createAuthRouter(controller: AuthController = authController): R
     changePasswordValidators,
     validate,
     controller.changePassword,
+);
+  // DELETE /me: body password (password accounts only); Google accounts use the reauth cookie.
+  router.delete(
+    '/me',
+    rateLimit,
+    requireAuthForDeletion,
+    deleteAccountValidators,
+    validate,
+    controller.deleteMe,
 );
   router.get('/me/instructions', requireAuth, controller.getInstructions);
   router.put(

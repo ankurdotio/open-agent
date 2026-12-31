@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AIMessage } from '@langchain/core/messages';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { buildAgent } from './agent/agent.js';
@@ -29,7 +29,7 @@ vi.mock('./config/env.js', async (importOriginal) => {
   };
 });
 
-let mongo: MongoMemoryServer;
+let mongo: MongoMemoryReplSet;
 
 /** Creates an app with the given limit and counts how often a reply agent is used. */
 function limitedApp(limit: number | undefined) {
@@ -69,7 +69,7 @@ async function usedToday(app: ReturnType<typeof createApp>, token: string) {
 
 describe('daily message limit', () => {
   beforeAll(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongo.getUri());
   });
 

@@ -9,7 +9,13 @@ export const registerValidators = [
     .trim()
     .isLength({ min: 1, max: 60 })
     .withMessage('Name must be 1–60 characters'),
-  body('email').isString().bail().trim().isEmail().withMessage('Enter a valid email').normalizeEmail(),
+  body('email')
+    .isString()
+    .bail()
+    .trim()
+    .isEmail()
+    .withMessage('Enter a valid email')
+    .normalizeEmail({ gmail_remove_dots: false }),
   body('password')
     .isString()
     .bail()
@@ -19,7 +25,13 @@ export const registerValidators = [
 
 /** Validates and normalizes login input. */
 export const loginValidators = [
-  body('email').isString().bail().trim().isEmail().withMessage('Enter a valid email').normalizeEmail(),
+  body('email')
+    .isString()
+    .bail()
+    .trim()
+    .isEmail()
+    .withMessage('Enter a valid email')
+    .normalizeEmail({ gmail_remove_dots: false }),
   body('password').isString().notEmpty().withMessage('Password is required'),
 ];
 
@@ -31,8 +43,17 @@ export const googleCallbackValidators = [
     .matches(/^[a-f0-9]{64}$/),
 ];
 
-/** Validates and normalizes update me input */
+/** Validates input for account deletion. Google-only accounts send no password. */
+export const deleteAccountValidators = [
+  body('password')
+    .optional()
+    .isString()
+    .bail()
+    .isLength({ min: 1, max: 72 })
+    .withMessage('Password is invalid'),
+];
 
+/** Validates the two optional custom-instructions fields; a missing field is saved as empty. */
 export const updateMeValidators = [
   body('name')
     .isString()

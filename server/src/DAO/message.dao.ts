@@ -1,5 +1,5 @@
+import { Types, type ClientSession } from 'mongoose';
 import { MessageModel, type WebSource, type TokenUsage, type ToolStep } from '../models/message.model.js';
-import { Types } from 'mongoose';
 import type { TranslationLanguage } from '../agent/translateAgent.js';
 
 /**
@@ -37,8 +37,9 @@ export class MessageDAO {
     usage?: TokenUsage;
     sources?: WebSource[];
     webSearch?: boolean;
-  }) {
-    return MessageModel.create(input);
+  }, session?: ClientSession) {
+    const message = new MessageModel(input);
+    return session ? message.save({ session }) : message.save();
   }
 
   /** Lists all messages in chronological order. */
@@ -64,17 +65,9 @@ export class MessageDAO {
           $text: { $search: query },
         },
       },
-      {
-        $set: {
-          score: { $meta: 'textScore' },
-        },
-      },
-      {
-        $sort: { score: -1 },
-      },
-      {
-        $limit: 20,
-      },
+      { $set: { score: { $meta: 'textScore' } } },
+      { $sort: { score: -1 } },
+      { $limit: 20 },
       {
         $lookup: {
           from: 'chats',
@@ -90,16 +83,12 @@ export class MessageDAO {
                 },
               },
             },
-            {
-              $project: { _id: 0, title: 1 },
-            },
+            { $project: { _id: 0, title: 1 } },
           ],
           as: 'chat',
         },
       },
-      {
-        $unwind: '$chat',
-      },
+      { $unwind: '$chat' },
       {
         $project: {
           _id: 1,
@@ -121,14 +110,19 @@ export class MessageDAO {
     return MessageModel.find(messagesAfter(chatId, after)).sort({ createdAt: 1, _id: 1 }).limit(limit).exec();
   }
 
+  /** Deletes every message owned by the user. Safe to call again on retry. */
+  async deleteAllByUser(userId: string): Promise<void> {
+    await MessageModel.deleteMany({ userId }).exec();
+  }
+
   /** Deletes all messages belonging to a chat. */
   async deleteByChat(chatId: string): Promise<void> {
     await MessageModel.deleteMany({ chatId }).exec();
   }
 
   /** Finds a message inside a chat. */
-  async findByIdForChat(messageId: string, chatId: string) {
-    return MessageModel.findOne({ _id: messageId, chatId }).exec();
+  async findByIdForChat(messageId: string, chatId: string, session?: ClientSession) {
+    return MessageModel.findOne({ _id: messageId, chatId }).session(session ?? null).exec();
   }
 
   /** Finds an assistant message only when it belongs to this user and chat. */
@@ -178,6 +172,7 @@ export class MessageDAO {
     selectedId: string,
     limit: number,
     after?: { createdAt: Date; id: string },
+    session?: ClientSession,
   ) {
     const conditions: Record<string, unknown>[] = [
       {
@@ -200,6 +195,7 @@ export class MessageDAO {
     return MessageModel.find({ chatId, $and: conditions })
       .sort({ createdAt: 1, _id: 1 })
       .limit(limit)
+      .session(session ?? null)
       .exec();
   }
 
@@ -213,7 +209,7 @@ export class MessageDAO {
     toolSteps: ToolStep[];
     usage?: TokenUsage;
     sources?: WebSource[];
-  }) {
+  }, session?: ClientSession) {
     return MessageModel.findOneAndUpdate(
       {
         _id: input.messageId,
@@ -234,7 +230,7 @@ export class MessageDAO {
           ...(!input.usage ? { usage: 1 } : {}),
         },
       },
-      { new: true, runValidators: true },
+      { new: true, runValidators: true, ...(session ? { session } : {}) },
     ).exec();
   }
 

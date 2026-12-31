@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { request, setAccessToken, setUnauthorizedHandler } from '../api/client.ts';
+import { clearDeletionRetry, readDeletionRetry } from './deletionRetry.ts';
 
-export type User = { id: string; name: string; email: string };
+export type User = { id: string; name: string; email: string; hasPassword: boolean };
 type AuthValue = {
   user: User | null;
   loading: boolean;
@@ -22,6 +23,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(() => setUser(null));
+    const deletionRetry = readDeletionRetry();
+    if (deletionRetry) {
+      setAccessToken(deletionRetry.accessToken);
+      setUser(deletionRetry.user);
+      setHasPassword(deletionRetry.user.hasPassword);
+      setLoading(false);
+      return () => setUnauthorizedHandler(() => undefined);
+    }
     request<{ accessToken: string }>('/auth/refresh', { method: 'POST' }, false)
       .then(({ accessToken }) => {
         setAccessToken(accessToken);
@@ -39,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   async function authenticate(path: '/auth/login' | '/auth/register', body: object): Promise<void> {
+    clearDeletionRetry();
     const result = await request<AuthResult>(path, { method: 'POST', body: JSON.stringify(body) });
     setAccessToken(result.accessToken);
     setUser(result.user);
@@ -56,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           await request('/auth/logout', { method: 'POST' });
         } finally {
+          clearDeletionRetry();
           setAccessToken(null);
           setUser(null);
         }

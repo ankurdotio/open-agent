@@ -18,6 +18,7 @@ An open-source AI chat assistant whose abilities come from tools (plugins), star
 - `compose.prod.yaml` will hold production-only settings; it is being added by the Production Docker setup issue.
 
 Compose merges lists such as `ports` and `volumes`, so keep environment-specific settings out of the shared base.
+The development override starts MongoDB as a single-node replica set because authenticated writes and account deletion use transactions. Production deployments must also configure `MONGO_URI` to a replica set or sharded MongoDB cluster.
 
 Inspect the merged development config with `docker compose config`, or inspect only the base with `docker compose -f compose.yaml config`.
 

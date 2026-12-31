@@ -2,7 +2,7 @@ import type { UserDAO } from '../DAO/user.dao.js';
 import { EventEmitter } from 'node:events';
 import { AIMessageChunk } from '@langchain/core/messages';
 import type { Request, Response } from 'express';
-import mongoose from 'mongoose';
+import mongoose, { type ClientSession } from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
 import type { buildAgent } from '../agent/agent.js';
 import type { SummaryAgent } from '../agent/summaryAgent.js';
@@ -13,6 +13,16 @@ import type { MessageDAO } from '../DAO/message.dao.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
 import { sendMessageValidators } from '../validators/chat.validators.js';
 import { ChatController } from './chat.controller.js';
+
+vi.mock('../middleware/auth.middleware.js', () => ({
+  getWriteReservationSignal: vi.fn(() => new AbortController().signal),
+  withWriteFence: vi.fn(
+    async (
+      _req: Request,
+      operation: (session: ClientSession) => Promise<unknown>,
+    ): Promise<unknown> => operation({} as ClientSession),
+  ),
+}));
 
 type Agent = ReturnType<typeof buildAgent>;
 
@@ -140,7 +150,10 @@ describe('ChatController sendMessage abort handling', () => {
 
     expect(capturedSignal?.aborted).toBe(true);
     expect(createMessage).toHaveBeenCalledTimes(1);
-    expect(createMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', content: 'Hello' }));
+    expect(createMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'user', content: 'Hello' }),
+      expect.anything(),
+    );
     expect(res.chunks.join('')).not.toContain('event: done');
     expect(getTitleAgent).not.toHaveBeenCalled();
     expect(getFollowUpAgent).not.toHaveBeenCalled();
@@ -200,7 +213,10 @@ describe('ChatController sendMessage abort handling', () => {
 
     expect(streamSpy).not.toHaveBeenCalled();
     expect(createMessage).toHaveBeenCalledTimes(1);
-    expect(createMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', content: 'Hello' }));
+    expect(createMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'user', content: 'Hello' }),
+      expect.anything(),
+    );
     expect(res.chunks.join('')).not.toContain('event: done');
     expect(getTitleAgent).not.toHaveBeenCalled();
     expect(getFollowUpAgent).not.toHaveBeenCalled();

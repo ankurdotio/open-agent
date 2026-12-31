@@ -6,6 +6,7 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthController } from './controller/auth.controller.js';
 import type { ChatController } from './controller/chat.controller.js';
+import { userDAO } from './DAO/user.dao.js';
 import { errorMiddleware } from './middleware/error.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
@@ -36,6 +37,8 @@ function authApp() {
     changePassword: spyHandler(),
     getInstructions: spyHandler(),
     updateInstructions: spyHandler(),
+    beginGoogleReauth: spyHandler(),
+    deleteMe: spyHandler(),
   };
   const app = express();
   app.use(express.json());
@@ -67,7 +70,13 @@ function chatApp() {
 }
 
 // Expected errors are logged as JSON; keep the test output quiet.
-beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => undefined));
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(userDAO, 'findAuthState').mockResolvedValue({});
+  vi.spyOn(userDAO, 'beginWrite').mockResolvedValue('test-reservation-id');
+  vi.spyOn(userDAO, 'renewWrite').mockResolvedValue(true);
+  vi.spyOn(userDAO, 'endWrite').mockResolvedValue();
+});
 afterEach(() => void vi.restoreAllMocks());
 
 const validRegister = { name: 'Student', email: 'student@example.com', password: 'valid-pass-123' };
@@ -313,6 +322,51 @@ describe('chat route validation', () => {
 
     expect(response.status).toBe(401);
     expect(controller.sendMessage.received).toHaveLength(0);
+  });
+
+  it('reserves account writes for all four PATCH conversation routes', async () => {
+    const { app } = chatApp();
+    const requests = [
+      request(app)
+        .patch(`/api/conversation/${OBJECT_ID}`)
+        .set('Authorization', bearer)
+        .send({ title: 'New name' }),
+      request(app)
+        .patch(`/api/conversation/${OBJECT_ID}/pin`)
+        .set('Authorization', bearer)
+        .send({ pinned: true }),
+      request(app)
+        .patch(`/api/conversation/${OBJECT_ID}/tools`)
+        .set('Authorization', bearer)
+        .send({ disabledTools: [] }),
+      request(app)
+        .patch(`/api/conversation/${OBJECT_ID}/style`)
+        .set('Authorization', bearer)
+        .send({ style: 'concise' }),
+    ];
+
+    const responses = await Promise.all(requests);
+
+    for (const response of responses) {
+      expect(response.status).toBe(200);
+    }
+    expect(userDAO.beginWrite).toHaveBeenCalledTimes(4);
+    expect(userDAO.endWrite).toHaveBeenCalledTimes(4);
+  });
+
+  it('reserves an account write for the full branch request', async () => {
+    const { app, controller } = chatApp();
+
+    await request(app)
+      .post(`/api/conversation/${OBJECT_ID}/messages/${OBJECT_ID}/branch`)
+      .set('Authorization', bearer)
+      .expect(200);
+
+    expect(userDAO.beginWrite).toHaveBeenCalledWith(OBJECT_ID);
+    expect(controller.branchMessage.received).toEqual([
+      { conversationId: OBJECT_ID, messageId: OBJECT_ID },
+    ]);
+    expect(userDAO.endWrite).toHaveBeenCalledWith(OBJECT_ID, 'test-reservation-id');
   });
 
   it('ignores query values on list and does not need any input', async () => {

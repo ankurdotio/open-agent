@@ -24,13 +24,20 @@ export function createGoogleOAuth() {
 
   if (oauth) {
     // Passport adds its default endpoints to the options object.
-    authenticator.use(new GoogleBearerStrategy({ ...oauth }, (_accessToken, _refreshToken, profile, done) => {
-      const verifiedEmail = profile.emails?.find(({ verified }) => verified === true)?.value;
-      const email = verifiedEmail && validator.isEmail(verifiedEmail) && validator.normalizeEmail(verifiedEmail);
-      if (typeof profile.id !== 'string' || !profile.id || !email) return done(null, false);
-      const user: Express.User = { googleIdentity: { googleId: profile.id, email, name: profile.displayName } };
-      done(null, user);
-    }));
+    authenticator.use(
+      new GoogleBearerStrategy({ ...oauth }, (_accessToken, _refreshToken, profile, done) => {
+        const verifiedEmail = profile.emails?.find(({ verified }) => verified === true)?.value;
+        const email =
+          verifiedEmail &&
+          validator.isEmail(verifiedEmail) &&
+          validator.normalizeEmail(verifiedEmail, { gmail_remove_dots: false });
+        if (typeof profile.id !== 'string' || !profile.id || !email) return done(null, false);
+        const user: Express.User = {
+          googleIdentity: { googleId: profile.id, email, name: profile.displayName },
+        };
+        done(null, user);
+      }),
+    );
   }
 
   const start: RequestHandler = (req, res, next) => {
@@ -41,7 +48,11 @@ export function createGoogleOAuth() {
     }
     const state = randomBytes(32).toString('hex');
     res.cookie(stateCookie, state, { ...cookieOptions, maxAge: 10 * 60 * 1000 });
-    authenticator.authenticate('google', { ...authOptions, scope: ['openid', 'email', 'profile'], state })(req, res, next);
+    authenticator.authenticate('google', { ...authOptions, scope: ['openid', 'email', 'profile'], state })(
+      req,
+      res,
+      next,
+    );
   };
 
   const callback: RequestHandler = (req, res, next) => {
@@ -58,19 +69,26 @@ export function createGoogleOAuth() {
     }
     const { state } = matchedData<{ state: string }>(req);
     // Validate state before Passport exchanges the code; no Passport session is used.
-    if (typeof expectedState !== 'string' || !/^[a-f0-9]{64}$/.test(expectedState) ||
-      !timingSafeEqual(Buffer.from(state), Buffer.from(expectedState))) {
+    if (
+      typeof expectedState !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(expectedState) ||
+      !timingSafeEqual(Buffer.from(state), Buffer.from(expectedState))
+    ) {
       res.redirect('/login?google=failed');
       return;
     }
-    authenticator.authenticate('google', authOptions, (error: unknown, user?: Express.User | false | null) => {
-      if (error || !user || !user.googleIdentity) {
-        res.redirect('/login?google=failed');
-        return;
-      }
-      req.user = user;
-      next();
-    })(req, res, next);
+    authenticator.authenticate(
+      'google',
+      authOptions,
+      (error: unknown, user?: Express.User | false | null) => {
+        if (error || !user || !user.googleIdentity) {
+          res.redirect('/login?google=failed');
+          return;
+        }
+        req.user = user;
+        next();
+      },
+    )(req, res, next);
   };
 
   return { initialize: authenticator.initialize(), start, callback };

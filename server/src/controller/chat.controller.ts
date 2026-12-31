@@ -1,4 +1,4 @@
-import type { RequestHandler, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
@@ -37,6 +37,10 @@ import { dailyUsageDAO, nextReset } from '../DAO/dailyUsage.dao.js';
 import type { DailyUsageDAO } from '../DAO/dailyUsage.dao.js';
 import { searchWeb, validateCitations, webSearchContext } from '../services/webSearch.service.js';
 import type { WebSource } from '../models/message.model.js';
+import {
+  getWriteReservationSignal,
+  withWriteFence,
+} from '../middleware/auth.middleware.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle, extraPrompt?: string) => Agent;
@@ -115,7 +119,9 @@ export class ChatController {
   /** Renames a conversation owned by the signed-in user. */
   rename: RequestHandler = async (req, res) => {
     const { conversationId, title } = matchedData<{ conversationId: string; title: string }>(req);
-    const conversation = await this.chats.updateTitleForUser(conversationId, req.userId!, title);
+    const conversation = await withWriteFence(req, (session) =>
+      this.chats.updateTitleForUser(conversationId, req.userId!, title, session),
+    );
     if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
@@ -127,7 +133,9 @@ export class ChatController {
       pinned: boolean;
     }>(req);
 
-    const conversation = await this.chats.updatePinForUser(conversationId, req.userId!, pinned);
+    const conversation = await withWriteFence(req, (session) =>
+      this.chats.updatePinForUser(conversationId, req.userId!, pinned, session),
+    );
 
     if (!conversation) {
       throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
@@ -151,13 +159,16 @@ export class ChatController {
       throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
     }
 
-    const branchChat = await this.chats.create(userId);
-    const branchId = branchChat._id.toString();
     const title = `${sourceChat.title} (branch)`.slice(0, 80);
-
-    try {
-      await this.chats.updateTitle(branchId, title);
-
+    const conversation = await withWriteFence(req, async (session) => {
+      const branchChat = await this.chats.create(
+        userId,
+        sourceChat.disabledTools,
+        sourceChat.style,
+        session,
+      );
+      const branchId = branchChat._id.toString();
+      await this.chats.updateTitle(branchId, title, session);
       const batchSize = 100;
       let after: { createdAt: Date; id: string } | undefined;
 
@@ -168,6 +179,7 @@ export class ChatController {
           selectedMessage._id.toString(),
           batchSize,
           after,
+          session,
         );
 
         if (batch.length === 0) break;
@@ -182,7 +194,7 @@ export class ChatController {
             ...(message.usage ? { usage: message.usage } : {}),
             ...(message.sources?.length ? { sources: message.sources } : {}),
             ...(message.webSearch ? { webSearch: message.webSearch } : {}),
-          });
+          }, session);
         }
 
         const lastMessage = batch[batch.length - 1];
@@ -194,13 +206,13 @@ export class ChatController {
         if (batch.length < batchSize) break;
       }
 
-      const conversation = await this.chats.findByIdForUser(branchId, userId);
-      sendSuccess(res, 201, 'Conversation branched', { conversation });
-    } catch (error) {
-      await this.messages.deleteByChat(branchId);
-      await this.chats.deleteById(branchId);
-      throw error;
-    }
+      const branchedConversation = await this.chats.findByIdForUser(branchId, userId, session);
+      if (!branchedConversation) {
+        throw new AppError(500, 'BRANCH_CREATION_FAILED', 'The branched conversation could not be loaded');
+      }
+      return branchedConversation;
+    });
+    sendSuccess(res, 201, 'Conversation branched', { conversation });
   };
 
   /** Replaces the tool settings for a conversation owned by the caller. */
@@ -209,19 +221,19 @@ export class ChatController {
       conversationId: string;
       disabledTools: string[];
     }>(req);
-    const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
-
-    if (!conversation) {
-      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
-    }
-
+    const conversation = await withWriteFence(req, (session) =>
+      this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools, session),
+    );
+    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     sendSuccess(res, 200, 'Conversation tools updated', { conversation });
   };
 
   /** Changes the response style of a conversation owned by the caller. */
   updateStyle: RequestHandler = async (req, res) => {
     const { conversationId, style } = matchedData<{ conversationId: string; style: ResponseStyle }>(req);
-    const conversation = await this.chats.updateStyleForUser(conversationId, req.userId!, style);
+    const conversation = await withWriteFence(req, (session) =>
+      this.chats.updateStyleForUser(conversationId, req.userId!, style, session),
+    );
     if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     sendSuccess(res, 200, 'Conversation style updated', { conversation });
   };
@@ -326,6 +338,7 @@ export class ChatController {
 
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
+    const reservationSignal = getWriteReservationSignal(req);
     const style = existing?.style ?? initialStyle ?? DEFAULT_RESPONSE_STYLE;
     const instructions = await this.users.findInstructions(userId);
 
@@ -338,7 +351,7 @@ export class ChatController {
     let chat;
     try {
       await this.useDailyMessage(userId);
-      chat = existing ?? (await this.chats.create(userId, disabledTools, style));
+      chat = existing ?? (await withWriteFence(req, (session) => this.chats.create(userId, disabledTools, style, session)));
     } catch (error) {
       if (existingId) activeGenerationChats.delete(existingId);
       throw error;
@@ -362,17 +375,20 @@ export class ChatController {
     // Suggest follow-up questions after the answer is sent; they never delay or break the reply.
     let suggestionsTask: Promise<void> | undefined;
 
+    const onReservationLost = () => abortController.abort();
+    if (reservationSignal.aborted) {
+      abortController.abort();
+    } else {
+      reservationSignal.addEventListener('abort', onReservationLost, { once: true });
+    }
+
     try {
-      const userMessage = await this.messages.create({
-        chatId,
-        userId,
-        role: 'user',
-        content,
-        ...(webSearch ? { webSearch } : {}),
-      });
+      const userMessage = await withWriteFence(req, (session) =>
+        this.messages.create({ chatId, userId, role: 'user', content, ...(webSearch ? { webSearch } : {}) }, session),
+      );
 
       // Update chat activity as soon as the user's message is saved.
-      await this.chats.touch(chatId);
+      await withWriteFence(req, (session) => this.chats.touch(chatId, session));
 
       // Load up to PROMPT_MESSAGE_LIMIT newest unsummarized messages and enforce PROMPT_TOKEN_BUDGET.
       // If the backlog exceeds either bound, disclose the omitted count explicitly in the prompt.
@@ -399,7 +415,6 @@ export class ChatController {
       res.flushHeaders();
 
       const stopPing = startSsePing(res);
-
       writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
 
       // One basic search request, only when this message opted in. Provider
@@ -460,37 +475,36 @@ export class ChatController {
           if (event.type === 'done') {
             const citedText = sources.length > 0 ? validateCitations(event.text, sources) : event.text;
             const finalText = searchNotice ? `${searchNotice}\n\n${citedText}` : citedText;
-            const assistantMessage = await this.messages.create({
-              chatId,
-              userId,
-              role: 'assistant',
-              content: finalText,
+            const assistantMessage = await withWriteFence(req, (session) =>
+              this.messages.create(
+                {
+                  chatId,
+                  userId,
+                  role: 'assistant',
+                  content: finalText,
+                  toolsUsed: event.toolsUsed,
+                  toolSteps: event.toolSteps,
+                  sources: sources.length ? sources : event.sources,
+                  ...(event.usage ? { usage: event.usage } : {}),
+                },
+                session,
+              ),
+            );
+            if (chat.title === DEFAULT_CHAT_TITLE && !abortController.signal.aborted && isOpen(res)) {
+              titleTask = this.nameConversation(req, chatId, citedText, abortController.signal);
+            }
+            if (isOpen(res)) writeSseEvent(res, {
+              type: 'done',
+              messageId: assistantMessage._id.toString(),
+              text: finalText,
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
               ...(event.usage ? { usage: event.usage } : {}),
               sources: sources.length ? sources : event.sources,
             });
-
-            // Generate the title only after the first successful assistant reply.
-            if (chat.title === DEFAULT_CHAT_TITLE && !abortController.signal.aborted && isOpen(res)) {
-              titleTask = this.nameConversation(chatId, citedText, abortController.signal);
-            }
-
-            // The answer is saved, so the user may send again while the title and suggestions load.
             releaseGuard();
-
-            // A stopped or disconnected request gets no further events or model calls.
             if (!abortController.signal.aborted && isOpen(res)) {
               const messageId = assistantMessage._id.toString();
-              writeSseEvent(res, {
-                type: 'done',
-                messageId,
-                text: finalText,
-                toolsUsed: event.toolsUsed,
-                toolSteps: event.toolSteps,
-                ...(event.usage ? { usage: event.usage } : {}),
-                sources: sources.length ? sources : event.sources,
-              });
               suggestionsTask = this.suggestFollowUps(content, finalText, abortController.signal).then((suggestions) => {
                 if (suggestions && isOpen(res)) {
                   writeSseEvent(res, { type: 'suggestions', conversationId: chatId, messageId, suggestions });
@@ -515,7 +529,12 @@ export class ChatController {
           });
         }
       } finally {
-        const title = await titleTask;
+        let title: string | undefined;
+        try {
+          title = await titleTask;
+        } catch (error) {
+          console.error('Failed to generate conversation title.', error);
+        }
         if (title && !abortController.signal.aborted && isOpen(res)) {
           writeSseEvent(res, { type: 'title', conversationId: chatId, title });
         }
@@ -523,10 +542,10 @@ export class ChatController {
 
         stopPing();
         res.off('close', onClose);
-
         if (isOpen(res)) res.end();
       }
     } finally {
+      reservationSignal.removeEventListener('abort', onReservationLost);
       // Always release the guard, even if saving or generation fails.
       releaseGuard();
     }
@@ -536,6 +555,7 @@ export class ChatController {
   regenerate: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
     const userId = req.userId!;
+    const reservationSignal = getWriteReservationSignal(req);
 
     const chat = await this.findOwned(conversationId, userId);
 
@@ -551,6 +571,12 @@ export class ChatController {
     activeGenerationChats.add(conversationId);
 
     const abortController = new AbortController();
+    const onReservationLost = () => abortController.abort();
+    if (reservationSignal.aborted) {
+      abortController.abort();
+    } else {
+      reservationSignal.addEventListener('abort', onReservationLost, { once: true });
+    }
 
     try {
       // Read one snapshot while this request owns the generation guard.
@@ -636,15 +662,22 @@ export class ChatController {
               break;
             }
 
-            const updatedMessage = await this.messages.updateAssistantForRegeneration({
-              messageId: assistantMessage._id.toString(),
-              chatId: conversationId,
-              userId,
-              content: finalText,
-              toolsUsed: event.toolsUsed,
-              toolSteps: event.toolSteps,
-              usage: event.usage,
-              sources: sources.length ? sources : event.sources,
+            const updatedMessage = await withWriteFence(req, async (session) => {
+              const updated = await this.messages.updateAssistantForRegeneration(
+                {
+                  messageId: assistantMessage._id.toString(),
+                  chatId: conversationId,
+                  userId,
+                  content: finalText,
+                  toolsUsed: event.toolsUsed,
+                  toolSteps: event.toolSteps,
+                  sources: sources.length ? sources : event.sources,
+                  usage: event.usage,
+                },
+                session,
+              );
+              if (updated) await this.chats.touch(conversationId, session);
+              return updated;
             });
 
             if (!updatedMessage) {
@@ -653,12 +686,6 @@ export class ChatController {
                 message: 'The assistant answer could not be updated. Please try again.',
               });
               break;
-            }
-
-            try {
-              await this.chats.touch(conversationId);
-            } catch (error) {
-              console.error('Failed to update conversation activity.', error);
             }
 
             writeSseEvent(res, {
@@ -693,6 +720,7 @@ export class ChatController {
     } finally {
       // Always release the guard, even if validation or generation fails.
       activeGenerationChats.delete(conversationId);
+      reservationSignal.removeEventListener('abort', onReservationLost);
     }
   };
 
@@ -810,12 +838,12 @@ export class ChatController {
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */
   private async nameConversation(
+    req: Request,
     chatId: string,
     assistantReply: string,
     signal: AbortSignal,
   ): Promise<string | undefined> {
     if (signal.aborted) return undefined;
-
     let title: string;
     let firstMessage: string;
 
@@ -846,7 +874,9 @@ export class ChatController {
     }
     if (signal.aborted) return undefined;
     try {
-      const updatedChat = await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await withWriteFence(req, (session) =>
+        this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title, session),
+      );
       return updatedChat?.title;
     } catch (error) {
       if (signal.aborted || isCallerAbort(error, signal)) return undefined;

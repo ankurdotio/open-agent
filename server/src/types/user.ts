@@ -24,6 +24,7 @@ export interface PublicUser {
   id: string;
   name: string;
   email: string;
+  hasPassword: boolean;
 }
 
 /** Optional text a user saves to shape every assistant reply. */

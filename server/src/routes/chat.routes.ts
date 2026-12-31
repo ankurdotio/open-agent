@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { ChatController } from '../controller/chat.controller.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, withWriteReservation } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
   branchMessageValidators,
@@ -30,15 +30,39 @@ export function createChatRouter(controller: ChatController): Router {
   // GET /:conversationId and GET /:conversationId/messages: param conversationId.
 
   router.use(requireAuth);
-
-  router.post('/', sendMessageValidators, validate, controller.sendMessage);
-  router.post('/:conversationId/regenerate', conversationIdValidators, validate, controller.regenerate);
+  router.post('/', sendMessageValidators, validate, withWriteReservation(controller.sendMessage));
+  router.post(
+    '/:conversationId/regenerate',
+    conversationIdValidators,
+    validate,
+    withWriteReservation(controller.regenerate),
+  );
   router.get('/', controller.list);
   router.get('/search', searchConversationValidators, validate, controller.search);
-  router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
-  router.patch('/:conversationId/pin', pinConversationValidators, validate, controller.pin);
-  router.patch('/:conversationId/tools', conversationToolsValidators, validate, controller.updateTools);
-  router.patch('/:conversationId/style', conversationStyleValidators, validate, controller.updateStyle);
+  router.patch(
+    '/:conversationId',
+    renameConversationValidators,
+    validate,
+    withWriteReservation(controller.rename),
+  );
+  router.patch(
+    '/:conversationId/tools',
+    conversationToolsValidators,
+    validate,
+    withWriteReservation(controller.updateTools),
+  );
+  router.patch(
+    '/:conversationId/pin',
+    pinConversationValidators,
+    validate,
+    withWriteReservation(controller.pin),
+  );
+  router.patch(
+    '/:conversationId/style',
+    conversationStyleValidators,
+    validate,
+    withWriteReservation(controller.updateStyle),
+  );
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
   router.post(
     '/:conversationId/messages/:messageId/translate',
@@ -50,7 +74,7 @@ export function createChatRouter(controller: ChatController): Router {
     '/:conversationId/messages/:messageId/branch',
     branchMessageValidators,
     validate,
-    controller.branchMessage,
+    withWriteReservation(controller.branchMessage),
   );
   router.get('/:conversationId', conversationIdValidators, validate, controller.get);
 

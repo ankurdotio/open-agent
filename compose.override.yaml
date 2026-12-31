@@ -1,6 +1,15 @@
 # Loaded automatically by `docker compose up`. Development only.
 services:
 
+  mongo:
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mongosh --quiet --eval \"try { quit(rs.status().myState === 1 ? 0 : 1) } catch (error) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }); quit(1) }\"",
+        ]
+
   server:
     build:
       target: dev
@@ -12,6 +21,7 @@ services:
       - "3000:3000"
     environment:
       NODE_ENV: development
+      MONGO_URI: mongodb://mongo:27017/chat?replicaSet=rs0
 
   client:
     build:
