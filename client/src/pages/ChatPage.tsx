@@ -181,7 +181,7 @@ function scrollRangeIntoView(container: HTMLElement, range: Range) {
 
 // Chatpage Props type
 interface ChatPageProps {
-  onChatActivityChange: (active: boolean) => void;
+  onChatActivityChange?: (active: boolean) => void;
 }
 
 export function ChatPage({
@@ -390,7 +390,7 @@ export function ChatPage({
   }, [activeMatchIndex, chatId, findOpen, findQuery, messages, messagesLoading]);
 // On Activity Change
   useEffect(() => {
-    onChatActivityChange(busy);
+    onChatActivityChange?.(busy);
   }, [busy, onChatActivityChange]);
 
   useEffect(() => {
@@ -869,7 +869,7 @@ export function ChatPage({
       if (requestId === regenerationId.current) {
         regenerationInProgress.current = false;
         setBusy(false);
-        onChatActivityChange(false);
+        onChatActivityChange?.(false);
       }
     }
   }
