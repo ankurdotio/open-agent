@@ -1,3 +1,5 @@
+import useOnlineStatus from '../hooks/useOnlineStatus.ts';
+import OfflineBanner from '../components/OfflineBanner.tsx';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
@@ -12,6 +14,7 @@ import {
   streamRegenerate,
   updateChatStyle,
   updateChatTools,
+  type ActiveTool,
   type Chat,
   type ChatAttachment,
   type Message,
@@ -35,7 +38,6 @@ import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
 import { useShortcuts } from '../hooks/useShortcuts.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
-type ActiveTool = { name: string; status: 'started' | 'finished' };
 type ChatDialog = 'search' | 'switcher' | 'shortcuts';
 
 const SCROLL_UP_TOLERANCE = 4;
@@ -69,6 +71,7 @@ export function isNearBottom(
 }
 
 export function ChatPage() {
+  const online = useOnlineStatus();
   const { chatId } = useParams();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -85,6 +88,9 @@ export function ChatPage() {
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  const drawerWasOpen = useRef(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
@@ -171,7 +177,9 @@ export function ChatPage() {
       setBusy(false);
     }
 
-    setActiveTools([]);
+    // The first message navigates from /chats to /chats/:id while the reply is still streaming.
+    const isStartedChatStream = chatId !== undefined && startedChatId.current === chatId;
+    if (!isStartedChatStream) setActiveTools([]);
     abortVoice();
     setError('');
     setAttachment(undefined);
@@ -181,7 +189,7 @@ export function ChatPage() {
       resetAutoScroll();
       setSettledChatId(undefined);
       setMessages([]);
-    } else if (startedChatId.current === chatId) {
+    } else if (isStartedChatStream) {
       // A chat created by the first message already shows that message and its streaming reply.
       startedChatId.current = null;
     } else {
@@ -379,7 +387,7 @@ export function ChatPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = prompt.trim();
-    if (!content || busy || savingTools || pendingStyle) return;
+    if (!online || !content || busy || savingTools || pendingStyle) return;
     const submittedChatId = chatId;
     const submittedDisabledTools = disabledTools;
     const submittedStyle = style;
@@ -493,8 +501,17 @@ export function ChatPage() {
         } else if (event.type === 'tool') {
           if (event.status === 'started') setAnnouncement(`Using ${event.name.replace(/[_-]+/g, ' ')}`);
           setActiveTools((current) => {
-            const existing = current.filter((tool) => tool.name !== event.name);
-            return [...existing, { name: event.name, status: event.status }];
+            const existing = current.find((tool) => tool.id === event.id);
+            const input = event.input ?? existing?.input;
+            const updated: ActiveTool = {
+              id: event.id,
+              name: event.name,
+              status: event.status,
+              ...(input !== undefined ? { input } : {}),
+            };
+            return existing
+              ? current.map((tool) => (tool.id === event.id ? updated : tool))
+              : [...current, updated];
           });
         } else if (event.type === 'done') {
           completed = true;
@@ -506,12 +523,13 @@ export function ChatPage() {
               .map((message) =>
                 message.id === messageId
                   ? {
-                    ...message,
-                    id: event.messageId,
-                    content: event.text,
-                    toolsUsed: event.toolsUsed,
-                    usage: event.usage,
-                  }
+                      ...message,
+                      id: event.messageId,
+                      content: event.text,
+                      toolsUsed: event.toolsUsed,
+                      toolSteps: event.toolSteps ?? [],
+                      usage: event.usage,
+                    }
                   : message,
               ),
           );
@@ -632,7 +650,6 @@ export function ChatPage() {
       navigate(`/chats/${event.conversationId}`, { replace: true });
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
-
       setMessages((current) =>
         current.map((message) =>
           message.id === 'assistant-pending'
@@ -644,8 +661,17 @@ export function ChatPage() {
       if (!responseIsVisible) return;
       if (event.status === 'started') setAnnouncement(`Using ${event.name.replace(/[_-]+/g, ' ')}`);
       setActiveTools((current) => {
-        const existing = current.filter((tool) => tool.name !== event.name);
-        return [...existing, { name: event.name, status: event.status }];
+        const existing = current.find((tool) => tool.id === event.id);
+        const input = event.input ?? existing?.input;
+        const updated: ActiveTool = {
+          id: event.id,
+          name: event.name,
+          status: event.status,
+          ...(input !== undefined ? { input } : {}),
+        };
+        return existing
+          ? current.map((tool) => (tool.id === event.id ? updated : tool))
+          : [...current, updated];
       });
     } else if (event.type === 'done') {
       if (controller && streamControllerRef.current === controller) setStreaming(false);
@@ -658,6 +684,7 @@ export function ChatPage() {
           role: 'assistant',
           content: event.text,
           toolsUsed: event.toolsUsed,
+          toolSteps: event.toolSteps ?? [],
           ...(event.usage ? { usage: event.usage } : {}),
         };
 
@@ -687,9 +714,86 @@ export function ChatPage() {
     }
   }
 
+  useEffect(() => {
+    const callback = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && sidebarOpen && window.matchMedia('(max-width: 767px)').matches) {
+        collapseSidebar();
+      }
+    };
+    window.addEventListener('keydown', callback);
+    return () => window.removeEventListener('keydown', callback);
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    if (!window.matchMedia('(max-width: 767px)').matches) return;
+
+    if (!sidebarOpen) {
+      if (!drawerWasOpen.current) return;
+      drawerWasOpen.current = false;
+      menuButtonRef.current?.focus()
+      return 
+    } 
+
+    drawerWasOpen.current = true;
+    const timer = window.setTimeout(() => {
+      drawerRef.current?.focus();
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    if (!sidebarOpen || !window.matchMedia('(max-width: 767px)').matches) return;
+
+    function handleTab(event: KeyboardEvent) {
+      if (event.key !== 'Tab') return;
+
+      const drawer = drawerRef.current;
+      if (!drawer) return;
+
+      const focusable = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+
+      if (!focusable.length) {
+        event.preventDefault();
+        drawer.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener('keydown', handleTab);
+    return () => document.removeEventListener('keydown', handleTab);
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)');
+
+    const callback = (e: MediaQueryListEvent) => {
+      if (!e.matches) setSidebarOpen(false);
+    };
+
+    media.addEventListener('change', callback);
+    return () => media.removeEventListener('change', callback);
+  }, []);
+
   return (
     <div className="flex h-dvh min-h-120 bg-background">
       <ChatSidebar
+        drawerRef={drawerRef}
         chats={chats}
         status={chatsStatus}
         chatId={chatId}
@@ -704,9 +808,14 @@ export function ChatPage() {
         onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar}
       />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+
+      <main
+        inert={sidebarOpen && window.matchMedia('(max-width: 767px)').matches}
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+      >
         <ReplyAnnouncer message={announcement} />
         <AppHeader
+          menuButtonRef={menuButtonRef}
           title={title}
           sidebarCollapsed={sidebarCollapsed}
           onMenuClick={openSidebar}
@@ -716,6 +825,7 @@ export function ChatPage() {
           busy={busy}
           onShortcutsClick={() => openDialog('shortcuts')}
         />
+        {!online && <OfflineBanner />}
         <div className="relative min-h-0 flex-1">
           <section
             ref={scrollContainerRef}
@@ -786,7 +896,7 @@ export function ChatPage() {
           </div>
           <MessageInput
             value={prompt}
-            busy={busy || savingTools || Boolean(pendingStyle)}
+            busy={busy || savingTools || Boolean(pendingStyle) || !online}
             streaming={streaming}
             attachment={attachment}
             attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
