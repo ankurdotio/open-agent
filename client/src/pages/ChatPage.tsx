@@ -231,6 +231,7 @@ export function ChatPage({
   const input = useRef<HTMLTextAreaElement>(null);
   const startedChatId = useRef<string | null>(null);
   const savedStyleCount = useRef(0);
+  const titleVersion = useRef(0);
   const currentChatId = useRef(chatId);
   const streamControllerRef = useRef<AbortController | null>(null);
   const regenerationId = useRef(0);
@@ -930,14 +931,21 @@ export function ChatPage({
 
   function refreshChat(chatId: string) {
     const countBefore = savedStyleCount.current;
+    const titleVersionBefore = titleVersion.current;
     getChat(chatId)
       .then((updatedChat) => {
         // A style saved while this request was loading is newer than the one in its response.
         const keepStyle = savedStyleCount.current !== countBefore;
+        // The generated title can arrive while this request was loading and be newer too.
+        const keepTitle = titleVersion.current !== titleVersionBefore;
         setChats((current) =>
           current.map((chat) => {
             if (chat.id !== chatId) return chat;
-            return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
+            return {
+              ...updatedChat,
+              ...(keepStyle ? { style: chat.style } : {}),
+              ...(keepTitle ? { title: chat.title } : {}),
+            };
           }),
         );
       })
@@ -980,7 +988,7 @@ export function ChatPage({
           disabledTools: initialTools,
           style: initialStyle,
         },
-        ...current,
+        ...current.filter((chat) => chat.id !== event.conversationId),
       ]);
       refreshChat(event.conversationId);
       if (!responseIsVisible) return;
@@ -1050,6 +1058,7 @@ export function ChatPage({
         return [...current, reply];
       });
     } else if (event.type === 'title') {
+      titleVersion.current += 1;
       setChats((current) =>
         current.map((chat) => (chat.id === event.conversationId ? { ...chat, title: event.title } : chat)),
       );

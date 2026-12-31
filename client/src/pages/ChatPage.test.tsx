@@ -1229,6 +1229,46 @@ vi.stubGlobal('matchMedia', () => ({
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
+  it('keeps the generated title when a slower chat refresh returns the old title', async () => {
+    let finishRefresh!: (response: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          return new Response(
+            'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n' +
+              'event: done\ndata: {"messageId":"reply-1","text":"Hello back","toolsUsed":[]}\n\n' +
+              'event: title\ndata: {"conversationId":"chat-new","title":"Friendly Greeting"}\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          );
+        }
+        if (url === '/api/conversation')
+          return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-new') {
+          return new Promise<Response>((resolve) => { finishRefresh = resolve; });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+
+    expect(await screen.findByRole('link', { name: 'Friendly Greeting' })).toBeInTheDocument();
+    await waitFor(() => expect(finishRefresh).toBeDefined());
+    await act(async () => {
+      finishRefresh(
+        Response.json({
+          success: true,
+          data: { conversation: { id: 'chat-new', title: 'New chat', updatedAt: new Date().toISOString() } },
+        }),
+      );
+    });
+
+    expect(screen.getByRole('link', { name: 'Friendly Greeting' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'New chat' })).not.toBeInTheDocument();
+  });
+
   it('sends web search for one message and then turns it off', async () => {
     const { sent } = stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'

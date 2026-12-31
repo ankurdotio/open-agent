@@ -70,6 +70,38 @@ export default tool(
 
 Add a test next to the tool and one alphabetized export line in `server/src/tools/index.tools.ts`. Keep the tool's return value short and test it without network access.
 
+## End-to-end tests
+
+End-to-end tests run the real server and client in a Chromium browser. The test server uses an in-memory MongoDB and a fake model, so no API key or external network is needed.
+
+Install the dependencies once (use the Node version from `.nvmrc`):
+
+```sh
+cd server && npm ci
+cd ../client && npm ci
+cd ../e2e && npm ci && npx playwright install chromium
+```
+
+Run all end-to-end tests with one command from `e2e/`:
+
+```sh
+cd e2e
+npm test
+```
+
+`npm test` starts the test server on `http://127.0.0.1:3100` and the Vite client on `http://127.0.0.1:5174`, then runs the tests. Stop any dev servers using those ports first. The tests use Playwright roles and labels, give each test its own fresh user and browser context, and do not use fixed waits.
+
+Useful debug commands from `e2e/`:
+
+- `npm run test:headed` runs the tests in a visible browser.
+- `npm run test:ui` opens Playwright's interactive UI mode.
+- `npx playwright test --debug tests/chat.spec.ts` opens the inspector for one test file.
+- `npm run report` opens the HTML report.
+
+On failure, Playwright keeps screenshots, videos, and traces in `e2e/test-results/` and writes the HTML report to `e2e/playwright-report/`. The CI `e2e` job uploads both as an artifact when the tests fail.
+
+The fake model lives only in `server/src/test/e2eServer.ts`, which is excluded from the production build and refuses to start when `NODE_ENV=production`. A normal prompt streams a short reply; include `[e2e-tool]` to trigger the calculator tool, or `[e2e-fail]` to test a failed reply. Add new browser scenarios under `e2e/tests/` and keep them independent of each other.
+
 ## Keep your fork current
 
 Fetch updates from `upstream` and merge the default branch into your feature branch. This helps you catch conflicts early.
