@@ -1,8 +1,10 @@
 import useOnlineStatus from '../hooks/useOnlineStatus.ts';
 import OfflineBanner from '../components/OfflineBanner.tsx';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
+import { FindBar } from '../components/FindBar.tsx';
+import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
 import {
   branchChat,
   getChat,
@@ -20,6 +22,7 @@ import {
   type Message,
   type ResponseStyle,
 } from '../api/chats.ts';
+import { getTodayUsage, type DailyUsage } from '../api/usage.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -28,12 +31,13 @@ import { Icon } from '../components/Icon.tsx';
 import { IconButton } from '../components/IconButton.tsx';
 import { ChatToolsMenu } from '../components/ChatToolsMenu.tsx';
 import { MessageInput } from '../components/MessageInput.tsx';
-import { MessageList } from '../components/MessageList.tsx';
+import { MessageList, type FollowUps } from '../components/MessageList.tsx';
 import { QuickSwitcher } from '../components/QuickSwitcher.tsx';
 import { SearchDialog } from '../components/SearchDialog.tsx';
 import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 import { ReplyAnnouncer } from '../components/ReplyAnnouncer.tsx';
+import { useTextSize } from '../hooks/useTextSize.ts';
 import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
 import { useShortcuts } from '../hooks/useShortcuts.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
@@ -44,6 +48,8 @@ const SCROLL_UP_TOLERANCE = 4;
 const RESUME_AUTOSCROLL_THRESHOLD = 24;
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'quietchat:sidebar-collapsed';
 const DESKTOP_MEDIA_QUERY = '(min-width: 768px)';
+const FIND_MATCH_HIGHLIGHT = 'chat-find-match';
+const FIND_MATCH_ACTIVE_HIGHLIGHT = 'chat-find-match-active';
 
 function readSidebarCollapsed(): boolean {
   try {
@@ -70,7 +76,117 @@ export function isNearBottom(
   return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
 }
 
-export function ChatPage() {
+type HighlightRegistry = {
+  clear: () => void;
+  set: (name: string, highlight: unknown) => void;
+  delete: (name: string) => void;
+};
+
+type HighlightCtor = new (...ranges: Range[]) => unknown;
+
+function getHighlightApi(): { registry: HighlightRegistry; Highlight: HighlightCtor } | null {
+  const win = window as unknown as {
+    CSS?: { highlights?: HighlightRegistry };
+    Highlight?: HighlightCtor;
+  };
+  if (!win.CSS?.highlights || !win.Highlight) return null;
+  return { registry: win.CSS.highlights, Highlight: win.Highlight };
+}
+
+function clearFindHighlights() {
+  const api = getHighlightApi();
+  if (!api) return;
+  api.registry.delete(FIND_MATCH_HIGHLIGHT);
+  api.registry.delete(FIND_MATCH_ACTIVE_HIGHLIGHT);
+}
+
+function collectTextRangesInElement(element: HTMLElement, query: string): Range[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      if (parent.closest('[role="search"], button, [aria-hidden="true"]')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return node.textContent ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+
+  const entries: { node: Text; start: number; end: number }[] = [];
+  let fullText = '';
+  let current = walker.nextNode();
+  while (current) {
+    const textNode = current as Text;
+    const text = textNode.textContent ?? '';
+    const start = fullText.length;
+    fullText += text;
+    entries.push({ node: textNode, start, end: fullText.length });
+    current = walker.nextNode();
+  }
+
+  const matches = findMatches(fullText, trimmed);
+  const ranges: Range[] = [];
+
+  for (const match of matches) {
+    const startEntry = entries.find((e) => e.end > match.start && e.start <= match.start);
+    const endEntry = entries.find((e) => e.end >= match.end && e.start < match.end);
+    if (!startEntry || !endEntry) continue;
+
+    const range = document.createRange();
+    range.setStart(startEntry.node, Math.max(0, match.start - startEntry.start));
+    range.setEnd(endEntry.node, Math.min(endEntry.node.length, match.end - endEntry.start));
+    ranges.push(range);
+  }
+
+  return ranges;
+}
+
+function collectMessageRanges(container: HTMLElement, query: string): Range[] {
+  const messageElements = Array.from(container.querySelectorAll<HTMLElement>('[data-message-id]'));
+  if (messageElements.length === 0) {
+    return collectTextRangesInElement(container, query);
+  }
+
+  const ranges: Range[] = [];
+  for (const messageEl of messageElements) {
+    ranges.push(...collectTextRangesInElement(messageEl, query));
+  }
+  return ranges;
+}
+
+function scrollRangeIntoView(container: HTMLElement, range: Range) {
+  const rect = range.getBoundingClientRect();
+  const hasRect = rect.width > 0 || rect.height > 0;
+
+  if (hasRect) {
+    const containerRect = container.getBoundingClientRect();
+    const targetTop =
+      rect.top - containerRect.top + container.scrollTop - container.clientHeight / 2;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: 'smooth',
+    });
+    return;
+  }
+
+  const anchorElement =
+    range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.startContainer as Element)
+      : range.startContainer.parentElement;
+  anchorElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// Chatpage Props type
+interface ChatPageProps {
+  onChatActivityChange?: (active: boolean) => void;
+}
+
+export function ChatPage({
+  onChatActivityChange,
+}: ChatPageProps) {
   const online = useOnlineStatus();
   const { chatId } = useParams();
   const navigate = useNavigate();
@@ -83,9 +199,11 @@ export function ChatPage() {
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
   const [attachment, setAttachment] = useState<ChatAttachment>();
+  const [webSearch, setWebSearch] = useState(false);
   const [attachmentResetKey, setAttachmentResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [dailyUsage, setDailyUsage] = useState<DailyUsage | null>(null);
   const [error, setError] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const drawerWasOpen = useRef(false);
@@ -97,11 +215,17 @@ export function ChatPage() {
   const [dialog, setDialog] = useState<ChatDialog | null>(null);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
+  const [followUps, setFollowUps] = useState<(FollowUps & { conversationId: string }) | null>(null);
   const [newChatStyle, setNewChatStyle] = useState<ResponseStyle>('default');
   // Styles that are still being saved, by chat id, so a slow save only holds up its own chat.
   const [pendingStyles, setPendingStyles] = useState<Partial<Record<string, ResponseStyle>>>({});
-  const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
-  const abortVoice = voice.abort;
+  const { textSize, setTextSize } = useTextSize();
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [matchCount, setMatchCount] = useState(0);
+  const findButtonRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledFindKeyRef = useRef<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -114,6 +238,9 @@ export function ChatPage() {
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  // Counts sent messages so a finished older stream cannot change the state of a newer one.
+  const latestStreamId = useRef(0);
+  const manualNavigationRef = useRef(false);
   const currentChat = chats.find((chat) => chat.id === chatId);
   const activeTitle = currentChat?.title;
   const title = activeTitle || 'New chat';
@@ -125,11 +252,74 @@ export function ChatPage() {
   const style = pendingStyle ?? savedStyle;
   const chatIsMissing = Boolean(chatId) && !currentChat;
 
+  // null means there is no limit, or the usage is not loaded yet.
+  const remaining =
+    typeof dailyUsage?.limit === 'number' ? Math.max(dailyUsage.limit - dailyUsage.used, 0) : null;
+  const resetTime = dailyUsage
+    ? new Date(dailyUsage.resetAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+    : '';
+
+  // Load the usage when the page opens and again after each reply.
+  useEffect(() => {
+    if (busy) return;
+    getTodayUsage()
+      .then(setDailyUsage)
+      .catch(() => {}); // The note is optional; the server still enforces the limit.
+  }, [busy]);
+
+  // At the reset time, drop the old block even if the refresh fails. The server still decides.
+  useEffect(() => {
+    if (remaining !== 0 || !dailyUsage) return;
+    const untilReset = Date.parse(dailyUsage.resetAt) - Date.now();
+    // If this device's clock is ahead of the server, wait a minute instead of retrying at once.
+    const timer = window.setTimeout(
+      () => {
+        setDailyUsage(null);
+        getTodayUsage()
+          .then(setDailyUsage)
+          .catch(() => {});
+      },
+      untilReset > 0 ? untilReset : 60_000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [remaining, dailyUsage]);
+
+  /** Marks today as used up when the server refused a reply because of the daily limit. */
+  function applyDailyLimit(reason: unknown) {
+    if (!(reason instanceof ApiError) || reason.status !== 429) return false;
+    const resetAt = reason.errors.find((detail) => detail.field === 'resetAt')?.message;
+    if (!resetAt) return false;
+    setDailyUsage((current) => {
+      const limit = current?.limit ?? 0;
+      return { limit, used: limit, resetAt };
+    });
+    return true;
+  }
+
   function setPrompt(value: string) {
     setDrafts((current) => ({ ...current, [draftKey]: value }));
   }
 
+  function closeFind(restoreFocus = false) {
+    setFindOpen(false);
+    setFindQuery('');
+    setActiveMatchIndex(0);
+    setMatchCount(0);
+    lastScrolledFindKeyRef.current = null;
+    clearFindHighlights();
+
+    if (restoreFocus) {
+      requestAnimationFrame(() => {
+        findButtonRef.current?.querySelector('button')?.focus();
+      });
+    }
+  }
+
+  const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
+  const abortVoice = voice.abort;
+
   function resetAutoScroll() {
+    manualNavigationRef.current = false;
     isNearBottomRef.current = true;
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
     setShowJumpToLatest(false);
@@ -139,6 +329,95 @@ export function ChatPage() {
     isNearBottomRef.current = true;
     bottom.current?.scrollIntoView({ behavior: 'smooth' });
   }
+
+  function handleNextMatch() {
+    if (matchCount === 0) return;
+    setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'next'));
+  }
+
+  function handlePrevMatch() {
+    if (matchCount === 0) return;
+    setActiveMatchIndex((current) => nextMatchIndex(current, matchCount, 'prev'));
+  }
+
+  useEffect(() => {
+    closeFind(false);
+  }, [chatId]);
+
+  useEffect(() => {
+    return () => {
+      clearFindHighlights();
+    };
+  }, []);
+
+  const startManualNavigation = useCallback(() => {
+    manualNavigationRef.current = true;
+    isNearBottomRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    const api = getHighlightApi();
+    const trimmedQuery = findQuery.trim();
+
+    if (!findOpen || !container || !trimmedQuery) {
+      setMatchCount(0);
+      setActiveMatchIndex(0);
+      lastScrolledFindKeyRef.current = null;
+      clearFindHighlights();
+      return;
+    }
+
+    const ranges = collectMessageRanges(container, trimmedQuery);
+    setMatchCount(ranges.length);
+
+    if (ranges.length === 0) {
+      setActiveMatchIndex(0);
+      clearFindHighlights();
+      return;
+    }
+
+    const safeIndex = activeMatchIndex >= ranges.length ? 0 : activeMatchIndex;
+    if (safeIndex !== activeMatchIndex) {
+      setActiveMatchIndex(safeIndex);
+    }
+
+    const activeRange = ranges[safeIndex];
+    if (api) {
+      api.registry.set(FIND_MATCH_HIGHLIGHT, new api.Highlight(...ranges));
+      if (activeRange) {
+        api.registry.set(FIND_MATCH_ACTIVE_HIGHLIGHT, new api.Highlight(activeRange));
+      }
+    }
+
+    const scrollKey = `${chatId ?? ''}|${trimmedQuery}|${safeIndex}`;
+    if (activeRange && lastScrolledFindKeyRef.current !== scrollKey) {
+      lastScrolledFindKeyRef.current = scrollKey;
+      scrollRangeIntoView(container, activeRange);
+    }
+  }, [activeMatchIndex, chatId, findOpen, findQuery, messages, messagesLoading]);
+// On Activity Change
+  useEffect(() => {
+    onChatActivityChange?.(busy);
+  }, [busy, onChatActivityChange]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const scrollContainer = container;
+
+    function finishManualNavigation() {
+      if (!manualNavigationRef.current) return;
+      manualNavigationRef.current = false;
+      if (isNearBottom(scrollContainer, RESUME_AUTOSCROLL_THRESHOLD)) {
+        isNearBottomRef.current = true;
+      }
+      lastScrollTopRef.current = scrollContainer.scrollTop;
+    }
+
+    container.addEventListener('scrollend', finishManualNavigation);
+    return () => container.removeEventListener('scrollend', finishManualNavigation);
+  }, []);
 
   useEffect(() => {
     currentChatId.current = chatId;
@@ -164,7 +443,7 @@ export function ChatPage() {
   useEffect(() => {
     if (!chatId || chatsStatus === 'loading' || !chatIsMissing) return;
     getChat(chatId)
-      .then((chat) => setChats((current) => current.some((item) => item.id === chat.id) ? current : [...current, chat]))
+      .then((chat) => setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])))
       .catch(() => {}); // Loading this chat's messages already reports the error.
   }, [chatId, chatIsMissing, chatsStatus]);
 
@@ -182,7 +461,9 @@ export function ChatPage() {
     if (!isStartedChatStream) setActiveTools([]);
     abortVoice();
     setError('');
+    setFollowUps(null);
     setAttachment(undefined);
+    setWebSearch(false);
 
     if (!chatId) {
       setAnnouncement('');
@@ -231,13 +512,11 @@ export function ChatPage() {
       ignore = true;
     };
   }, [abortVoice, chatId]);
-
   useEffect(() => {
     if (isNearBottomRef.current) {
       bottom.current?.scrollIntoView?.({ behavior: 'auto' });
     }
-  }, [messages]);
-
+  }, [messages, chatId, followUps]);
   // Show the open chat's title in the browser tab. The cleanup restores the default
   // when the title changes and when this page unmounts, for example after sign-out.
   useEffect(() => {
@@ -255,6 +534,7 @@ export function ChatPage() {
     setDrafts((current) => ({ ...current, new: '' }));
     setError('');
     setAttachment(undefined);
+    setWebSearch(false);
     setAttachmentResetKey((current) => current + 1);
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
@@ -317,7 +597,8 @@ export function ChatPage() {
       const updatedChat = await updateChatStyle(chatId, next);
       savedStyleCount.current += 1;
       setChats((current) =>
-        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)));
+        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)),
+      );
     } catch (reason) {
       if (currentChatId.current === chatId) {
         setError(reason instanceof ApiError ? reason.message : 'Unable to save the response style.');
@@ -384,47 +665,80 @@ export function ChatPage() {
     }
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = prompt.trim();
     if (!online || !content || busy || savingTools || pendingStyle) return;
-    const submittedChatId = chatId;
-    const submittedDisabledTools = disabledTools;
-    const submittedStyle = style;
-    let responseChatId = chatId;
-    let receivedConversation = false;
-    const controller = new AbortController();
-    streamControllerRef.current = controller;
-    abortVoice();
+    // With no messages left, keep the typed text. After the reset time, let the server decide.
+    if (remaining === 0 && dailyUsage && Date.now() < Date.parse(dailyUsage.resetAt)) return;
     setPrompt('');
     setAttachment(undefined);
     setAttachmentResetKey((current) => current + 1);
+    void sendMessage(content, attachment);
+  }
+
+  function sendFollowUp(text: string) {
+    if (!online || busy || savingTools || pendingStyle) return;
+    if (remaining === 0 && dailyUsage && Date.now() < Date.parse(dailyUsage.resetAt)) return;
+    void sendMessage(text);
+  }
+
+  async function sendMessage(content: string, submittedAttachment?: ChatAttachment) {
+    const submittedChatId = chatId;
+    const submittedDisabledTools = disabledTools;
+    const submittedStyle = style;
+    const streamId = ++latestStreamId.current;
+    const isLatest = () => latestStreamId.current === streamId;
+    let responseChatId = chatId;
+    let receivedConversation = false;
+    let answered = false;
+    const controller = new AbortController();
+    streamControllerRef.current = controller;
+    abortVoice();
+    setFollowUps(null);
+    const submittedWebSearch = webSearch;
+    setWebSearch(false);
     setError('');
     setActiveTools([]);
     setBusy(true);
     setStreaming(true);
     setAnnouncement('QuietChat is replying');
     resetAutoScroll();
+    const sentMessageId = crypto.randomUUID();
     setMessages((current) => [
       ...current,
-      { id: crypto.randomUUID(), role: 'user', content, createdAt: new Date().toISOString() },
+      { id: sentMessageId, role: 'user', content, createdAt: new Date().toISOString() },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
     try {
       const response = await streamMessage(
         content,
         chatId,
-        attachment,
+        submittedAttachment,
         chatId ? undefined : submittedDisabledTools,
         submittedStyle,
         controller.signal,
+        submittedWebSearch,
       );
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
         if (controller.signal.aborted) break;
         if (streamEvent.type === 'conversation') receivedConversation = true;
-        applyEvent(streamEvent, submittedChatId, responseChatId, submittedDisabledTools, submittedStyle, controller);
+        applyEvent(
+          streamEvent,
+          submittedChatId,
+          responseChatId,
+          submittedDisabledTools,
+          submittedStyle,
+          controller,
+          isLatest(),
+        );
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
+        // The answer is saved, so free the composer while the title and suggestions arrive.
+        if (streamEvent.type === 'done') {
+          answered = true;
+          if (isLatest()) setBusy(false);
+        }
       }
       if (controller.signal.aborted) {
         finishAbortedResponse(submittedChatId, responseChatId, receivedConversation);
@@ -434,6 +748,18 @@ export function ChatPage() {
         finishAbortedResponse(submittedChatId, responseChatId, receivedConversation);
         return;
       }
+      // A failure after the answer arrived, or from an older stream, must not touch the newer state.
+      if (answered || !isLatest()) return;
+      if (applyDailyLimit(reason)) {
+        // Nothing was saved, so put the text and file back and remove the unsent message.
+        setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || content }));
+        if (currentChatId.current === submittedChatId) setAttachment((current) => current ?? submittedAttachment);
+        setMessages((current) =>
+          current.filter((message) => message.id !== sentMessageId && message.id !== 'assistant-pending'),
+        );
+        return;
+      }
+
       const responseIsVisible =
         currentChatId.current === (responseChatId ?? submittedChatId) ||
         (responseChatId !== undefined && startedChatId.current === responseChatId);
@@ -447,9 +773,10 @@ export function ChatPage() {
     } finally {
       if (streamControllerRef.current === controller) {
         streamControllerRef.current = null;
-        setBusy(false);
         setStreaming(false);
       }
+      // A regeneration may have started while this stream was still waiting for suggestions.
+      if (isLatest()) setBusy(false);
     }
   }
 
@@ -472,6 +799,9 @@ export function ChatPage() {
     const temporaryId = 'assistant-regenerating';
     const requestId = ++regenerationId.current;
     regenerationInProgress.current = true;
+    // The old answer's suggestions no longer apply, including any still on their way.
+    latestStreamId.current += 1;
+    setFollowUps(null);
 
     setError('');
     setActiveTools([]);
@@ -513,6 +843,12 @@ export function ChatPage() {
               ? current.map((tool) => (tool.id === event.id ? updated : tool))
               : [...current, updated];
           });
+        } else if (event.type === 'sources') {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === temporaryId ? { ...message, sources: event.sources } : message,
+            ),
+          );
         } else if (event.type === 'done') {
           completed = true;
           setAnnouncement('Reply ready');
@@ -530,6 +866,7 @@ export function ChatPage() {
                       toolsUsed: event.toolsUsed,
                       toolSteps: event.toolSteps ?? [],
                       usage: event.usage,
+                      sources: event.sources,
                     }
                   : message,
               ),
@@ -553,11 +890,14 @@ export function ChatPage() {
     } catch (reason) {
       if (requestId === regenerationId.current) {
         setAnnouncement('');
-        setError(
-          reason instanceof ApiError
-            ? reason.message
-            : 'The assistant could not regenerate its answer. Please try again.',
-        );
+        // At the daily limit, the note above the message box shows the reset time, as for Send.
+        if (!applyDailyLimit(reason)) {
+          setError(
+            reason instanceof ApiError
+              ? reason.message
+              : 'The assistant could not regenerate its answer. Please try again.',
+          );
+        }
 
         setMessages((current) => current.filter((message) => message.id !== temporaryId));
 
@@ -567,6 +907,7 @@ export function ChatPage() {
       if (requestId === regenerationId.current) {
         regenerationInProgress.current = false;
         setBusy(false);
+        onChatActivityChange?.(false);
       }
     }
   }
@@ -594,10 +935,12 @@ export function ChatPage() {
       .then((updatedChat) => {
         // A style saved while this request was loading is newer than the one in its response.
         const keepStyle = savedStyleCount.current !== countBefore;
-        setChats((current) => current.map((chat) => {
-          if (chat.id !== chatId) return chat;
-          return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
-        }));
+        setChats((current) =>
+          current.map((chat) => {
+            if (chat.id !== chatId) return chat;
+            return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
+          }),
+        );
       })
       .catch(() => {});
   }
@@ -609,6 +952,7 @@ export function ChatPage() {
     initialTools: string[] = [],
     initialStyle: ResponseStyle = 'default',
     controller?: AbortController,
+    isLatestStream = true,
   ) {
     const responseIsVisible =
       currentChatId.current === (responseChatId ?? submittedChatId) ||
@@ -616,9 +960,6 @@ export function ChatPage() {
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
-        // The server has saved the message, so move this chat to the top instead of waiting
-        // for the reply, which can be slow or fail. Use the id the server sent back, and do this
-        // even when another chat is selected, so the sidebar always matches the server's order.
         const sentChatId = event.conversationId;
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
@@ -645,7 +986,6 @@ export function ChatPage() {
       refreshChat(event.conversationId);
       if (!responseIsVisible) return;
 
-      // A new conversation already shows its first message and streaming reply, so don't reload them.
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
       navigate(`/chats/${event.conversationId}`, { replace: true });
@@ -674,6 +1014,14 @@ export function ChatPage() {
           ? current.map((tool) => (tool.id === event.id ? updated : tool))
           : [...current, updated];
       });
+    } else if (event.type === 'sources') {
+      if (!responseIsVisible) return;
+
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === 'assistant-pending' ? { ...message, sources: event.sources } : message,
+        ),
+      );
     } else if (event.type === 'done') {
       if (controller && streamControllerRef.current === controller) setStreaming(false);
       markResponseDone();
@@ -686,6 +1034,7 @@ export function ChatPage() {
           role: 'assistant',
           content: event.text,
           toolsUsed: event.toolsUsed,
+          sources: event.sources,
           toolSteps: event.toolSteps ?? [],
           ...(event.usage ? { usage: event.usage } : {}),
         };
@@ -706,6 +1055,10 @@ export function ChatPage() {
       setChats((current) =>
         current.map((chat) => (chat.id === event.conversationId ? { ...chat, title: event.title } : chat)),
       );
+    } else if (event.type === 'suggestions') {
+      // Late suggestions are dropped once the user switches chats or sends another message.
+      if (!responseIsVisible || !isLatestStream || event.conversationId !== responseChatId) return;
+      setFollowUps({ conversationId: event.conversationId, messageId: event.messageId, suggestions: event.suggestions });
     } else if (event.type === 'error') {
       if (controller && streamControllerRef.current === controller) setStreaming(false);
       if (!responseIsVisible) return;
@@ -793,7 +1146,7 @@ export function ChatPage() {
   }, []);
 
   return (
-    <div className="flex h-dvh min-h-120 bg-background">
+    <div className="chat-print-root flex h-dvh min-h-120 bg-background print:block print:h-auto print:min-h-0 print:overflow-visible print:bg-white">
       <ChatSidebar
         drawerRef={drawerRef}
         chats={chats}
@@ -819,20 +1172,63 @@ export function ChatPage() {
         <AppHeader
           menuButtonRef={menuButtonRef}
           title={title}
+          chatId={chatId}
           sidebarCollapsed={sidebarCollapsed}
           onMenuClick={openSidebar}
           onSearchClick={() => openDialog('search')}
           messages={messages}
           loading={messagesLoading}
           busy={busy}
+          textSize={textSize}
+          onTextSizeChange={setTextSize}
+
+          onFindClick={() => setFindOpen((prev) => !prev)}
+          findButtonRef={findButtonRef}
+          onNavigateToMessage={startManualNavigation}
           onShortcutsClick={() => openDialog('shortcuts')}
         />
         {!online && <OfflineBanner />}
+        {findOpen && (
+          <div className="px-5 pb-2 sm:px-10">
+            <div className="mx-auto flex max-w-3xl justify-end">
+              <FindBar
+                query={findQuery}
+                matchCount={matchCount}
+                activeIndex={activeMatchIndex}
+                onQueryChange={(value) => {
+                  setFindQuery(value);
+                  setActiveMatchIndex(0);
+                }}
+                onNext={handleNextMatch}
+                onPrev={handlePrevMatch}
+                onClose={() => closeFind(true)}
+              />
+            </div>
+          </div>
+        )}
+
         <div className="relative min-h-0 flex-1">
           <section
+            data-chat-scroll-container="true"
             ref={scrollContainerRef}
-            className="h-full overflow-y-auto px-5 pb-10 pt-4 sm:px-10"
-            onScroll={(event) => {
+            data-text-size={textSize}
+            className="chat-message-scroll h-full overflow-y-auto px-5 pb-10 pt-4 sm:px-10 print:h-auto print:max-h-none print:flex-none print:overflow-visible print:px-0 print:pb-0 print:pt-0"
+            onWheel={() => {
+            manualNavigationRef.current = false;
+          }}
+          onTouchStart={() => {
+            manualNavigationRef.current = false;
+          }}
+          onPointerDown={() => {
+            manualNavigationRef.current = false;
+          }}
+          onKeyDown={(event) => {
+            if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+              manualNavigationRef.current = false;
+            }
+          }}
+          onScroll={(event) => {
+            if (manualNavigationRef.current) return;
               const container = event.currentTarget;
               const { scrollHeight, scrollTop, clientHeight } = container;
               const distance = scrollHeight - scrollTop - clientHeight;
@@ -853,7 +1249,12 @@ export function ChatPage() {
                 Loading…
               </p>
             )}
-            <MessageList
+            <h1 className="hidden print:block text-xl font-semibold mb-6 break-words">{title}</h1>
+          <MessageList
+                userName={user?.name}
+              followUps={online && remaining !== 0 && followUps?.conversationId === chatId ? followUps : null}
+              onFollowUp={sendFollowUp}
+                conversationId={chatId}
               messages={messages}
               loading={messagesLoading}
               busy={busy || Boolean(pendingStyle)}
@@ -862,19 +1263,19 @@ export function ChatPage() {
               onRegenerate={regenerate}
               onBranch={handleBranch}
             />
-            <div ref={bottom} />
+            <div ref={bottom} className="print:hidden" />
           </section>
           {showJumpToLatest && (
             <IconButton
               label="Jump to latest"
               onClick={jumpToLatest}
-              className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 border border-border bg-background shadow-md"
+              className="print:hidden absolute bottom-5 left-1/2 z-10 -translate-x-1/2 border border-border bg-background shadow-md"
             >
               <Icon name="arrow-down" />
             </IconButton>
           )}
         </div>
-        <div className="w-full px-4 pb-4 sm:px-10 sm:pb-6">
+        <div className="chat-composer w-full px-4 pb-4 sm:px-10 sm:pb-6 print:hidden">
           {error && (
             <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">
               {error}
@@ -888,6 +1289,15 @@ export function ChatPage() {
               onLoad={loadChatTools}
               onChange={changeChatTools}
             />
+            <button type="button" aria-label="Web search" aria-pressed={webSearch}
+              disabled={busy || voice.status !== 'idle'}
+              onClick={() => setWebSearch((current) => !current)}
+              className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
+                webSearch ? 'bg-accent-soft font-medium text-accent' : 'bg-field text-muted hover:bg-hover hover:text-text'
+              }`}>
+              <Icon name="search" className="size-[18px]" />
+              <span>Web search</span>
+            </button>
             <ResponseStylePicker
               style={style}
               disabled={busy || chatIsMissing}
@@ -895,10 +1305,18 @@ export function ChatPage() {
               onChange={(next) => void changeStyle(next)}
             />
           </div>
+          {remaining !== null && remaining <= 10 && (
+            <p role="status" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-muted">
+              {remaining === 0
+                ? `No messages left today. The limit resets on ${resetTime}.`
+                : `${remaining} ${remaining === 1 ? 'message' : 'messages'} left today.`}
+            </p>
+          )}
           <MessageInput
             value={prompt}
             busy={busy || savingTools || Boolean(pendingStyle) || !online}
             streaming={streaming}
+            sendBlocked={remaining === 0}
             attachment={attachment}
             attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
             inputRef={input}

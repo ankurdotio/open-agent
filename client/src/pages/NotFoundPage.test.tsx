@@ -9,6 +9,10 @@ vi.mock('../auth/AuthContext.tsx', () => ({
   }),
 }));
 
+vi.mock('../components/UpdatePrompt.tsx', () => ({
+  default: () => null,
+}));
+
 describe('NotFoundPage', () => {
   beforeEach(() => {
     window.history.pushState({}, '', '/');

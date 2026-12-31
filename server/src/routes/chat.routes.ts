@@ -11,6 +11,7 @@ import {
   renameConversationValidators,
   searchConversationValidators,
   sendMessageValidators,
+  translateMessageValidators,
 } from '../validators/chat.validators.js';
 
 /** Creates the authenticated conversation route group. */
@@ -25,6 +26,7 @@ export function createChatRouter(controller: ChatController): Router {
   // PATCH /:conversationId/tools: param conversationId, body disabledTools.
   // PATCH /:conversationId/style: param conversationId, body style.
   // POST /:conversationId/messages/:messageId/branch: param conversationId and messageId.
+  // POST /:conversationId/messages/:messageId/translate: param conversationId and messageId, body language.
   // GET /:conversationId and GET /:conversationId/messages: param conversationId.
 
   router.use(requireAuth);
@@ -38,6 +40,12 @@ export function createChatRouter(controller: ChatController): Router {
   router.patch('/:conversationId/tools', conversationToolsValidators, validate, controller.updateTools);
   router.patch('/:conversationId/style', conversationStyleValidators, validate, controller.updateStyle);
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
+  router.post(
+    '/:conversationId/messages/:messageId/translate',
+    translateMessageValidators,
+    validate,
+    controller.translateMessage,
+  );
   router.post(
     '/:conversationId/messages/:messageId/branch',
     branchMessageValidators,
