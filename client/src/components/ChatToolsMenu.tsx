@@ -71,7 +71,7 @@ export function ChatToolsMenu({ disabledTools, busy, onLoad, onChange }: Props) 
             void load();
           }
         }}
-        className="rounded-full bg-surface px-4 py-2 text-sm font-medium text-text hover:bg-hover disabled:opacity-50">
+        className="min-h-10 rounded-full px-3 text-sm text-muted hover:bg-hover hover:text-text disabled:opacity-50">
         Chat tools
       </button>
       {open && !busy && (

@@ -12,8 +12,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('reveals secondary actions and returns keyboard focus when dismissed', async () => {
+  const user = userEvent.setup();
+  render(
+    <ThemeProvider>
+      <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()}
+        onSearchClick={vi.fn()} textSize="default" onTextSizeChange={vi.fn()} />
+    </ThemeProvider>,
+    { wrapper: MemoryRouter },
+  );
+  const more = screen.getByRole('button', { name: 'More actions' });
+  expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+
+  more.focus();
+  await user.keyboard('{Enter}');
+  expect(more).toHaveAttribute('aria-expanded', 'true');
+  screen.getByRole('link', { name: 'Settings' }).focus();
+  await user.keyboard('{Escape}');
+
+  expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+  expect(more).toHaveFocus();
+});
+
 describe('AppHeader export', () => {
-  it('disables export when there are no messages or a reply is streaming', () => {
+  it('disables export when there are no messages or a reply is streaming', async () => {
     vi.stubGlobal(
       'matchMedia',
       vi.fn(() => ({ matches: false })),
@@ -34,6 +56,7 @@ onTextSizeChange={vi.fn()}
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Export chat as Markdown' })).toBeDisabled();
 
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
@@ -102,6 +125,7 @@ onTextSizeChange={vi.fn()}
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Export chat as Markdown' }));
 
     expect(createObjectURL).toHaveBeenCalledOnce();
@@ -140,6 +164,7 @@ onTextSizeChange={vi.fn()}
       </ThemeProvider>, { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     const largeButton = screen.getByRole('button', { name: 'large text size' });
 
     await userEvent.click(largeButton);
@@ -226,6 +251,7 @@ describe('AppHeader account data export', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     const exportPromise = userEvent.click(screen.getByRole('button', { name: 'Export my data' }));
 
     const busyButton = await screen.findByRole('button', { name: 'Exporting…' });
@@ -280,13 +306,14 @@ describe('AppHeader account data export', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Export my data' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Export failed');
   });
 });
 
 describe('AppHeader print', () => {
-  it('disables Print chat when messages are empty', () => {
+  it('disables Print chat when messages are empty', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
 
     render(
@@ -296,10 +323,11 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
   });
 
-  it('disables Print chat while busy', () => {
+  it('disables Print chat while busy', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
 
@@ -310,10 +338,11 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
   });
 
-  it('enables Print chat when messages exist and the reply is not busy', () => {
+  it('enables Print chat when messages exist and the reply is not busy', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
 
@@ -324,6 +353,7 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Print chat' })).toBeEnabled();
   });
 
@@ -339,6 +369,7 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Print chat' }));
 
     expect(print).toHaveBeenCalledOnce();

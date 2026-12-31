@@ -268,7 +268,7 @@ export function ChatSidebar({
         aria-label={window.matchMedia('(max-width: 767px)').matches && open ? 'Chat sidebar' : undefined}
         tabIndex={-1}
         ref={drawerRef}
-        className={`${open ? 'translate-x-0' : '-translate-x-full max-md:invisible'} ${collapsed ? 'md:hidden' : ''} fixed inset-y-0 left-0 z-20 flex w-72 flex-col bg-sidebar px-4 py-5 transition-[translate,visibility] md:static md:translate-x-0 print:hidden`}
+        className={`${open ? 'translate-x-0' : '-translate-x-full max-md:invisible'} ${collapsed ? 'md:hidden' : ''} top-[0px] fixed inset-y-0 left-0 z-20 flex w-72 max-w-full flex-col bg-sidebar px-4 py-5 transition-[translate,visibility] md:w-64 md:shrink-0 md:translate-x-0 print:hidden`}
       >
         <div className="mb-6 flex items-center justify-between pl-2">
           <Link to="/chats" onClick={onClose} className="font-display text-2xl tracking-tight">
@@ -280,7 +280,7 @@ export function ChatSidebar({
         </div>
         <button
           onClick={onNewChat}
-          className="flex h-12 items-center justify-center gap-2 rounded-full bg-accent font-medium text-accent-text transition-colors hover:bg-accent-hover"
+          className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-accent-soft px-4 text-sm font-medium text-accent transition-colors hover:bg-hover"
         >
           <Icon name="plus" />
           New chat
@@ -291,7 +291,7 @@ export function ChatSidebar({
           aria-haspopup="dialog"
           aria-keyshortcuts="Control+k Meta+k"
           onClick={onOpenSwitcher}
-          className="mt-3 flex min-h-10 items-center gap-2 rounded-full px-4 text-sm hover:bg-hover"
+          className="mt-3 flex min-h-10 items-center gap-2 rounded-full px-4 text-sm text-muted hover:bg-hover hover:text-text"
         >
           <Icon name="search" className="size-4" />
           Quick switcher
@@ -317,7 +317,7 @@ export function ChatSidebar({
 
         <nav
           aria-label="Chats"
-          className="-mx-1 flex-1 overflow-y-auto px-1 pb-1"
+          className="-mx-1 mt-2 min-h-0 flex-1 overflow-y-auto px-1 pb-1"
         >
           {pinError && (
             <p role="alert" className="mt-3 px-4 text-xs text-danger">

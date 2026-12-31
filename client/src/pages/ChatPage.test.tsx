@@ -2216,6 +2216,7 @@ vi.stubGlobal('matchMedia', () => ({
     renderChat('/chats/chat-1');
     await screen.findByText("Hi.");
     await screen.findByText("Hello!, what's up?");
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
     await user.click(screen.getByRole('button', {name:'Copy conversation'}));
     await expect(navigator.clipboard.readText()).resolves.toBe("user: Hi.\n\nassistant: Hello!, what's up?");
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
@@ -2278,6 +2279,7 @@ vi.stubGlobal('matchMedia', () => ({
     await user.click(screen.getByRole('link', { name: 'Team time zones' }));
     await screen.findByText("who deserve cricket world cup?");
     await screen.findByText("Rohit Sharma.");
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
     await user.click(screen.getByRole('button', {name:'Copy conversation'}));
     await expect(navigator.clipboard.readText()).resolves.toBe("user: who deserve cricket world cup?\n\nassistant: Rohit Sharma.");
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
@@ -2288,6 +2290,7 @@ vi.stubGlobal('matchMedia', () => ({
 
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeDisabled();
   });
 
@@ -2312,6 +2315,7 @@ vi.stubGlobal('matchMedia', () => ({
 
     renderChat('/chats/chat-1');
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(await screen.findByRole('button', { name: 'Copy conversation' })).toBeDisabled();
 
     // Resolve the request to avoid leaving pending work behind.
@@ -2338,6 +2342,7 @@ vi.stubGlobal('matchMedia', () => ({
 
     expect(await screen.findByText('Thinking…')).toBeInTheDocument();
 
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Copy conversation' })).toBeDisabled();
 
     // Finish the stream so the test cleans up properly.

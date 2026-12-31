@@ -166,17 +166,17 @@ export function MessageList({
         : 'What would you like to explore?';
 
     return (
-      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-12 text-center has-[details[open]]:justify-start">
-        <h1 className="font-display text-4xl leading-tight sm:text-5xl">{heading}</h1>
+      <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-6 text-center sm:py-12 has-[details[open]]:justify-start">
+        <h1 className="max-w-full font-display text-3xl leading-tight wrap-anywhere sm:text-5xl">{heading}</h1>
         {!weekendAlternative && <p className="mt-4 text-muted">{greeting.reminder}</p>}
         <p className="mt-2 text-muted">Ask a question, work through an idea, or get help with a task.</p>
-        <div className="mt-10 flex flex-wrap justify-center gap-3">
+        <div className="mt-6 flex flex-wrap justify-center gap-2 sm:mt-8">
           {suggestions.map((text) => (
             <button
               key={text}
               type="button"
               onClick={() => onSuggestion(text)}
-              className="rounded-full bg-surface px-5 py-2.5 text-sm transition-colors hover:bg-hover"
+              className="min-h-10 rounded-full border border-field px-4 py-2 text-sm text-muted transition-colors hover:bg-hover hover:text-text"
             >
               {text}
             </button>
@@ -188,7 +188,7 @@ export function MessageList({
   }
 
   return (
-    <div className="chat-message-list mx-auto max-w-3xl space-y-10 print:max-w-none print:space-y-6">
+    <div className="chat-message-list mx-auto max-w-3xl space-y-10 sm:space-y-12 print:max-w-none print:space-y-6 md:pb-40">
       {messages.map((message, index) => {
         const canRegenerate =
           !busy &&
@@ -205,7 +205,7 @@ export function MessageList({
             data-message-id={message.id}
             className="ml-auto w-fit max-w-[85%]"
           >
-            <div className="user-message print-user-message whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
+            <div className="user-message print-user-message whitespace-pre-wrap rounded-card bg-accent-soft px-5 py-3.5 leading-7 wrap-anywhere text-text">
               {message.content}
             </div>
 
