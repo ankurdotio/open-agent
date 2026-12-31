@@ -53,10 +53,11 @@ export function createApp(deps: {
   app.set('trust proxy', deps.trustedProxies ?? config.trustedProxies);
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
   const defaultAgent = lazy(() => buildReplyAgent());
-  // Custom settings get their own agent for that reply, so the shared default agent never changes.
-  const getAgent = (disabledTools: readonly string[], style: ResponseStyle) =>
-    disabledTools.length || style !== DEFAULT_RESPONSE_STYLE
-      ? buildReplyAgent(undefined, disabledTools, style)
+  // Chats with custom settings or users with saved preferences get an agent built for this request,
+  // so settings and prompts never leak across chats or users.
+  const getAgent = (disabledTools: readonly string[], style: ResponseStyle, extraPrompt = '') =>
+    disabledTools.length || style !== DEFAULT_RESPONSE_STYLE || extraPrompt
+      ? buildReplyAgent(undefined, disabledTools, style, extraPrompt)
       : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   const getSummaryAgent = lazy(() => (deps.buildSummaryAgent ?? buildSummaryAgent)());

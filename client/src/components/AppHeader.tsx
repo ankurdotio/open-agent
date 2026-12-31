@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
+import { SettingsDialog } from './SettingsDialog.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import { CopyButton } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
@@ -50,6 +51,7 @@ export function AppHeader({
   chatId,
   onNavigateToMessage,
 }: Props) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const [questionsOpen, setQuestionsOpen] = useState(false);
@@ -181,12 +183,14 @@ export function AppHeader({
       >
         <Icon name="download" />
       </IconButton>
-
+      <IconButton label="Custom instructions" onClick={() => setSettingsOpen(true)}>
+        <Icon name="settings" />
+      </IconButton>
       <TextSizeControl value={textSize} onChange={onTextSizeChange} />
       <IconButton label="Print chat" onClick={() => window.print()} disabled={messages.length === 0 || busy}>
         <Icon name="printer" />
       </IconButton>
-            {onShortcutsClick && (
+      {onShortcutsClick && (
         <IconButton label="Keyboard shortcuts" onClick={onShortcutsClick}>
           <Icon name="keyboard" />
         </IconButton>
@@ -201,6 +205,7 @@ export function AppHeader({
       >
         <Icon name="user" />
       </Link>
+      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       <QuestionOutline
         open={questionsOpen}
         chatId={chatId}
