@@ -19,6 +19,18 @@ export default defineConfig({
   }),
   ],
 
+  build: {
+    rollupOptions: {
+      output: {
+        // Mermaid gets its own folder, so that workboxOptions can leave it out of the offline download.
+        chunkFileNames: ({ moduleIds }) =>
+          moduleIds.some((id) => /node_modules\/(@mermaid-js|mermaid)\//.test(id))
+            ? 'assets/mermaid/[name]-[hash].js'
+            : 'assets/[name]-[hash].js',
+      },
+    },
+  },
+
   server: {
     host: true,
     port: 5173,
