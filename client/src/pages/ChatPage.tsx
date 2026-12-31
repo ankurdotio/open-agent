@@ -399,7 +399,7 @@ export function ChatPage() {
   }
 
   function sendFollowUp(text: string) {
-    if (busy || savingTools || pendingStyle) return;
+    if (!online || busy || savingTools || pendingStyle) return;
     void sendMessage(text);
   }
 
@@ -893,7 +893,7 @@ export function ChatPage() {
               </p>
             )}
             <MessageList
-              followUps={followUps?.conversationId === chatId ? followUps : null}
+              followUps={online && followUps?.conversationId === chatId ? followUps : null}
               onFollowUp={sendFollowUp}
               messages={messages}
               loading={messagesLoading}
