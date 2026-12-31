@@ -11,6 +11,7 @@ import { authController as defaultAuthController } from './controller/auth.contr
 import { ChatController } from './controller/chat.controller.js';
 import type { AuthController } from './controller/auth.controller.js';
 import { ToolController } from './controller/tool.controller.js';
+import { UsageController } from './controller/usage.controller.js';
 import {
   AUTH_RATE_LIMIT,
   GENERATION_RATE_LIMIT,
@@ -23,6 +24,7 @@ import { createRequestId } from './middleware/requestId.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
 import { createToolRouter } from './routes/tool.routes.js';
+import { createUsageRouter } from './routes/usage.routes.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
 import { tools } from './agent/toolRegistry.js';
 
@@ -77,6 +79,7 @@ export function createApp(deps: {
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getSummaryAgent)));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
+  app.use('/api/usage', createUsageRouter(new UsageController()));
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;
