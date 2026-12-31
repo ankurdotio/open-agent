@@ -12,6 +12,7 @@ import { validate } from '../middleware/validate.middleware.js';
 import {
   googleCallbackValidators,
   changePasswordValidators,
+  instructionsValidators,
   loginValidators,
   registerValidators,
   updateMeValidators,
@@ -29,6 +30,7 @@ export function createAuthRouter(controller: AuthController = authController): R
   // GET /me: Authorization header only.
   // PATCH /me: Authorization header, body name.
   // POST /change-password: Authorization header, body currentPassword, newPassword.
+  // GET /me, GET /me/instructions: Authorization header only. PUT /me/instructions: body about, style.
   router.post('/register', rateLimit, registerValidators, validate, controller.register);
   router.post('/login', rateLimit, loginValidators, validate, controller.login);
   const google = createGoogleOAuth();
@@ -53,6 +55,14 @@ export function createAuthRouter(controller: AuthController = authController): R
     changePasswordValidators,
     validate,
     controller.changePassword,
+);
+  router.get('/me/instructions', requireAuth, controller.getInstructions);
+  router.put(
+    '/me/instructions',
+    requireAuth,
+    instructionsValidators,
+    validate,
+    controller.updateInstructions,
   );
   router.get('/me/export', requireAuth, exportController.exportMyData);
   return router;

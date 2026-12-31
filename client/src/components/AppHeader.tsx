@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
+import { SettingsDialog } from './SettingsDialog.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 import { CopyButton } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
@@ -50,6 +51,7 @@ export function AppHeader({
   chatId,
   onNavigateToMessage,
 }: Props) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const [actionsOpen, setActionsOpen] = useState(false);

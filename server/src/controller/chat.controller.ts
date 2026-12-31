@@ -4,7 +4,10 @@ import { chatDAO } from '../DAO/chat.dao.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
 import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
+import { userDAO } from '../DAO/user.dao.js';
+import type { UserDAO } from '../DAO/user.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
+import { buildUserPreferencesPrompt } from '../agent/agent.js';
 import type { buildAgent } from '../agent/agent.js';
 import { generateFollowUps } from '../agent/followUpAgent.js';
 import type { FollowUpAgent } from '../agent/followUpAgent.js';
@@ -36,7 +39,7 @@ import { searchWeb, validateCitations, webSearchContext } from '../services/webS
 import type { WebSource } from '../models/message.model.js';
 
 type Agent = ReturnType<typeof buildAgent>;
-type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle) => Agent;
+type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle, extraPrompt?: string) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 type SummaryAgentGetter = () => SummaryAgent;
 type FollowUpAgentGetter = () => FollowUpAgent;
@@ -66,13 +69,14 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?, TranslationAgentGetter?]
+    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?, TranslationAgentGetter?, UserDAO?]
   ) {
     // Controllers created with only the two DAOs do not schedule model work.
     if (typeof deps[0] === 'function') {
       this.getSummaryAgent = deps[0];
       if (deps[4]) this.getFollowUpAgent = deps[4];
       if (deps[5]) this.getTranslationAgent = deps[5];
+      if (deps[6]) this.users = deps[6];
       this.chats = (deps[1] as ChatDAO | undefined) ?? chatDAO;
       this.messages = deps[2] ?? messageDAO;
       this.maxConcurrentSummaries = deps[3] ?? MAX_CONCURRENT_SUMMARIES;
@@ -83,6 +87,7 @@ export class ChatController {
     }
   }
 
+  private readonly users: UserDAO = userDAO;
   /** Global count of summary jobs currently running on this server instance. */
   private activeSummaries = 0;
   private readonly usage: DailyUsageDAO = dailyUsageDAO;
@@ -322,9 +327,10 @@ export class ChatController {
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
     const style = existing?.style ?? initialStyle ?? DEFAULT_RESPONSE_STYLE;
+    const instructions = await this.users.findInstructions(userId);
 
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
-    const agent = this.getAgent(disabledTools, style);
+    const agent = this.getAgent(disabledTools, style, buildUserPreferencesPrompt(instructions));
     // Reserve an existing chat before counting, so a send rejected with 409 never uses up the limit.
     const existingId = existing?._id.toString();
     if (existingId) this.reserveGeneration(existingId);
@@ -560,7 +566,8 @@ export class ChatController {
       }
 
       const [userMessage, assistantMessage] = latestPair;
-      const agent = this.getAgent(chat.disabledTools, chat.style);
+      const instructions = await this.users.findInstructions(userId);
+      const agent = this.getAgent(chat.disabledTools, chat.style, buildUserPreferencesPrompt(instructions));
 
       // Regenerating calls the model too, so it counts.
       await this.useDailyMessage(userId);
