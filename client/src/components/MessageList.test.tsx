@@ -443,6 +443,8 @@ describe('MessageList tool steps', () => {
       <MessageList
         messages={[{ id: 'assistant-pending', role: 'assistant', content: '' }]}
         busy
+        onConfirmMemory={vi.fn()}
+        onCancelMemory={vi.fn()}
         activeTools={[{ id: 'call-1', name: 'get_current_weather', status: 'started' }]}
         onSuggestion={vi.fn()}
         onBranch={vi.fn()}
