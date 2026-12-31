@@ -16,7 +16,7 @@ describe('reply announcements', () => {
 
     beforeEach(() => {
         Element.prototype.scrollIntoView = vi.fn(); // This does not happen in the test browser.
-        vi.stubGlobal('matchMedia', () => ({ matches: false }));
+        vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
         const body = new ReadableStream<Uint8Array>({ start(c) { stream = c; } });
         vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
             if (init?.method === 'POST') return new Response(body);
@@ -38,8 +38,8 @@ describe('reply announcements', () => {
             <MemoryRouter initialEntries={[path]}>
                 <ThemeProvider>
                     <Routes>
-                        <Route path="/chats" element={<ChatPage />} />
-                        <Route path="/chats/:chatId" element={<ChatPage />} />
+                        <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+                        <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={vi.fn()} />} />
                     </Routes>
                 </ThemeProvider>
             </MemoryRouter>,

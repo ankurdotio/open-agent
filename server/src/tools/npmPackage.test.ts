@@ -1,8 +1,10 @@
+
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import npmPackage from './npmPackage.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('npm package information tool', () => {
@@ -14,6 +16,7 @@ describe('npm package information tool', () => {
           version: '0.1.0',
           description: 'A modern light-weight toast notification library for React.',
         }),
+        { status: 200 },
       ),
     );
 
@@ -23,7 +26,9 @@ describe('npm package information tool', () => {
       packageName: 'toastiq',
     });
 
-    expect(JSON.parse(result)).toEqual({
+    const content = typeof result === 'string' ? result : result[0];
+
+    expect(JSON.parse(content)).toEqual({
       name: 'toastiq',
       version: '0.1.0',
       description: 'A modern light-weight toast notification library for React.',
@@ -41,7 +46,9 @@ describe('npm package information tool', () => {
   it('throws an error for a non-existent package', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ error: 'Not found' }), { status: 404 }));
+      .mockResolvedValue(
+        new Response(JSON.stringify({ error: 'Not found' }), { status: 404 }),
+      );
 
     vi.stubGlobal('fetch', fetchMock);
 
@@ -93,7 +100,12 @@ describe('npm package information tool', () => {
   it('throws an error when the npm registry returns HTTP 500', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValue(new Response(JSON.stringify({ error: 'Internal Server Error' }), { status: 500 }));
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ error: 'Internal Server Error' }),
+          { status: 500 },
+        ),
+      );
 
     vi.stubGlobal('fetch', fetchMock);
 
@@ -107,7 +119,11 @@ describe('npm package information tool', () => {
   });
 
   it('throws a timeout error for an aborted request', async () => {
-    const fetchMock = vi.fn().mockRejectedValue(new DOMException('Request timed out', 'TimeoutError'));
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(
+        new DOMException('Request timed out', 'TimeoutError'),
+      );
 
     vi.stubGlobal('fetch', fetchMock);
 
@@ -115,7 +131,9 @@ describe('npm package information tool', () => {
       npmPackage.invoke({
         packageName: 'toastiq',
       }),
-    ).rejects.toThrow('npm registry request timed out after 10 seconds');
+    ).rejects.toThrow(
+      'npm registry request timed out after 10 seconds',
+    );
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -138,7 +156,9 @@ describe('npm package information tool', () => {
       packageName: '@langchain/core',
     });
 
-    expect(JSON.parse(result)).toEqual({
+    const content = typeof result === 'string' ? result : result[0];
+
+    expect(JSON.parse(content)).toEqual({
       name: '@langchain/core',
       version: '1.0.0',
       description: 'LangChain core library',
