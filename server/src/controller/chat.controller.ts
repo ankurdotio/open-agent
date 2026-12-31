@@ -27,6 +27,9 @@ import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
 import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
+import { config } from '../config/env.js';
+import { dailyUsageDAO, nextReset } from '../DAO/dailyUsage.dao.js';
+import type { DailyUsageDAO } from '../DAO/dailyUsage.dao.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle) => Agent;
@@ -75,6 +78,8 @@ export class ChatController {
 
   /** Global count of summary jobs currently running on this server instance. */
   private activeSummaries = 0;
+  private readonly usage: DailyUsageDAO = dailyUsageDAO;
+  private readonly dailyLimit = config.dailyMessageLimit;
   private readonly getFollowUpAgent: FollowUpAgentGetter = () => {
     throw new Error('FollowUp agent is not configured');
   };
@@ -265,19 +270,21 @@ export class ChatController {
 
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools, style);
-    const chat = existing ?? (await this.chats.create(userId, disabledTools, style));
-    const chatId = chat._id.toString();
+    // Reserve an existing chat before counting, so a send rejected with 409 never uses up the limit.
+    const existingId = existing?._id.toString();
+    if (existingId) this.reserveGeneration(existingId);
 
-    // Acquire the in-process generation guard synchronously.
-    if (activeGenerationChats.has(chatId)) {
-      throw new AppError(
-        409,
-        'GENERATION_IN_PROGRESS',
-        'A reply is already being generated for this conversation',
-      );
+    let chat;
+    try {
+      await this.useDailyMessage(userId);
+      chat = existing ?? (await this.chats.create(userId, disabledTools, style));
+    } catch (error) {
+      if (existingId) activeGenerationChats.delete(existingId);
+      throw error;
     }
-
-    activeGenerationChats.add(chatId);
+    const chatId = chat._id.toString();
+    // A new chat has no id until it is created, so it is reserved here.
+    if (!existingId) this.reserveGeneration(chatId);
     let ownsGuard = true;
     // Release only once, so this request can never remove a newer request's guard.
     const releaseGuard = () => {
@@ -363,6 +370,7 @@ export class ChatController {
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
               ...(event.usage ? { usage: event.usage } : {}),
+              sources: event.sources,
             });
 
             // Generate the title only after the first successful assistant reply.
@@ -383,6 +391,7 @@ export class ChatController {
                 toolsUsed: event.toolsUsed,
                 toolSteps: event.toolSteps,
                 ...(event.usage ? { usage: event.usage } : {}),
+                sources: event.sources,
               });
               suggestionsTask = this.suggestFollowUps(content, event.text, abortController.signal).then((suggestions) => {
                 if (suggestions && isOpen(res)) {
@@ -458,6 +467,9 @@ export class ChatController {
       const [userMessage, assistantMessage] = latestPair;
       const agent = this.getAgent(chat.disabledTools, chat.style);
 
+      // Regenerating calls the model too, so it counts.
+      await this.useDailyMessage(userId);
+
       // Keep the latest user prompt in history, but exclude its old assistant answer.
       const history = withSummaryContext(recentMessages.slice(0, -1).map((message) => ({
         role: message.role,
@@ -505,6 +517,7 @@ export class ChatController {
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
               usage: event.usage,
+              sources: event.sources,
             });
 
             if (!updatedMessage) {
@@ -528,6 +541,7 @@ export class ChatController {
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
               ...(updatedMessage.usage ? { usage: updatedMessage.usage } : {}),
+              sources: event.sources,
             });
             break;
           }
@@ -578,6 +592,28 @@ export class ChatController {
         this.activeSummaries -= 1;
       }
     })();
+  }
+
+  /** Acquires the in-process generation guard synchronously, or throws when the chat is busy. */
+  private reserveGeneration(chatId: string) {
+    if (activeGenerationChats.has(chatId)) {
+      throw new AppError(
+        409,
+        'GENERATION_IN_PROGRESS',
+        'A reply is already being generated for this conversation',
+      );
+    }
+    activeGenerationChats.add(chatId);
+  }
+
+  /** Counts one reply against today's limit, or throws when none are left. */
+  private async useDailyMessage(userId: string) {
+    if (this.dailyLimit === undefined) return;
+    const now = new Date();
+    if (await this.usage.consume(userId, this.dailyLimit, now)) return;
+    throw new AppError(429, 'DAILY_LIMIT_REACHED', 'Daily message limit reached', [
+      { field: 'resetAt', message: nextReset(now).toISOString() },
+    ]);
   }
 
   /** Finds the user's conversation; other users' conversations are reported as not found. */

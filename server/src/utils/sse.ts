@@ -4,7 +4,7 @@ import type { TokenUsage, ToolStep } from '../models/message.model.js';
 
 type SseEvent =
   | Exclude<AgentReplyEvent, { type: 'done' }>
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; usage?: TokenUsage }
+  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; usage?: TokenUsage; sources?: { title: string; url: string }[] }
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'suggestions'; conversationId: string; messageId: string; suggestions: string[] }

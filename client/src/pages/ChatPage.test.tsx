@@ -11,6 +11,11 @@ import {
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { ChatPage, isNearBottom } from './ChatPage.tsx';
 
+// Usage has its own request. Keeping it out of fetch leaves the call counts in these tests unchanged.
+vi.mock('../api/usage.ts', () => ({
+  getTodayUsage: async () => ({ limit: null, used: 0, resetAt: '2030-01-01T00:00:00.000Z' }),
+}));
+
 vi.mock('../auth/AuthContext.tsx', () => ({
   useAuth: () => ({ user: { name: 'Student' }, logout: vi.fn() }),
 }));
@@ -1219,6 +1224,7 @@ vi.stubGlobal('matchMedia', () => ({
     ]);
     expect(sent).toEqual([{ content: 'Hello' }]);
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
+    expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
   it('attaches a valid text file and sends it with the message', async () => {
@@ -2387,7 +2393,7 @@ vi.stubGlobal('matchMedia', () => ({
       + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n'
       + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n'
       + 'event: done\ndata: {"messageId":"reply-1","text":"The answer is 4.","toolsUsed":["calculator"],'
-      + '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]}\n\n',
+      + '"sources":[{"title":"npm reference","url":"https://www.npmjs.com/package/express"}],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]}\n\n',
     );
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
@@ -2395,6 +2401,7 @@ vi.stubGlobal('matchMedia', () => ({
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What is 2 + 2?{Enter}');
 
     expect(await screen.findByText('The answer is 4.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'npm reference' })).toHaveAttribute('href', 'https://www.npmjs.com/package/express');
     const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('expression: 2 + 2')).not.toBeInTheDocument();
@@ -3198,7 +3205,7 @@ vi.stubGlobal('matchMedia', () => ({
       // Next Enter submits the message.
       await user.keyboard('{Enter}');
       expect(await screen.findByText('Got it.')).toBeInTheDocument();
-      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1' }]);
+      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1'}]);
     });
 
     it('does not pull focus back from the sidebar when a chat switch aborts dictation', async () => {
@@ -3894,13 +3901,13 @@ describe('chat loading placeholders', () => {
 
     expect(screen.getByTestId('message-placeholders')).toBeInTheDocument();
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(screen.queryByText('What would you like to explore?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: /, Student$/ })).not.toBeInTheDocument();
   });
 
   it('shows the welcome screen at once for a new chat', () => {
     renderPage('/chats', never);
 
-    expect(screen.getByText('What would you like to explore?')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /, Student$/ })).toBeInTheDocument();
     expect(screen.queryByTestId('message-placeholders')).not.toBeInTheDocument();
   });
 

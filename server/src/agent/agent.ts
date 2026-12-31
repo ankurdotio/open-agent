@@ -64,6 +64,7 @@ export function buildAgent(
   style: ResponseStyle = DEFAULT_RESPONSE_STYLE,
 ) {
   const disabled = new Set(disabledTools);
+
   const agent = createAgent({
     model: model ?? llmService.getChatModel(),
     tools: tools.filter((tool) => !disabled.has(tool.name)),
