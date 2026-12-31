@@ -1177,6 +1177,7 @@ export function ChatPage() {
                 userName={user?.name}
               followUps={online && remaining !== 0 && followUps?.conversationId === chatId ? followUps : null}
               onFollowUp={sendFollowUp}
+                conversationId={chatId}
               messages={messages}
               loading={messagesLoading}
               busy={busy || Boolean(pendingStyle)}

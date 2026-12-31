@@ -9,6 +9,7 @@ import { buildAgent } from './agent/agent.js';
 import { buildFollowUpAgent } from './agent/followUpAgent.js';
 import { RESPONSE_STYLES } from './agent/responseStyles.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
+import { buildTranslationAgent } from './agent/translateAgent.js';
 import { createApp } from './app.js';
 import { ChatModel } from './models/chat.model.js';
 import { MessageModel } from './models/message.model.js';
@@ -91,6 +92,106 @@ describe('conversation API', () => {
   afterAll(async () => {
     await mongoose.disconnect();
     await mongo?.stop();
+  });
+
+  it('translates an assistant message once and returns the saved translation on later requests', async () => {
+    const model = new ScriptedModel([new AIMessage('नमस्ते')]);
+    const generate = vi.spyOn(model, '_generate');
+    const app = createApp({
+      buildTranslationAgent: () => buildTranslationAgent(model),
+    });
+    const token = await register(app, 'translate-cache@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-cache@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'assistant',
+      content: 'Hello **world**',
+    });
+    const path = `/api/conversation/${chat._id}/messages/${message._id}/translate`;
+
+    const first = await request(app)
+      .post(path)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'hi' });
+    const second = await request(app)
+      .post(path)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'hi' });
+    const listed = await request(app)
+      .get(`/api/conversation/${chat._id}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(first.status).toBe(200);
+    expect(first.body.data).toEqual({ language: 'hi', translation: 'नमस्ते' });
+    expect(second.body.data).toEqual(first.body.data);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(listed.body.data.messages[0].translations).toEqual({ hi: 'नमस्ते' });
+  });
+
+  it('rejects an unsupported translation language', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'translate-invalid@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-invalid@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'assistant',
+      content: 'Hello',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${message._id}/translate`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'fr' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns not found for another user’s assistant message', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'translate-owner@example.com');
+    const otherToken = await register(app, 'translate-other@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-owner@example.com' });
+    const ownerChat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: ownerChat._id,
+      userId: owner!._id,
+      role: 'assistant',
+      content: 'Private answer',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${ownerChat._id}/messages/${message._id}/translate`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ language: 'hi' });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+  });
+
+  it('returns not found for a user message in the caller’s conversation', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'translate-user-message@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-user-message@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'user',
+      content: 'Do not translate this prompt',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${message._id}/translate`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'hi' });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('MESSAGE_NOT_FOUND');
   });
 
   it('saves initial tool settings and uses the saved settings on later replies', async () => {
@@ -902,6 +1003,10 @@ describe('conversation API', () => {
     const chatId = conversationIdFrom(first.text);
     const originalMessages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
     const originalAssistantId = originalMessages[1]._id.toString();
+    await MessageModel.updateOne(
+      { _id: originalAssistantId },
+      { $set: { 'translations.hi': 'पुराना अनुवाद' } },
+    );
 
     expect(originalMessages[1].usage).toMatchObject({
       inputTokens: 12,
@@ -926,6 +1031,7 @@ describe('conversation API', () => {
       inputTokens: 20,
       outputTokens: 8,
     });
+    expect(messages[1].translations).toBeUndefined();
   });
 
   it('rejects a new message while regeneration owns the generation guard', async () => {

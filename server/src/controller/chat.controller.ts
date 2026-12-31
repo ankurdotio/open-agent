@@ -22,6 +22,8 @@ import {
 import type { SummaryAgent } from '../agent/summaryAgent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
+import { translateAnswer, TRANSLATION_TIMEOUT_MS } from '../agent/translateAgent.js';
+import type { TranslationAgent, TranslationLanguage } from '../agent/translateAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
@@ -39,6 +41,8 @@ type FollowUpAgentGetter = () => FollowUpAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
 const FOLLOW_UP_TIMEOUT_MS = 8_000;
+type TranslationAgentGetter = () => TranslationAgent;
+const activeTranslations = new Map<string, Promise<string>>();
 
 /**
  * Tracks conversations that currently have an active generation request.
@@ -60,12 +64,13 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?]
+    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?, TranslationAgentGetter?]
   ) {
     // Controllers created with only the two DAOs do not schedule model work.
     if (typeof deps[0] === 'function') {
       this.getSummaryAgent = deps[0];
       if (deps[4]) this.getFollowUpAgent = deps[4];
+      if (deps[5]) this.getTranslationAgent = deps[5];
       this.chats = (deps[1] as ChatDAO | undefined) ?? chatDAO;
       this.messages = deps[2] ?? messageDAO;
       this.maxConcurrentSummaries = deps[3] ?? MAX_CONCURRENT_SUMMARIES;
@@ -82,6 +87,9 @@ export class ChatController {
   private readonly dailyLimit = config.dailyMessageLimit;
   private readonly getFollowUpAgent: FollowUpAgentGetter = () => {
     throw new Error('FollowUp agent is not configured');
+  };
+  private readonly getTranslationAgent: TranslationAgentGetter = () => {
+    throw new Error('Translation agent is not configured');
   };
 
   /** Lists the signed-in user's recent conversations. */
@@ -214,6 +222,46 @@ export class ChatController {
     await this.findOwned(conversationId, req.userId!);
     const messages = await this.messages.listByChat(conversationId);
     sendSuccess(res, 200, 'Messages retrieved', { messages });
+  };
+
+  /** Translates an owned assistant message and caches the result by language. */
+  translateMessage: RequestHandler = async (req, res) => {
+    const { conversationId, messageId, language } = matchedData<{
+      conversationId: string;
+      messageId: string;
+      language: TranslationLanguage;
+    }>(req);
+    const userId = req.userId!;
+    await this.findOwned(conversationId, userId);
+    const message = await this.messages.findAssistantForUserInChat(messageId, conversationId, userId);
+
+    if (!message) throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
+
+    const cached = message.translations?.get(language);
+    if (cached) {
+      sendSuccess(res, 200, 'Translation retrieved', { language, translation: cached });
+      return;
+    }
+
+    const key = `${userId}:${conversationId}:${messageId}:${language}`;
+    let translationPromise = activeTranslations.get(key);
+    if (!translationPromise) {
+      translationPromise = this.createTranslation({
+        messageId,
+        conversationId,
+        userId,
+        content: message.content,
+        language,
+      });
+      activeTranslations.set(key, translationPromise);
+    }
+
+    try {
+      const translation = await translationPromise;
+      sendSuccess(res, 200, 'Message translated', { language, translation });
+    } finally {
+      if (activeTranslations.get(key) === translationPromise) activeTranslations.delete(key);
+    }
   };
 
   /** Searches messages belonging to the signed-in user across conversations. */
@@ -632,6 +680,52 @@ export class ChatController {
       if (!signal.aborted) console.warn('Follow-up suggestions failed; sending none.', error);
       return undefined;
     }
+  }
+
+  private async createTranslation(input: {
+    messageId: string;
+    conversationId: string;
+    userId: string;
+    content: string;
+    language: TranslationLanguage;
+  }): Promise<string> {
+    const timeoutSignal = AbortSignal.timeout(TRANSLATION_TIMEOUT_MS);
+    let translation: string;
+
+    try {
+      translation = await translateAnswer(
+        this.getTranslationAgent(),
+        input.content,
+        input.language,
+        timeoutSignal,
+      );
+    } catch (error) {
+      if (timeoutSignal.aborted) {
+        throw new AppError(504, 'TRANSLATION_TIMEOUT', 'Translation timed out. Please try again.');
+      }
+      throw error;
+    }
+
+    const saved = await this.messages.saveTranslation({
+      messageId: input.messageId,
+      chatId: input.conversationId,
+      userId: input.userId,
+      content: input.content,
+      language: input.language,
+      translation,
+    });
+
+    if (saved) return saved;
+
+    const current = await this.messages.findAssistantForUserInChat(
+      input.messageId,
+      input.conversationId,
+      input.userId,
+    );
+    if (!current) throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
+    const currentTranslation = current.translations?.get(input.language);
+    if (currentTranslation) return currentTranslation;
+    throw new AppError(409, 'MESSAGE_CHANGED', 'The assistant answer changed. Please try again.');
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */
