@@ -513,3 +513,14 @@ html[data-theme='dark'] {
     print-color-adjust: exact;
   }
 }
+
+.question-highlight {
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 5px var(--accent);
+  transition: box-shadow 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .question-highlight {
+    transition: none;
+  }
+}

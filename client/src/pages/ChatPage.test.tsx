@@ -2701,6 +2701,155 @@ vi.stubGlobal('matchMedia', () => ({
 
       await screen.findByText('Kyoto is mild this weekend.');
       expect(screen.queryByRole('button', { name: 'Late?' })).not.toBeInTheDocument();
+  });
+});
+
+  it('navigates from the real Questions panel to the matching MessageList element', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              { id: 'question-1', role: 'user', content: 'First integration question?' },
+              { id: 'answer-1', role: 'assistant', content: 'First answer.' },
+              { id: 'question-2', role: 'user', content: 'Second integration question?' },
+              { id: 'answer-2', role: 'assistant', content: 'Second answer.' },
+              { id: 'question-3', role: 'user', content: 'Third integration question?' },
+              { id: 'answer-3', role: 'assistant', content: 'Third answer.' },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    await screen.findByText('First integration question?');
+    const chatScrollContainer = document.querySelector<HTMLElement>('[data-chat-scroll-container="true"]');
+    expect(chatScrollContainer).toBeInTheDocument();
+
+    const questionButton = screen.getByRole('button', { name: 'Questions' });
+    await user.click(questionButton);
+    const panel = screen.getByRole('dialog', { name: 'Questions' });
+    expect(within(panel).getAllByRole('button', { name: /integration question/ })).toHaveLength(3);
+
+    const target = chatScrollContainer?.querySelector<HTMLElement>(
+      '[data-user-message="true"][data-message-id="question-1"]',
+    );
+    expect(target).toBeInTheDocument();
+    expect(target).toHaveAttribute('data-message-id', 'question-1');
+
+    scrollIntoView.mockClear();
+    vi.useFakeTimers();
+    fireEvent.click(within(panel).getByRole('button', { name: 'First integration question?' }));
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    expect(document.activeElement).toBe(target);
+    expect(target).toHaveClass('question-highlight');
+    act(() => vi.advanceTimersByTime(1800));
+    expect(target).not.toHaveClass('question-highlight');
+  });
+
+  it('navigates on mobile and returns focus to the Questions trigger when the panel closes', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query.includes('max-width'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              { id: 'mobile-q1', role: 'user', content: 'Mobile question one?' },
+              { id: 'mobile-a1', role: 'assistant', content: 'Answer one.' },
+              { id: 'mobile-q2', role: 'user', content: 'Mobile question two?' },
+              { id: 'mobile-a2', role: 'assistant', content: 'Answer two.' },
+              { id: 'mobile-q3', role: 'user', content: 'Mobile question three?' },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    await screen.findByText('Mobile question one?');
+    const trigger = screen.getByRole('button', { name: 'Questions' });
+    await user.click(trigger);
+    const panel = screen.getByRole('dialog', { name: 'Questions' });
+    const target = document.querySelector<HTMLElement>('[data-message-id="mobile-q2"]');
+    expect(target).toBeInTheDocument();
+
+    scrollIntoView.mockClear();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Mobile question two?' }));
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    expect(target).toHaveClass('question-highlight');
+    expect(screen.queryByRole('dialog', { name: 'Questions' })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('does not undo question navigation when a streaming chunk arrives', async () => {
+    const controlled = createControlledStream();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(controlled.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              { id: 'q1', role: 'user', content: 'First question?' },
+              { id: 'a1', role: 'assistant', content: 'First answer.' },
+              { id: 'q2', role: 'user', content: 'Second question?' },
+              { id: 'a2', role: 'assistant', content: 'Second answer.' },
+              { id: 'q3', role: 'user', content: 'Third question?' },
+              { id: 'a3', role: 'assistant', content: 'Third answer.' },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    await screen.findByText('First question?');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Continue please{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Questions' }));
+    await user.click(screen.getByRole('button', { name: 'First question?' }));
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Streaming remains here."}\n\n');
+    });
+    expect(await screen.findByText('Streaming remains here.')).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-navigation","text":"Streaming remains here.","toolsUsed":[]}\n\n');
+      controlled.close();
     });
   });
 

@@ -204,7 +204,13 @@ export function MessageList({
           messages[index - 1]?.role === 'user';
 
         return message.role === 'user' ? (
-          <article key={message.id} data-message-id={message.id} className="ml-auto w-fit max-w-[85%]">
+          <article
+            key={message.id}
+            tabIndex={-1}
+            data-user-message="true"
+            data-message-id={message.id}
+            className="ml-auto w-fit max-w-[85%]"
+          >
             <div className="user-message print-user-message whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
               {message.content}
             </div>

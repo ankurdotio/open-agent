@@ -1,5 +1,5 @@
-import { useState } from 'react';
 import type { RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -10,6 +10,8 @@ import { Link } from 'react-router-dom';
 import TextSizeControl from './TextSizeControl.tsx';
 import type { TextSize } from '../hooks/useTextSize';
 import { ApiError, exportUserData } from '../api/client.ts';
+import { QuestionOutline } from './QuestionOutline.tsx';
+
 type Props = {
   title: string;
   loading?: boolean;
@@ -25,6 +27,8 @@ type Props = {
   onFindClick?: () => void;
   findDisabled?: boolean;
   findButtonRef?: RefObject<HTMLDivElement | null>;
+  chatId?: string;
+  onNavigateToMessage?: () => void;
 };
 
 
@@ -43,9 +47,46 @@ export function AppHeader({
   onFindClick,
   findDisabled = false,
   findButtonRef,
+  chatId,
+  onNavigateToMessage,
 }: Props) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [questionsOpen, setQuestionsOpen] = useState(false);
+  const questionsTriggerRef = useRef<HTMLButtonElement>(null);
+  const previousChatIdRef = useRef(chatId);
+  const questionsOpenRef = useRef(false);
+  const userMessageCount = useMemo(
+    () => messages.reduce((count, message) => count + (message.role === 'user' ? 1 : 0), 0),
+    [messages],
+  );
+  const closeQuestions = useCallback(() => {
+    setQuestionsOpen(false);
+    questionsOpenRef.current = false;
+    if (typeof window.matchMedia === 'function'
+      && window.matchMedia('(max-width: 767px)').matches) {
+      window.requestAnimationFrame(() => questionsTriggerRef.current?.focus());
+    }
+  }, []);
+  const toggleQuestions = useCallback(() => {
+    setQuestionsOpen((open) => {
+      questionsOpenRef.current = !open;
+      return !open;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (previousChatIdRef.current !== chatId) {
+      previousChatIdRef.current = chatId;
+      if (questionsOpenRef.current) closeQuestions();
+      else setQuestionsOpen(false);
+      return;
+    }
+  }, [chatId, closeQuestions]);
+
+  useEffect(() => {
+    questionsOpenRef.current = questionsOpen;
+  }, [questionsOpen]);
 
   const conversationText = () => messages
     .map((message) => `${message.role}: ${message.content}`)
@@ -84,7 +125,7 @@ export function AppHeader({
     }
   }
   return (
-    <header className="print:hidden flex min-h-18 shrink-0 flex-wrap items-center gap-2 px-4 py-2 sm:h-18 sm:flex-nowrap sm:px-6 sm:py-0 lg:px-10">
+    <header className="print:hidden relative flex min-h-18 shrink-0 flex-wrap items-center gap-2 px-4 py-2 xl:h-18 xl:flex-nowrap sm:px-6 xl:py-0 lg:px-10">
       <IconButton ref={menuButtonRef} label="Open sidebar" onClick={onMenuClick} className={sidebarCollapsed ? '' : 'md:hidden'}>
         <Icon name="panel" />
       </IconButton>
@@ -128,6 +169,11 @@ export function AppHeader({
       >
         {exporting ? 'Exporting…' : 'Export my data'}
       </button>
+      {userMessageCount >= 3 && (
+        <IconButton ref={questionsTriggerRef} label="Questions" onClick={toggleQuestions} aria-expanded={questionsOpen}>
+          <Icon name="list" />
+        </IconButton>
+      )}
       <IconButton
         label="Export chat as Markdown"
         onClick={exportChat}
@@ -155,6 +201,13 @@ export function AppHeader({
       >
         <Icon name="user" />
       </Link>
+      <QuestionOutline
+        open={questionsOpen}
+        chatId={chatId}
+        messages={messages}
+        onClose={closeQuestions}
+        onNavigate={onNavigateToMessage}
+      />
     </header>
   );
 }

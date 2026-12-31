@@ -1,6 +1,6 @@
 import useOnlineStatus from '../hooks/useOnlineStatus.ts';
 import OfflineBanner from '../components/OfflineBanner.tsx';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
 import { FindBar } from '../components/FindBar.tsx';
@@ -239,6 +239,7 @@ export function ChatPage({
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   // Counts sent messages so a finished older stream cannot change the state of a newer one.
   const latestStreamId = useRef(0);
+  const manualNavigationRef = useRef(false);
   const currentChat = chats.find((chat) => chat.id === chatId);
   const activeTitle = currentChat?.title;
   const title = activeTitle || 'New chat';
@@ -317,6 +318,7 @@ export function ChatPage({
   const abortVoice = voice.abort;
 
   function resetAutoScroll() {
+    manualNavigationRef.current = false;
     isNearBottomRef.current = true;
     lastScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0;
     setShowJumpToLatest(false);
@@ -345,6 +347,11 @@ export function ChatPage({
     return () => {
       clearFindHighlights();
     };
+  }, []);
+
+  const startManualNavigation = useCallback(() => {
+    manualNavigationRef.current = true;
+    isNearBottomRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -392,6 +399,24 @@ export function ChatPage({
   useEffect(() => {
     onChatActivityChange?.(busy);
   }, [busy, onChatActivityChange]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const scrollContainer = container;
+
+    function finishManualNavigation() {
+      if (!manualNavigationRef.current) return;
+      manualNavigationRef.current = false;
+      if (isNearBottom(scrollContainer, RESUME_AUTOSCROLL_THRESHOLD)) {
+        isNearBottomRef.current = true;
+      }
+      lastScrollTopRef.current = scrollContainer.scrollTop;
+    }
+
+    container.addEventListener('scrollend', finishManualNavigation);
+    return () => container.removeEventListener('scrollend', finishManualNavigation);
+  }, []);
 
   useEffect(() => {
     currentChatId.current = chatId;
@@ -1125,6 +1150,7 @@ export function ChatPage({
         <AppHeader
           menuButtonRef={menuButtonRef}
           title={title}
+          chatId={chatId}
           sidebarCollapsed={sidebarCollapsed}
           onMenuClick={openSidebar}
           onSearchClick={() => openDialog('search')}
@@ -1136,6 +1162,7 @@ export function ChatPage({
 
           onFindClick={() => setFindOpen((prev) => !prev)}
           findButtonRef={findButtonRef}
+          onNavigateToMessage={startManualNavigation}
           onShortcutsClick={() => openDialog('shortcuts')}
         />
         {!online && <OfflineBanner />}
@@ -1160,10 +1187,26 @@ export function ChatPage({
 
         <div className="relative min-h-0 flex-1">
           <section
+            data-chat-scroll-container="true"
             ref={scrollContainerRef}
             data-text-size={textSize}
             className="chat-message-scroll h-full overflow-y-auto px-5 pb-10 pt-4 sm:px-10 print:h-auto print:max-h-none print:flex-none print:overflow-visible print:px-0 print:pb-0 print:pt-0"
-            onScroll={(event) => {
+            onWheel={() => {
+            manualNavigationRef.current = false;
+          }}
+          onTouchStart={() => {
+            manualNavigationRef.current = false;
+          }}
+          onPointerDown={() => {
+            manualNavigationRef.current = false;
+          }}
+          onKeyDown={(event) => {
+            if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+              manualNavigationRef.current = false;
+            }
+          }}
+          onScroll={(event) => {
+            if (manualNavigationRef.current) return;
               const container = event.currentTarget;
               const { scrollHeight, scrollTop, clientHeight } = container;
               const distance = scrollHeight - scrollTop - clientHeight;
