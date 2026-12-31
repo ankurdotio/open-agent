@@ -26,7 +26,11 @@ afterEach(() => {
 });
 
 it('scrolls to loaded messages without treating the scroll promise as effect cleanup', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -93,8 +97,13 @@ describe('chat workspace', () => {
   }
 
   beforeEach(() => {
-    window.localStorage.clear();
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+window.localStorage.clear();
+
+vi.stubGlobal('matchMedia', () => ({
+  matches: false,
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
@@ -281,8 +290,10 @@ describe('chat workspace', () => {
 
   it('keeps the sidebar collapsed after remount', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(min-width: 768px)',
-    }));
+  matches: query === '(min-width: 768px)',
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
     const user = userEvent.setup();
     const firstRender = renderChat('/chats');
 
@@ -301,6 +312,8 @@ describe('chat workspace', () => {
     window.localStorage.setItem('quietchat:sidebar-collapsed', 'true');
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(min-width: 768px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
     }));
     const user = userEvent.setup();
     const firstRender = renderChat('/chats');
@@ -317,6 +330,12 @@ describe('chat workspace', () => {
   });
 
   it('does not save mobile drawer open or close actions', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+  matches: false,
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
+
     const user = userEvent.setup();
     renderChat('/chats');
 
@@ -331,6 +350,8 @@ describe('chat workspace', () => {
   it('still collapses when sidebar storage throws', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(min-width: 768px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
     }));
     const originalGetItem = window.localStorage.getItem;
     const originalSetItem = window.localStorage.setItem;
@@ -1645,7 +1666,9 @@ describe('chat workspace', () => {
         if (url === '/api/conversation/chat-1/regenerate' && init?.method === 'POST') {
           return new Response(
             'event: token\ndata: {"text":"Regenerated answer."}\n\n' +
-              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":[],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
+              'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"started"}\n\n' +
+              'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n' +
+              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":["calculator"],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
@@ -1665,6 +1688,11 @@ describe('chat workspace', () => {
     expect(screen.queryByText('Original answer.')).not.toBeInTheDocument();
     expect(await screen.findByText(/20 in.*8 out/)).toBeInTheDocument();
     expect(screen.queryByText(/12 in.*5 out/)).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('Calculator')).toBeInTheDocument();
 
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(requests).toContainEqual({
@@ -2347,7 +2375,7 @@ describe('chat workspace', () => {
   it('shows token usage received from the done SSE event', async () => {
     stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n' +
-        'event: done\ndata: {"messageId":"reply-3","text":"Streamed reply","toolsUsed":[],"usage":{"inputTokens":12,"outputTokens":6,"isEstimated":true}}\n\n',
+      'event: done\ndata: {"messageId":"reply-3","text":"Streamed reply","toolsUsed":[],"usage":{"inputTokens":12,"outputTokens":6,"isEstimated":true}}\n\n',
     );
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
@@ -2356,6 +2384,29 @@ describe('chat workspace', () => {
 
     expect(await screen.findByText('Streamed reply')).toBeInTheDocument();
     expect(await screen.findByText(/12 in.*6 out/)).toBeInTheDocument();
+  });
+
+  it('shows expandable tool steps from the done SSE event', async () => {
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+      + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n'
+      + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n'
+      + 'event: done\ndata: {"messageId":"reply-1","text":"The answer is 4.","toolsUsed":["calculator"],'
+      + '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What is 2 + 2?{Enter}');
+
+    expect(await screen.findByText('The answer is 4.')).toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('expression: 2 + 2')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('Calculator')).toBeInTheDocument();
   });
   function setScrollMetrics(
     element: HTMLElement,
@@ -2410,6 +2461,55 @@ describe('chat workspace', () => {
     );
     return controlled;
   }
+
+  it('correlates live tool steps by id and shows a spinner until each step finishes', async () => {
+    const controlled = stubControlledConversation();
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Check two things{Enter}');
+
+    await act(async () => {
+      controlled.push('event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n');
+    });
+    const firstToggle = await screen.findByRole('button', { name: 'Using 1 tool' });
+    await user.click(firstToggle);
+    expect(screen.getByRole('status', { name: 'Calculator running' })).toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push(
+        'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n',
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Used 1 tool' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push('event: tool\ndata: {"id":"call-2","name":"calculator","status":"started"}\n\n');
+    });
+    expect(await screen.findByRole('button', { name: 'Using 2 tools' })).toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push(
+        'event: tool\ndata: {"id":"call-2","name":"calculator","status":"finished","input":"expression: 3 + 3"}\n\n',
+      );
+      controlled.push(
+        'event: done\ndata: {"messageId":"reply-1","text":"Both are even.","toolsUsed":["calculator"],'
+        + '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"},'
+        + '{"name":"calculator","input":"expression: 3 + 3"}]}\n\n',
+      );
+      controlled.close();
+    });
+
+    expect(await screen.findByText('Both are even.')).toBeInTheDocument();
+    const doneToggle = screen.getByRole('button', { name: 'Used 2 tools' });
+    expect(doneToggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(doneToggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('expression: 3 + 3')).toBeInTheDocument();
+  });
 
   it('auto-scrolls when a streaming chunk arrives while near the bottom', async () => {
     const controlled = stubControlledConversation();
@@ -2741,6 +2841,22 @@ describe('chat workspace', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('keeps the text and blocks sending while offline', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats');
+    const input = await screen.findByRole('textbox', { name: 'Message' });
+
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    await user.type(input, 'Hello{Enter}');
+    expect(screen.getByText(/You're offline/)).toBeInTheDocument();
+    expect(input).toHaveValue('Hello');
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(screen.queryByText(/You're offline/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
   });
 
   describe('voice input', () => {
@@ -3112,6 +3228,7 @@ describe('chat workspace', () => {
       await act(async () => {
         stream.push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
       });
+      await user.click(await screen.findByRole('button', { name: /Using 1 tool/i }));
       expect(await screen.findAllByText(/calculator/i)).toHaveLength(2);
 
       await user.click(screen.getByRole('button', { name: 'Stop generating' }));
@@ -3193,6 +3310,51 @@ describe('chat workspace', () => {
       expect(await screen.findByText('Complete second answer')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
+
+    it('keeps the running tool visible after a new chat navigates to its conversation and clears it on Stop', async () => {
+      let streamSignal: AbortSignal | undefined;
+      let stream!: ReturnType<typeof createAbortableStream>;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          streamSignal = init.signal ?? undefined;
+          stream = createAbortableStream(streamSignal);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-new') {
+          return Response.json({
+            success: true,
+            data: { conversation: { id: 'chat-new', title: 'New chat', updatedAt: new Date().toISOString() } },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats');
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Check something{Enter}');
+      await waitFor(() => expect(stream).toBeDefined());
+
+      await act(async () => {
+        stream.push('event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n');
+        stream.push('event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n');
+        stream.push('event: token\ndata: {"text":"Partial answer"}\n\n');
+      });
+
+      expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Using 1 tool' }));
+      expect(screen.getByRole('status', { name: 'Calculator running' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+      await waitFor(() => expect(streamSignal?.aborted).toBe(true));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Using 1 tool/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Partial answer')).toBeInTheDocument();
+      expect(input).toHaveFocus();
+    });
   });
 });
 
@@ -3217,6 +3379,287 @@ describe('isNearBottom', () => {
   });
 });
 
+describe('ChatPage mobile sidebar', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+  });
+
+  it('opens the mobile sidebar when menu button is clicked', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const menuButton = screen.getByRole('button', { name: /open sidebar/i });
+
+    await user.click(menuButton);
+
+    expect(screen.getByRole('dialog', { name: 'Chat sidebar' })).toBeInTheDocument();
+  });
+
+  it('closes the mobile sidebar when backdrop is clicked', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const backdrop = screen.getByRole('button', { name: 'Close menu' });
+
+    await user.click(backdrop);
+
+    expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+  });
+
+  it('closes the mobile sidebar when Escape is pressed', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+  });
+
+  it('closes the mobile sidebar when New Chat is clicked', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+    await user.click(screen.getByRole('button', { name: /new chat/i }));
+
+    expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+  });
+
+  it('moves focus into the mobile sidebar when opened', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    expect(screen.getByRole('dialog', { name: 'Chat sidebar' })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
+  it('returns focus to the menu button when the mobile sidebar closes', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const menuButton = screen.getByRole('button', { name: /open sidebar/i });
+
+    await user.click(menuButton);
+    await user.keyboard('{Escape}');
+
+    expect(menuButton).toHaveFocus();
+  });
+
+  it('wraps focus from the last element to the first on Tab', async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      {} as DOMRect,
+    ] as unknown as DOMRectList);
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const sidebar = await screen.findByRole('dialog', {
+      name: 'Chat sidebar',
+    });
+
+    const focusable = Array.from(
+      sidebar.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    last.focus();
+    expect(last).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab' });
+
+    expect(first).toHaveFocus();
+  });
+
+  it('wraps focus from the first element to the last on Shift+Tab', async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      {} as DOMRect,
+    ] as unknown as DOMRectList);
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const sidebar = await screen.findByRole('dialog', {
+      name: 'Chat sidebar',
+    });
+
+    const focusable = Array.from(
+      sidebar.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    first.focus();
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+
+    expect(last).toHaveFocus();
+  });
+
+  it('closes the mobile drawer and removes the focus trap when resized to desktop', async () => {
+    const user = userEvent.setup();
+
+    let isMobile = true;
+    const mediaQuery = new EventTarget() as MediaQueryList;
+
+    Object.defineProperties(mediaQuery, {
+      matches: { get: () => isMobile },
+      media: { value: '(max-width: 767px)' },
+      onchange: { value: null, writable: true },
+    });
+
+    vi.spyOn(window, 'matchMedia').mockReturnValue(mediaQuery);
+
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      {} as DOMRect,
+    ] as unknown as DOMRectList);
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const sidebar = await screen.findByRole('dialog', {
+      name: 'Chat sidebar',
+    });
+
+    const focusable = Array.from(
+      sidebar.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const main = container.querySelector('main');
+
+    expect(main).toHaveAttribute('inert');
+
+    isMobile = false;
+
+    const resizeEvent = new Event('change');
+    Object.defineProperty(resizeEvent, 'matches', { value: false });
+    mediaQuery.dispatchEvent(resizeEvent);
+
+    await waitFor(() => {
+      expect(main).not.toHaveAttribute('inert');
+      expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+    });
+
+    last.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(last).toHaveFocus();
+
+    first.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(first).toHaveFocus();
+  });
+});
+
 describe('chat loading placeholders', () => {
   const chats = [
     { id: 'chat-1', title: 'First', updatedAt: new Date().toISOString() },
@@ -3228,15 +3671,24 @@ describe('chat loading placeholders', () => {
       success: true,
       data: { messages: [{ id: content, role: 'assistant', content }] },
     });
+
   const never = () => new Promise<Response>(() => {});
 
   function renderPage(path: string, respond: (url: string) => Response | Promise<Response>) {
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => respond(url)),
     );
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+
     render(
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
