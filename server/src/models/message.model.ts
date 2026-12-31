@@ -1,10 +1,11 @@
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
+import type { TranslationLanguage } from '../agent/translateAgent.js';
 
 export interface WebSource {
   title: string;
   url: string;
-  snippet: string;
+  snippet?: string;
 }
 
 export interface TokenUsage {
@@ -25,6 +26,7 @@ interface MessageFields {
   content: string;
   toolsUsed: string[];
   toolSteps: ToolStep[];
+  translations?: Map<TranslationLanguage, string>;
   createdAt: Date;
   updatedAt: Date;
   usage?: TokenUsage;
@@ -53,7 +55,7 @@ const webSourceSchema = new Schema<WebSource>(
   {
     title: { type: String, required: true },
     url: { type: String, required: true },
-    snippet: { type: String, required: true },
+    snippet: { type: String, required: false },
   },
   { _id: false },
 );
@@ -66,6 +68,7 @@ const messageSchema = new Schema<MessageFields>(
     content: { type: String, required: true },
     toolsUsed: { type: [String], default: [] },
     toolSteps: { type: [toolStepSchema], default: [] },
+    translations: { type: Map, of: String, required: false },
     usage: { type: tokenUsageSchema, required: false },
     sources: { type: [webSourceSchema], required: false },
     webSearch: { type: Boolean, required: false },
@@ -73,6 +76,7 @@ const messageSchema = new Schema<MessageFields>(
   {
     timestamps: true,
     toJSON: {
+      flattenMaps: true,
       transform: (_doc, record) => {
         const { _id, __v, ...data } = record;
         void __v;

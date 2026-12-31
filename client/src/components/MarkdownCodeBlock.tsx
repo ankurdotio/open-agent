@@ -65,7 +65,7 @@ type Props = {
 
                 </div>
 
-                <pre ref={codeRef}>
+                <pre ref={codeRef} dir="ltr">
                     {children}
                 </pre>
             </div>

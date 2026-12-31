@@ -6,6 +6,8 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
+import { generateFollowUps } from '../agent/followUpAgent.js';
+import type { FollowUpAgent } from '../agent/followUpAgent.js';
 import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
 import {
   checkpointOf,
@@ -20,11 +22,16 @@ import {
 import type { SummaryAgent } from '../agent/summaryAgent.js';
 import { fallbackTitle, generateTitle } from '../agent/titleAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
+import { translateAnswer, TRANSLATION_TIMEOUT_MS } from '../agent/translateAgent.js';
+import type { TranslationAgent, TranslationLanguage } from '../agent/translateAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
 import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
+import { config } from '../config/env.js';
+import { dailyUsageDAO, nextReset } from '../DAO/dailyUsage.dao.js';
+import type { DailyUsageDAO } from '../DAO/dailyUsage.dao.js';
 import { searchWeb, validateCitations, webSearchContext } from '../services/webSearch.service.js';
 import type { WebSource } from '../models/message.model.js';
 
@@ -32,8 +39,12 @@ type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 type SummaryAgentGetter = () => SummaryAgent;
+type FollowUpAgentGetter = () => FollowUpAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
+const FOLLOW_UP_TIMEOUT_MS = 8_000;
+type TranslationAgentGetter = () => TranslationAgent;
+const activeTranslations = new Map<string, Promise<string>>();
 
 /**
  * Tracks conversations that currently have an active generation request.
@@ -55,11 +66,13 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?]
+    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?, TranslationAgentGetter?]
   ) {
     // Controllers created with only the two DAOs do not schedule model work.
     if (typeof deps[0] === 'function') {
       this.getSummaryAgent = deps[0];
+      if (deps[4]) this.getFollowUpAgent = deps[4];
+      if (deps[5]) this.getTranslationAgent = deps[5];
       this.chats = (deps[1] as ChatDAO | undefined) ?? chatDAO;
       this.messages = deps[2] ?? messageDAO;
       this.maxConcurrentSummaries = deps[3] ?? MAX_CONCURRENT_SUMMARIES;
@@ -72,6 +85,14 @@ export class ChatController {
 
   /** Global count of summary jobs currently running on this server instance. */
   private activeSummaries = 0;
+  private readonly usage: DailyUsageDAO = dailyUsageDAO;
+  private readonly dailyLimit = config.dailyMessageLimit;
+  private readonly getFollowUpAgent: FollowUpAgentGetter = () => {
+    throw new Error('FollowUp agent is not configured');
+  };
+  private readonly getTranslationAgent: TranslationAgentGetter = () => {
+    throw new Error('Translation agent is not configured');
+  };
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -208,6 +229,46 @@ export class ChatController {
     sendSuccess(res, 200, 'Messages retrieved', { messages });
   };
 
+  /** Translates an owned assistant message and caches the result by language. */
+  translateMessage: RequestHandler = async (req, res) => {
+    const { conversationId, messageId, language } = matchedData<{
+      conversationId: string;
+      messageId: string;
+      language: TranslationLanguage;
+    }>(req);
+    const userId = req.userId!;
+    await this.findOwned(conversationId, userId);
+    const message = await this.messages.findAssistantForUserInChat(messageId, conversationId, userId);
+
+    if (!message) throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
+
+    const cached = message.translations?.get(language);
+    if (cached) {
+      sendSuccess(res, 200, 'Translation retrieved', { language, translation: cached });
+      return;
+    }
+
+    const key = `${userId}:${conversationId}:${messageId}:${language}`;
+    let translationPromise = activeTranslations.get(key);
+    if (!translationPromise) {
+      translationPromise = this.createTranslation({
+        messageId,
+        conversationId,
+        userId,
+        content: message.content,
+        language,
+      });
+      activeTranslations.set(key, translationPromise);
+    }
+
+    try {
+      const translation = await translationPromise;
+      sendSuccess(res, 200, 'Message translated', { language, translation });
+    } finally {
+      if (activeTranslations.get(key) === translationPromise) activeTranslations.delete(key);
+    }
+  };
+
   /** Searches messages belonging to the signed-in user across conversations. */
   search: RequestHandler = async (req, res) => {
     const { q } = matchedData<{ q: string }>(req);
@@ -264,19 +325,27 @@ export class ChatController {
 
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
     const agent = this.getAgent(disabledTools, style);
-    const chat = existing ?? (await this.chats.create(userId, disabledTools, style));
-    const chatId = chat._id.toString();
+    // Reserve an existing chat before counting, so a send rejected with 409 never uses up the limit.
+    const existingId = existing?._id.toString();
+    if (existingId) this.reserveGeneration(existingId);
 
-    // Acquire the in-process generation guard synchronously.
-    if (activeGenerationChats.has(chatId)) {
-      throw new AppError(
-        409,
-        'GENERATION_IN_PROGRESS',
-        'A reply is already being generated for this conversation',
-      );
+    let chat;
+    try {
+      await this.useDailyMessage(userId);
+      chat = existing ?? (await this.chats.create(userId, disabledTools, style));
+    } catch (error) {
+      if (existingId) activeGenerationChats.delete(existingId);
+      throw error;
     }
-
-    activeGenerationChats.add(chatId);
+    const chatId = chat._id.toString();
+    // A new chat has no id until it is created, so it is reserved here.
+    if (!existingId) this.reserveGeneration(chatId);
+    let ownsGuard = true;
+    // Release only once, so this request can never remove a newer request's guard.
+    const releaseGuard = () => {
+      if (ownsGuard) activeGenerationChats.delete(chatId);
+      ownsGuard = false;
+    };
 
     const abortController = new AbortController();
     const onClose = () => {
@@ -284,6 +353,8 @@ export class ChatController {
     };
     res.on('close', onClose);
     let titleTask: Promise<string | undefined> | undefined;
+    // Suggest follow-up questions after the answer is sent; they never delay or break the reply.
+    let suggestionsTask: Promise<void> | undefined;
 
     try {
       const userMessage = await this.messages.create({
@@ -391,7 +462,7 @@ export class ChatController {
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
               ...(event.usage ? { usage: event.usage } : {}),
-              ...(sources.length > 0 ? { sources } : {}),
+              sources: sources.length ? sources : event.sources,
             });
 
             // Generate the title only after the first successful assistant reply.
@@ -399,15 +470,25 @@ export class ChatController {
               titleTask = this.nameConversation(chatId, citedText, abortController.signal);
             }
 
-            if (isOpen(res)) {
+            // The answer is saved, so the user may send again while the title and suggestions load.
+            releaseGuard();
+
+            // A stopped or disconnected request gets no further events or model calls.
+            if (!abortController.signal.aborted && isOpen(res)) {
+              const messageId = assistantMessage._id.toString();
               writeSseEvent(res, {
                 type: 'done',
-                messageId: assistantMessage._id.toString(),
+                messageId,
                 text: finalText,
                 toolsUsed: event.toolsUsed,
                 toolSteps: event.toolSteps,
-                ...(sources.length > 0 ? { sources } : {}),
                 ...(event.usage ? { usage: event.usage } : {}),
+                sources: sources.length ? sources : event.sources,
+              });
+              suggestionsTask = this.suggestFollowUps(content, finalText, abortController.signal).then((suggestions) => {
+                if (suggestions && isOpen(res)) {
+                  writeSseEvent(res, { type: 'suggestions', conversationId: chatId, messageId, suggestions });
+                }
               });
             }
             this.startSummaryUpdate(chatId, userId);
@@ -432,6 +513,7 @@ export class ChatController {
         if (title && !abortController.signal.aborted && isOpen(res)) {
           writeSseEvent(res, { type: 'title', conversationId: chatId, title });
         }
+        await suggestionsTask;
 
         stopPing();
         res.off('close', onClose);
@@ -440,7 +522,7 @@ export class ChatController {
       }
     } finally {
       // Always release the guard, even if saving or generation fails.
-      activeGenerationChats.delete(chatId);
+      releaseGuard();
     }
   };
 
@@ -480,6 +562,8 @@ export class ChatController {
       const [userMessage, assistantMessage] = latestPair;
       const agent = this.getAgent(chat.disabledTools, chat.style);
 
+      // Regenerating calls the model too, so it counts.
+      await this.useDailyMessage(userId);
       const onClose = () => {
         if (!res.writableEnded) abortController.abort();
       };
@@ -553,7 +637,7 @@ export class ChatController {
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
               usage: event.usage,
-              ...(sources.length > 0 ? { sources } : {}),
+              sources: sources.length ? sources : event.sources,
             });
 
             if (!updatedMessage) {
@@ -577,7 +661,7 @@ export class ChatController {
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
               ...(updatedMessage.usage ? { usage: updatedMessage.usage } : {}),
-              ...(sources.length > 0 ? { sources } : {}),
+              sources: sources.length ? sources : event.sources,
             });
             break;
           }
@@ -631,11 +715,90 @@ export class ChatController {
     })();
   }
 
+  /** Acquires the in-process generation guard synchronously, or throws when the chat is busy. */
+  private reserveGeneration(chatId: string) {
+    if (activeGenerationChats.has(chatId)) {
+      throw new AppError(
+        409,
+        'GENERATION_IN_PROGRESS',
+        'A reply is already being generated for this conversation',
+      );
+    }
+    activeGenerationChats.add(chatId);
+  }
+
+  /** Counts one reply against today's limit, or throws when none are left. */
+  private async useDailyMessage(userId: string) {
+    if (this.dailyLimit === undefined) return;
+    const now = new Date();
+    if (await this.usage.consume(userId, this.dailyLimit, now)) return;
+    throw new AppError(429, 'DAILY_LIMIT_REACHED', 'Daily message limit reached', [
+      { field: 'resetAt', message: nextReset(now).toISOString() },
+    ]);
+  }
+
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
     const chat = await this.chats.findByIdForUser(conversationId, userId);
     if (!chat) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     return chat;
+  }
+
+  /** Returns follow-up questions for a finished answer, or undefined on failure or timeout; never rejects. */
+  private async suggestFollowUps(question: string, answer: string, signal: AbortSignal): Promise<string[] | undefined> {
+    try {
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(FOLLOW_UP_TIMEOUT_MS)]);
+      return await generateFollowUps(this.getFollowUpAgent(), question, answer, timeout);
+    } catch (error) {
+      if (!signal.aborted) console.warn('Follow-up suggestions failed; sending none.', error);
+      return undefined;
+    }
+  }
+
+  private async createTranslation(input: {
+    messageId: string;
+    conversationId: string;
+    userId: string;
+    content: string;
+    language: TranslationLanguage;
+  }): Promise<string> {
+    const timeoutSignal = AbortSignal.timeout(TRANSLATION_TIMEOUT_MS);
+    let translation: string;
+
+    try {
+      translation = await translateAnswer(
+        this.getTranslationAgent(),
+        input.content,
+        input.language,
+        timeoutSignal,
+      );
+    } catch (error) {
+      if (timeoutSignal.aborted) {
+        throw new AppError(504, 'TRANSLATION_TIMEOUT', 'Translation timed out. Please try again.');
+      }
+      throw error;
+    }
+
+    const saved = await this.messages.saveTranslation({
+      messageId: input.messageId,
+      chatId: input.conversationId,
+      userId: input.userId,
+      content: input.content,
+      language: input.language,
+      translation,
+    });
+
+    if (saved) return saved;
+
+    const current = await this.messages.findAssistantForUserInChat(
+      input.messageId,
+      input.conversationId,
+      input.userId,
+    );
+    if (!current) throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
+    const currentTranslation = current.translations?.get(input.language);
+    if (currentTranslation) return currentTranslation;
+    throw new AppError(409, 'MESSAGE_CHANGED', 'The assistant answer changed. Please try again.');
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */

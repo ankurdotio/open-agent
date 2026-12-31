@@ -1,5 +1,5 @@
-import type { RefObject } from 'react';
 import { useState } from 'react';
+import type { RefObject } from 'react';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
@@ -7,6 +7,8 @@ import { CopyButton } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 import { chatToMarkdown, chatTitleToFilename } from '../utils/chatMarkdown.ts';
 import { Link } from 'react-router-dom';
+import TextSizeControl from './TextSizeControl.tsx';
+import type { TextSize } from '../hooks/useTextSize';
 import { ApiError, exportUserData } from '../api/client.ts';
 type Props = {
   title: string;
@@ -18,6 +20,11 @@ type Props = {
   messages?: readonly Message[];
   onShortcutsClick?: () => void;
   busy?: boolean;
+  textSize: TextSize;
+  onTextSizeChange: (size: TextSize) => void;
+  onFindClick?: () => void;
+  findDisabled?: boolean;
+  findButtonRef?: RefObject<HTMLDivElement | null>;
 };
 
 
@@ -28,9 +35,14 @@ export function AppHeader({
   menuButtonRef,
   onMenuClick,
   onSearchClick,
-  onShortcutsClick,
   messages = [],
+  onShortcutsClick,
   busy = false,
+  textSize,
+  onTextSizeChange,
+  onFindClick,
+  findDisabled = false,
+  findButtonRef,
 }: Props) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
@@ -72,7 +84,7 @@ export function AppHeader({
     }
   }
   return (
-    <header className="flex h-18 shrink-0 items-center gap-2 px-4 sm:px-6 lg:px-10">
+    <header className="print:hidden flex min-h-18 shrink-0 flex-wrap items-center gap-2 px-4 py-2 sm:h-18 sm:flex-nowrap sm:px-6 sm:py-0 lg:px-10">
       <IconButton ref={menuButtonRef} label="Open sidebar" onClick={onMenuClick} className={sidebarCollapsed ? '' : 'md:hidden'}>
         <Icon name="panel" />
       </IconButton>
@@ -94,6 +106,20 @@ export function AppHeader({
           {exportError}
         </p>
       )}
+      {onFindClick && (
+        <div ref={findButtonRef} className="inline-flex">
+          <button
+            type="button"
+            onClick={onFindClick}
+            disabled={findDisabled || messages.length === 0}
+            aria-label="Find in chat"
+            title="Find in chat"
+            className="rounded-full bg-field px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Find
+          </button>
+        </div>
+      )}
       <button
         type="button"
         onClick={() => void handleExportData()}
@@ -109,11 +135,17 @@ export function AppHeader({
       >
         <Icon name="download" />
       </IconButton>
-      {onShortcutsClick && (
+
+      <TextSizeControl value={textSize} onChange={onTextSizeChange} />
+      <IconButton label="Print chat" onClick={() => window.print()} disabled={messages.length === 0 || busy}>
+        <Icon name="printer" />
+      </IconButton>
+            {onShortcutsClick && (
         <IconButton label="Keyboard shortcuts" onClick={onShortcutsClick}>
           <Icon name="keyboard" />
         </IconButton>
       )}
+
       <ThemeToggle />
       <Link
         to="/settings"

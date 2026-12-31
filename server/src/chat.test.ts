@@ -1,13 +1,15 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AIMessage } from '@langchain/core/messages';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AIMessage, ToolMessage } from '@langchain/core/messages';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { buildAgent } from './agent/agent.js';
+import { buildFollowUpAgent } from './agent/followUpAgent.js';
 import { RESPONSE_STYLES } from './agent/responseStyles.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
+import { buildTranslationAgent } from './agent/translateAgent.js';
 import { createApp } from './app.js';
 import { ChatModel } from './models/chat.model.js';
 import { MessageModel } from './models/message.model.js';
@@ -15,6 +17,9 @@ import { UserModel } from './models/user.model.js';
 import { ScriptedModel } from './test/scriptedModel.js';
 
 let mongo: MongoMemoryServer;
+
+/** A follow-up agent with no scripted replies, so tests never reach a real model and send no suggestions. */
+const noFollowUps = () => buildFollowUpAgent(new ScriptedModel([]));
 
 /** Creates an app whose reply and title agents return scripted messages. */
 function scriptedApp(
@@ -30,6 +35,7 @@ function scriptedApp(
       return buildAgent(model, disabledTools);
     },
     buildTitleAgent: () => buildTitleAgent(new ScriptedModel(titles)),
+    buildFollowUpAgent: noFollowUps,
   });
 }
 
@@ -48,7 +54,8 @@ function promptRecordingApp() {
       });
       return buildAgent(model, disabled, style);
     },
-    buildTitleAgent: () => buildTitleAgent(new ScriptedModel(Array.from({ length: 5 }, () => new AIMessage('Title')))),
+    buildTitleAgent: () =>
+      buildTitleAgent(new ScriptedModel(Array.from({ length: 5 }, () => new AIMessage('Title')))),
   });
   return { app, prompts, disabledTools };
 }
@@ -72,18 +79,119 @@ describe('conversation API', () => {
     await mongoose.connect(mongo.getUri());
   });
 
+  beforeEach(() => {
+    // Most tests use a follow-up agent that fails on purpose; keep its warning out of the test output.
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
   afterEach(async () => {
     vi.restoreAllMocks();
-    await Promise.all([
-      ChatModel.deleteMany({}),
-      MessageModel.deleteMany({}),
-      UserModel.deleteMany({}),
-    ]);
+    await Promise.all([ChatModel.deleteMany({}), MessageModel.deleteMany({}), UserModel.deleteMany({})]);
   });
 
   afterAll(async () => {
     await mongoose.disconnect();
     await mongo?.stop();
+  });
+
+  it('translates an assistant message once and returns the saved translation on later requests', async () => {
+    const model = new ScriptedModel([new AIMessage('नमस्ते')]);
+    const generate = vi.spyOn(model, '_generate');
+    const app = createApp({
+      buildTranslationAgent: () => buildTranslationAgent(model),
+    });
+    const token = await register(app, 'translate-cache@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-cache@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'assistant',
+      content: 'Hello **world**',
+    });
+    const path = `/api/conversation/${chat._id}/messages/${message._id}/translate`;
+
+    const first = await request(app)
+      .post(path)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'hi' });
+    const second = await request(app)
+      .post(path)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'hi' });
+    const listed = await request(app)
+      .get(`/api/conversation/${chat._id}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(first.status).toBe(200);
+    expect(first.body.data).toEqual({ language: 'hi', translation: 'नमस्ते' });
+    expect(second.body.data).toEqual(first.body.data);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(listed.body.data.messages[0].translations).toEqual({ hi: 'नमस्ते' });
+  });
+
+  it('rejects an unsupported translation language', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'translate-invalid@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-invalid@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'assistant',
+      content: 'Hello',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${message._id}/translate`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'fr' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns not found for another user’s assistant message', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'translate-owner@example.com');
+    const otherToken = await register(app, 'translate-other@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-owner@example.com' });
+    const ownerChat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: ownerChat._id,
+      userId: owner!._id,
+      role: 'assistant',
+      content: 'Private answer',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${ownerChat._id}/messages/${message._id}/translate`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ language: 'hi' });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('CONVERSATION_NOT_FOUND');
+  });
+
+  it('returns not found for a user message in the caller’s conversation', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'translate-user-message@example.com');
+    const owner = await UserModel.findOne({ email: 'translate-user-message@example.com' });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    const message = await MessageModel.create({
+      chatId: chat._id,
+      userId: owner!._id,
+      role: 'user',
+      content: 'Do not translate this prompt',
+    });
+
+    const response = await request(app)
+      .post(`/api/conversation/${chat._id}/messages/${message._id}/translate`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ language: 'hi' });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe('MESSAGE_NOT_FOUND');
   });
 
   it('saves initial tool settings and uses the saved settings on later replies', async () => {
@@ -98,6 +206,7 @@ describe('conversation API', () => {
       },
       buildTitleAgent: () =>
         buildTitleAgent(new ScriptedModel([new AIMessage('Greeting'), new AIMessage('Another')])),
+      buildFollowUpAgent: noFollowUps,
     });
     const token = await register(app, 'tool-settings@example.com');
     const first = await request(app)
@@ -185,7 +294,10 @@ describe('conversation API', () => {
     const token = await register(app, 'style-regenerate@example.com');
     const authorization = { Authorization: `Bearer ${token}` };
 
-    const first = await request(app).post('/api/conversation').set(authorization).send({ content: 'Hi', style: 'concise' });
+    const first = await request(app)
+      .post('/api/conversation')
+      .set(authorization)
+      .send({ content: 'Hi', style: 'concise' });
     const url = `/api/conversation/${conversationIdFrom(first.text)}`;
     const sameStyle = await request(app).post(`${url}/regenerate`).set(authorization);
     await request(app).patch(`${url}/style`).set(authorization).send({ style: 'detailed' });
@@ -208,8 +320,10 @@ describe('conversation API', () => {
 
     for (const style of ['detailed', 'friendly', 'default'] as const) {
       const before = await ChatModel.findById(chatId);
-      const updated = await request(app).patch(`/api/conversation/${chatId}/style`)
-        .set('Authorization', `Bearer ${token}`).send({ style });
+      const updated = await request(app)
+        .patch(`/api/conversation/${chatId}/style`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ style });
       expect(updated.status).toBe(200);
       expect(updated.body).toMatchObject({ success: true, data: { conversation: { id: chatId, style } } });
       // Picking a style is not chat activity, so it must not reorder the sidebar.
@@ -230,7 +344,10 @@ describe('conversation API', () => {
     const chat = await ChatModel.create({ userId: owner!._id });
     const url = `/api/conversation/${chat._id}/style`;
 
-    const other = await request(app).patch(url).set('Authorization', `Bearer ${otherToken}`).send({ style: 'concise' });
+    const other = await request(app)
+      .patch(url)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ style: 'concise' });
     const signedOut = await request(app).patch(url).send({ style: 'concise' });
 
     expect(other.status).toBe(404);
@@ -243,7 +360,9 @@ describe('conversation API', () => {
     const { app, prompts, disabledTools } = promptRecordingApp();
     const token = await register(app, 'style-tools@example.com');
 
-    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hi', style: 'friendly', disabledTools: ['calculator'] });
 
     expect(response.text).toContain('event: done');
@@ -256,11 +375,16 @@ describe('conversation API', () => {
     const token = await register(app, 'old-chat@example.com');
     const user = await UserModel.findOne({ email: 'old-chat@example.com' });
     const { insertedId } = await ChatModel.collection.insertOne({
-      userId: user!._id, title: 'Old chat', createdAt: new Date(), updatedAt: new Date(),
+      userId: user!._id,
+      title: 'Old chat',
+      createdAt: new Date(),
+      updatedAt: new Date(),
     } as never);
 
     const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
-    const reply = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const reply = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hi', conversationId: insertedId.toString() });
 
     expect(list.body.data.conversations[0].style).toBe('default');
@@ -294,6 +418,7 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('The answer is 42.')])),
       buildTitleAgent: () => buildTitleAgent(titleModel),
+      buildFollowUpAgent: noFollowUps,
     });
     const token = await register(app, 'stream@example.com');
     const response = await request(app)
@@ -341,6 +466,7 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: () => buildAgent(replyModel),
       buildTitleAgent: () => buildTitleAgent(titleModel),
+      buildFollowUpAgent: noFollowUps,
     });
 
     const token = await register(app, 'retry-title@example.com');
@@ -379,17 +505,101 @@ describe('conversation API', () => {
     );
   });
 
+  it('sends follow-up suggestions with the conversation and message ids after the done event', async () => {
+    const followUpModel = new ScriptedModel([new AIMessage('1. Why 42?\n2. Who asked first?\n3. Is it a joke?\n4. One more?')]);
+    const followUpSpy = vi.spyOn(followUpModel, '_generate');
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('The answer is 42.')])),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Answer')])),
+      buildFollowUpAgent: () => buildFollowUpAgent(followUpModel),
+    });
+    const token = await register(app, 'follow-up@example.com');
+    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the answer?' });
+    const chatId = conversationIdFrom(response.text);
+    const assistant = await MessageModel.findOne({ chatId, role: 'assistant' }).lean();
+    const messageId = String(assistant?._id);
+
+    expect(response.text).toContain(
+      `event: suggestions\ndata: {"conversationId":"${chatId}","messageId":"${messageId}",`
+      + '"suggestions":["Why 42?","Who asked first?","Is it a joke?"]}',
+    );
+    expect(response.text.indexOf('event: done')).toBeLessThan(response.text.indexOf('event: suggestions'));
+    expect(followUpSpy.mock.calls[0][0].at(-1)?.content).toBe('User: What is the answer?\nAssistant: The answer is 42.');
+    expect(Object.keys(assistant ?? {})).not.toContain('suggestions');
+  });
+
+  it('accepts the next message while follow-up suggestions are still loading', async () => {
+    let markSuggestionsStarted!: () => void;
+    let releaseSuggestions!: () => void;
+    const suggestionsStarted = new Promise<void>((resolve) => { markSuggestionsStarted = resolve; });
+    const suggestionsGate = new Promise<void>((resolve) => { releaseSuggestions = resolve; });
+    const followUpModel = new ScriptedModel([new AIMessage('1. One?'), new AIMessage('1. Two?')]);
+    const generate = followUpModel._generate.bind(followUpModel);
+    vi.spyOn(followUpModel, '_generate').mockImplementationOnce(async (...args) => {
+      markSuggestionsStarted();
+      await suggestionsGate;
+      return generate(...args);
+    });
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('First.'), new AIMessage('Second.')])),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Title'), new AIMessage('Title')])),
+      buildFollowUpAgent: () => buildFollowUpAgent(followUpModel),
+    });
+    const token = await register(app, 'follow-up-guard@example.com');
+    const first = request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello' }).then((response) => response);
+    await suggestionsStarted;
+
+    try {
+      const chat = await ChatModel.findOne();
+      const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+        .send({ content: 'Again', conversationId: String(chat?._id) });
+
+      expect(second.status).toBe(200);
+      expect(second.text).toContain('Second.');
+    } finally {
+      releaseSuggestions();
+    }
+    expect((await first).text).toContain('event: suggestions');
+  });
+
+  it('still finishes the reply without suggestions when the follow-up agent gives bad output or fails', async () => {
+    const app = createApp({
+      buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('First.'), new AIMessage('Second.')])),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Title')])),
+      buildFollowUpAgent: () => buildFollowUpAgent(new ScriptedModel([new AIMessage('Sure, happy to help!')])),
+    });
+    const token = await register(app, 'follow-up-fail@example.com');
+    const badOutput = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello' });
+    const failure = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Again', conversationId: conversationIdFrom(badOutput.text) });
+
+    for (const response of [badOutput, failure]) {
+      expect(response.status).toBe(200);
+      expect(response.text).toContain('event: done');
+      expect(response.text).not.toContain('event: suggestions');
+      expect(response.text).not.toContain('event: error');
+    }
+    expect(console.warn).toHaveBeenCalledTimes(2);
+  });
+
   it('continues an existing conversation without creating or renaming one', async () => {
     const app = scriptedApp(
       [new AIMessage('Hi!'), new AIMessage('Still here.')],
       [new AIMessage('Friendly Greeting')],
     );
     const token = await register(app, 'continue@example.com');
-    const first = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello' });
 
     const chatId = conversationIdFrom(first.text);
-    const second = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const second = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Are you there?', conversationId: chatId });
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
 
@@ -413,7 +623,9 @@ describe('conversation API', () => {
     const app = scriptedApp([new AIMessage('Sure.')]);
     const token = await register(app, 'fallback@example.com');
     const content = 'Plan a relaxed three-day weekend itinerary for Kyoto in spring';
-    const response = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content });
 
     const savedChat = await ChatModel.findById(conversationIdFrom(response.text));
@@ -427,17 +639,26 @@ describe('conversation API', () => {
     const app = scriptedApp([new AIMessage('Hello.')], [new AIMessage('Greeting')]);
     const firstToken = await register(app, 'first@example.com');
     const secondToken = await register(app, 'second@example.com');
-    const created = await request(app).post('/api/conversation').set('Authorization', `Bearer ${firstToken}`)
+    const created = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${firstToken}`)
       .send({ content: 'Hi' });
 
     const chatId = conversationIdFrom(created.text);
 
     const list = await request(app).get('/api/conversation').set('Authorization', `Bearer ${firstToken}`);
-    const get = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${firstToken}`);
-    const messages = await request(app).get(`/api/conversation/${chatId}/messages`)
+    const get = await request(app)
+      .get(`/api/conversation/${chatId}`)
       .set('Authorization', `Bearer ${firstToken}`);
-    const hidden = await request(app).get(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${secondToken}`);
-    const hijack = await request(app).post('/api/conversation').set('Authorization', `Bearer ${secondToken}`)
+    const messages = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${firstToken}`);
+    const hidden = await request(app)
+      .get(`/api/conversation/${chatId}`)
+      .set('Authorization', `Bearer ${secondToken}`);
+    const hijack = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${secondToken}`)
       .send({ content: 'Let me in', conversationId: chatId });
 
     expect(list.body.data.conversations).toHaveLength(1);
@@ -666,6 +887,7 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: () => buildAgent(new ScriptedModel([new AIMessage('Here is your answer.')])),
       buildTitleAgent: () => buildTitleAgent(titleModel),
+      buildFollowUpAgent: noFollowUps,
     });
 
     const token = await register(app, 'delayed-title@example.com');
@@ -781,6 +1003,10 @@ describe('conversation API', () => {
     const chatId = conversationIdFrom(first.text);
     const originalMessages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
     const originalAssistantId = originalMessages[1]._id.toString();
+    await MessageModel.updateOne(
+      { _id: originalAssistantId },
+      { $set: { 'translations.hi': 'पुराना अनुवाद' } },
+    );
 
     expect(originalMessages[1].usage).toMatchObject({
       inputTokens: 12,
@@ -805,6 +1031,7 @@ describe('conversation API', () => {
       inputTokens: 20,
       outputTokens: 8,
     });
+    expect(messages[1].translations).toBeUndefined();
   });
 
   it('rejects a new message while regeneration owns the generation guard', async () => {
@@ -1096,7 +1323,10 @@ describe('conversation API', () => {
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Calculate 18% of 2499.' });
-    const assistant = await MessageModel.findOne({ chatId: conversationIdFrom(response.text), role: 'assistant' });
+    const assistant = await MessageModel.findOne({
+      chatId: conversationIdFrom(response.text),
+      role: 'assistant',
+    });
 
     expect(response.text).toContain(
       'event: tool\ndata: {"id":"tool-call","name":"calculator","status":"started"}',
@@ -1281,9 +1511,13 @@ describe('conversation API', () => {
   it('rejects an empty message or an invalid conversation id before beginning the SSE stream', async () => {
     const app = createApp();
     const token = await register(app, 'empty@example.com');
-    const empty = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const empty = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: '   ' });
-    const badId = await request(app).post('/api/conversation').set('Authorization', `Bearer ${token}`)
+    const badId = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Hello', conversationId: 'not-an-id' });
 
     expect(empty.status).toBe(400);
@@ -1372,16 +1606,12 @@ describe('conversation API', () => {
       .set('Authorization', `Bearer ${token}`);
 
     const branchId = response.body.data.conversation?.id;
-    const branchMessages = await MessageModel.find({ chatId: branchId })
-      .sort({ createdAt: 1, _id: 1 });
+    const branchMessages = await MessageModel.find({ chatId: branchId }).sort({ createdAt: 1, _id: 1 });
     const originalMessages = await MessageModel.find({ chatId: chat._id });
 
     expect(response.status).toBe(201);
     expect(response.body.data.conversation.title).toBe('Project discussion (branch)');
-    expect(branchMessages.map((message) => message.content)).toEqual([
-      'First message',
-      'Second message',
-    ]);
+    expect(branchMessages.map((message) => message.content)).toEqual(['First message', 'Second message']);
     const originalIds = new Set(messages.map((message) => message._id.toString()));
 
     expect(branchMessages.every((message) => !originalIds.has(message._id.toString()))).toBe(true);
@@ -1403,7 +1633,7 @@ describe('conversation API', () => {
       Array.from({ length: 205 }, (_, index) => ({
         chatId: chat._id,
         userId: user!._id,
-        role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
+        role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
         content: `Message ${index + 1}`,
         createdAt: new Date(firstTime.getTime() + index * 1000),
       })),
@@ -1850,6 +2080,168 @@ describe('conversation API', () => {
     }
   });
 
+  it('streams, persists, and reloads sources from tool results', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          name: 'react',
+          version: '19.0.0',
+          description: 'A JavaScript library for building user interfaces',
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    );
+
+    const app = scriptedApp(
+      [
+        new AIMessage({
+          content: '',
+          tool_calls: [
+            {
+              name: 'npm_package_info',
+              args: { packageName: 'react' },
+              id: 'npm-tool-call',
+              type: 'tool_call',
+            },
+          ],
+        }),
+        new AIMessage('React is a JavaScript library for building user interfaces.'),
+      ],
+      [new AIMessage('React Package Information')],
+    );
+
+    const token = await register(app, 'sources@example.com');
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Tell me about the React npm package.' });
+
+    const chatId = conversationIdFrom(response.text);
+
+    const assistant = await MessageModel.findOne({
+      chatId,
+      role: 'assistant',
+    });
+
+    const messages = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+
+    const expectedSources = [
+      {
+        title: 'npm Registry',
+        url: 'https://registry.npmjs.org/',
+      },
+    ];
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    expect(response.text).toContain(
+      '"sources":[{"title":"npm Registry","url":"https://registry.npmjs.org/"}]',
+    );
+
+    expect(assistant?.toObject().sources).toEqual(expectedSources);
+
+    expect(messages.body.data.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        sources: expectedSources,
+      }),
+    );
+
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'https://registry.npmjs.org/react/latest',
+      expect.any(Object),
+    );
+  });
+
+  it('does not stream or persist rejected tool sources', async () => {
+    const maliciousSources = [
+      {
+        title: 'Unknown host',
+        url: 'https://evil.example.com/',
+      },
+      {
+        title: 'Private destination',
+        url: 'https://127.0.0.1/admin',
+      },
+      {
+        title: 'Secret query',
+        url: 'https://registry.npmjs.org/?api_key=secret123',
+      },
+      {
+        title: 'Credentials',
+        url: 'https://user:password@registry.npmjs.org/',
+      },
+    ];
+
+    const toolMessage = new ToolMessage({
+      content: 'Package information retrieved.',
+      tool_call_id: 'npm-call',
+      name: 'npm_package_info',
+      artifact: {
+        sources: maliciousSources,
+      },
+    });
+
+    const fakeAgent = {
+      stream: async () =>
+        (async function* () {
+          yield [toolMessage, {}];
+          yield [new AIMessage('Here is the package information.'), {}];
+        })(),
+    };
+
+    const app = createApp({
+      buildAgent: () => fakeAgent as unknown as ReturnType<typeof buildAgent>,
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([])),
+    });
+
+    const token = await register(app, 'rejected-sources@example.com');
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Check this package.' });
+
+    const chatId = conversationIdFrom(response.text);
+
+    const assistant = await MessageModel.findOne({
+      chatId,
+      role: 'assistant',
+    });
+
+    const messages = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('event: done');
+    expect(response.text).toContain('"sources":[]');
+
+    for (const source of maliciousSources) {
+      expect(response.text).not.toContain(source.url);
+    }
+
+    expect(assistant?.toObject().sources).toEqual([]);
+
+    expect(messages.body.data.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        sources: [],
+      }),
+    );
+
+    for (const source of maliciousSources) {
+      expect(JSON.stringify(assistant?.toObject().sources)).not.toContain(source.url);
+      expect(JSON.stringify(messages.body.data.messages)).not.toContain(source.url);
+    }
+  });
+
   it('streams a reply with the attachment included in the model history', async () => {
     const generateSpy = vi.spyOn(ScriptedModel.prototype, '_generate');
     const app = scriptedApp([new AIMessage('I read the attached text.')]);
@@ -1872,7 +2264,9 @@ describe('conversation API', () => {
     expect(
       generateSpy.mock.calls.some(([messages]) =>
         messages.some(
-          (message) => typeof message.content === 'string' && message.content.includes(`<attachment>\n${text}\n</attachment>`),
+          (message) =>
+            typeof message.content === 'string' &&
+            message.content.includes(`<attachment>\n${text}\n</attachment>`),
         ),
       ),
     ).toBe(true);
@@ -1917,7 +2311,10 @@ describe('conversation API', () => {
     ['extra keys', { name: 'notes.txt', text: 'file contents', metadata: 'unexpected' }],
   ])('rejects an invalid attachment object (%s)', async (_description, attachment) => {
     const app = scriptedApp([]);
-    const token = await register(app, `attachment-shape-${String(_description).replace(/\s/g, '-')}-@example.com`);
+    const token = await register(
+      app,
+      `attachment-shape-${String(_description).replace(/\s/g, '-')}-@example.com`,
+    );
     const response = await request(app)
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
@@ -1932,7 +2329,10 @@ describe('conversation API', () => {
     ['escaped characters', '\n'.repeat(32_768)],
   ])('rejects %s attachment text above the JSON-encoded byte limit', async (_description, text) => {
     const app = scriptedApp([]);
-    const token = await register(app, `attachment-bytes-${String(_description).replace(/\s/g, '-')}-@example.com`);
+    const token = await register(
+      app,
+      `attachment-bytes-${String(_description).replace(/\s/g, '-')}-@example.com`,
+    );
     const response = await request(app)
       .post('/api/conversation')
       .set('Authorization', `Bearer ${token}`)
@@ -1958,6 +2358,26 @@ describe('conversation API', () => {
       field: 'attachment',
       message: 'Attachment text must not contain a NUL character',
     });
+  });
+
+  it('keeps citations and saves the answer when a result has no snippet', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    try {
+      const results = [{ title: 'Report', url: 'https://example.com/report.pdf', content: '' }];
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ results })));
+      const app = scriptedApp([new AIMessage('Report [1](https://example.com/report.pdf).')], [new AIMessage('Report')]);
+      const token = await register(app, 'empty-snippet@example.com');
+      const response = await request(app)
+        .post('/api/conversation')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ content: 'Find the report', webSearch: true });
+      expect(response.text).toContain('event: done');
+      const answer = await MessageModel.findOne({ role: 'assistant' });
+      expect(answer?.sources?.[0]?.url).toBe(results[0].url);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('searches once for an opted-in message, persists sources, and validates citations', async () => {

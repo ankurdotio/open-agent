@@ -7,11 +7,12 @@ import type { Message } from '../api/chats.ts';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { AppHeader } from './AppHeader.tsx';
 
-describe('AppHeader export', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
+describe('AppHeader export', () => {
   it('disables export when there are no messages or a reply is streaming', () => {
     vi.stubGlobal(
       'matchMedia',
@@ -20,50 +21,68 @@ describe('AppHeader export', () => {
 
     const { rerender } = render(
       <ThemeProvider>
-      <AppHeader menuButtonRef={createRef<HTMLButtonElement>()}
-        title="New chat"
-        sidebarCollapsed={false}
-        onMenuClick={vi.fn()}
-        onSearchClick={vi.fn()}
-        messages={[]}
+        <AppHeader menuButtonRef={createRef<HTMLButtonElement>()} onSearchClick={vi.fn()}
+          title="New chat"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          messages={[]}
         busy={false}
-      />
+textSize="default"
+onTextSizeChange={vi.fn()}
+/>
       </ThemeProvider>,
       { wrapper: MemoryRouter },
     );
+
     expect(screen.getByRole('button', { name: 'Export chat as Markdown' })).toBeDisabled();
 
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+
     rerender(
       <ThemeProvider>
-        <AppHeader menuButtonRef={createRef<HTMLButtonElement>()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} onSearchClick={vi.fn()} messages={messages} busy />
+        <AppHeader menuButtonRef={createRef<HTMLButtonElement>()} onSearchClick={vi.fn()}
+          title="New chat"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          messages={messages}
+          busy
+          textSize="default"
+          onTextSizeChange={vi.fn()}
+        />
       </ThemeProvider>,
     );
+
     expect(screen.getByRole('button', { name: 'Export chat as Markdown' })).toBeDisabled();
   });
 
   it('downloads the current chat as Markdown and revokes the object URL', async () => {
-    vi.stubGlobal(
-      'matchMedia',
-      vi.fn(() => ({ matches: false })),
-    );
-    let exportedBlob: Blob | undefined;
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches: false })),
+  );
+
+  let exportedBlob: Blob | undefined;
+
     const createObjectURL = vi.fn((blob: Blob) => {
       exportedBlob = blob;
       return 'blob:chat-export';
     });
+
     const revokeObjectURL = vi.fn();
+
     vi.stubGlobal('URL', {
       ...URL,
       createObjectURL,
       revokeObjectURL,
     });
-    let downloadedName = '';
+
+   let downloadedName = '';
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
       downloadedName = this.download;
     });
+
     const messages: Message[] = [
       { id: '1', role: 'user', content: 'What should I pack?' },
       { id: '2', role: 'assistant', content: 'Pack a light jacket.', toolsUsed: ['weather'] },
@@ -71,7 +90,14 @@ describe('AppHeader export', () => {
 
     render(
       <ThemeProvider>
-        <AppHeader menuButtonRef={createRef<HTMLButtonElement>()} title="Trip to Kyoto" sidebarCollapsed={false} onMenuClick={vi.fn()} onSearchClick={vi.fn()} messages={messages} />
+        <AppHeader menuButtonRef={createRef<HTMLButtonElement>()} onSearchClick={vi.fn()}
+          title="Trip to Kyoto"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          messages={messages}
+          textSize="default"
+          onTextSizeChange={vi.fn()}
+        />
       </ThemeProvider>,
       { wrapper: MemoryRouter },
     );
@@ -79,22 +105,67 @@ describe('AppHeader export', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Export chat as Markdown' }));
 
     expect(createObjectURL).toHaveBeenCalledOnce();
+
     const blob = exportedBlob;
     expect(blob).toBeInstanceOf(Blob);
+
     if (!blob) throw new Error('Export did not create a Blob');
+
     expect(blob.type).toBe('text/markdown');
     expect(downloadedName).toBe('trip-to-kyoto.md');
     expect(click).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:chat-export');
   });
+
+
+  it('activates Large text size when clicked', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false })),
+    );
+
+    const onTextSizeChange = vi.fn();
+
+    const { rerender } = render(
+      <ThemeProvider>
+        <AppHeader onSearchClick={vi.fn()}
+          title="New chat"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          messages={[]}
+          busy={false}
+          textSize="default"
+          onTextSizeChange={onTextSizeChange}
+        />
+      </ThemeProvider>, { wrapper: MemoryRouter },
+    );
+
+    const largeButton = screen.getByRole('button', { name: 'large text size' });
+
+    await userEvent.click(largeButton);
+
+    expect(onTextSizeChange).toHaveBeenCalledWith('large');
+
+    rerender(
+      <ThemeProvider>
+        <AppHeader onSearchClick={vi.fn()}
+          title="New chat"
+          sidebarCollapsed={false}
+          onMenuClick={vi.fn()}
+          messages={[]}
+          busy={false}
+          textSize="large"
+          onTextSizeChange={onTextSizeChange}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: 'large text size' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
 });
 
 describe('AppHeader account data export', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   it('shows a busy state while exporting and downloads the JSON file', async () => {
     vi.stubGlobal(
       'matchMedia',
@@ -123,6 +194,8 @@ describe('AppHeader account data export', () => {
           sidebarCollapsed={false}
           onMenuClick={vi.fn()}
           onSearchClick={vi.fn()}
+          textSize="default"
+          onTextSizeChange={vi.fn()}
         />
       </ThemeProvider>,
       { wrapper: MemoryRouter },
@@ -175,6 +248,8 @@ describe('AppHeader account data export', () => {
           sidebarCollapsed={false}
           onMenuClick={vi.fn()}
           onSearchClick={vi.fn()}
+          textSize="default"
+          onTextSizeChange={vi.fn()}
         />
       </ThemeProvider>,
       { wrapper: MemoryRouter },
@@ -182,5 +257,65 @@ describe('AppHeader account data export', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Export my data' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Export failed');
+  });
+});
+
+describe('AppHeader print', () => {
+  it('disables Print chat when messages are empty', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={[]} busy={false} />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
+  });
+
+  it('disables Print chat while busy', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
+  });
+
+  it('enables Print chat when messages exist and the reply is not busy', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy={false} />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeEnabled();
+  });
+
+  it('calls window.print exactly once when Print chat is clicked', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy={false} />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Print chat' }));
+
+    expect(print).toHaveBeenCalledOnce();
   });
 });

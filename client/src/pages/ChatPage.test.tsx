@@ -11,6 +11,11 @@ import {
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { ChatPage, isNearBottom } from './ChatPage.tsx';
 
+// Usage has its own request. Keeping it out of fetch leaves the call counts in these tests unchanged.
+vi.mock('../api/usage.ts', () => ({
+  getTodayUsage: async () => ({ limit: null, used: 0, resetAt: '2030-01-01T00:00:00.000Z' }),
+}));
+
 vi.mock('../auth/AuthContext.tsx', () => ({
   useAuth: () => ({ user: { name: 'Student' }, logout: vi.fn() }),
 }));
@@ -21,6 +26,7 @@ afterEach(() => {
 });
 
 it('scrolls to loaded messages without treating the scroll promise as effect cleanup', async () => {
+  const mockOnChatActivityChange = vi.fn();
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: vi.fn(),
@@ -49,7 +55,7 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
         <MemoryRouter initialEntries={['/chats/chat-1']}>
           <ThemeProvider>
             <Routes>
-              <Route path="/chats/:chatId" element={<ChatPage />} />
+              <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
             </Routes>
           </ThemeProvider>
         </MemoryRouter>
@@ -79,12 +85,13 @@ describe('chat workspace', () => {
   ];
 
   function renderChat(path: string) {
+     const mockOnChatActivityChange = vi.fn();
     return render(
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
-            <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+            <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -1218,6 +1225,7 @@ vi.stubGlobal('matchMedia', () => ({
       'Hello back',
     ]);
     expect(sent).toEqual([{ content: 'Hello' }]);
+    expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
@@ -2403,7 +2411,7 @@ vi.stubGlobal('matchMedia', () => ({
       + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n'
       + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n'
       + 'event: done\ndata: {"messageId":"reply-1","text":"The answer is 4.","toolsUsed":["calculator"],'
-      + '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]}\n\n',
+      + '"sources":[{"title":"npm reference","url":"https://www.npmjs.com/package/express"}],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]}\n\n',
     );
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
@@ -2411,6 +2419,7 @@ vi.stubGlobal('matchMedia', () => ({
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What is 2 + 2?{Enter}');
 
     expect(await screen.findByText('The answer is 4.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'npm reference' })).toHaveAttribute('href', 'https://www.npmjs.com/package/express');
     const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('expression: 2 + 2')).not.toBeInTheDocument();
@@ -2520,6 +2529,195 @@ vi.stubGlobal('matchMedia', () => ({
     await user.click(doneToggle);
     expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
     expect(screen.getByText('expression: 3 + 3')).toBeInTheDocument();
+  });
+
+  /** Answers each POST with its own controllable stream, in order. */
+  function stubQueuedConversations(count: number) {
+    const streams = Array.from({ length: count }, () => createControlledStream());
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        sent.push(JSON.parse(String(init.body)));
+        const next = streams[sent.length - 1];
+        if (!next) throw new Error('No stream left');
+        return new Response(next.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+        });
+      }
+      if (url === '/api/conversation/chat-2/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    return { streams, sent };
+  }
+
+  const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+
+  describe('follow-up suggestions', () => {
+    it('frees the composer on done, shows chips, and sends a clicked chip as the next message', async () => {
+      const { streams, sent } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What should I pack?{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Pack layers.', toolsUsed: [] }));
+      });
+
+      expect(await screen.findByText('Pack layers.')).toBeInTheDocument();
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'x');
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+      await user.clear(screen.getByRole('textbox', { name: 'Message' }));
+
+      act(() => streams[0].push(event('suggestions', {
+        conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['What shoes?', 'Is it rainy?'],
+      })));
+      const chips = await screen.findByRole('group', { name: 'Suggested replies' });
+      await user.click(within(chips).getByRole('button', { name: 'Is it rainy?' }));
+
+      expect(sent.at(-1)).toEqual({ content: 'Is it rainy?', conversationId: 'chat-1' });
+      expect(screen.queryByRole('group', { name: 'Suggested replies' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('article').map((message) => message.textContent)).toContain('Is it rainy?');
+    });
+
+    it.each([
+      ['scrolls the chips into view when the user is at the bottom', 500, true],
+      ['does not scroll to the chips when the user has scrolled up', 100, false],
+    ])('%s', async (_name, scrollTop, shouldScroll) => {
+      const { streams } = stubQueuedConversations(1);
+      const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+      const scrollContainer = firstMessage.closest('section')!;
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'A long answer.', toolsUsed: [] }));
+      });
+      expect(await screen.findByText('A long answer.')).toBeInTheDocument();
+
+      setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+      fireEvent.scroll(scrollContainer);
+      setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop });
+      fireEvent.scroll(scrollContainer);
+      scrollIntoView.mockClear();
+
+      act(() => streams[0].push(event('suggestions', {
+        conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['What shoes?'],
+      })));
+      expect(await screen.findByRole('button', { name: 'What shoes?' })).toBeInTheDocument();
+      if (shouldScroll) expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+      else expect(scrollIntoView).not.toHaveBeenCalled();
+      await act(async () => streams[0].close());
+    });
+
+    it('ignores late suggestions and a late close from an older stream after another message is sent', async () => {
+      const { streams } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'First answer.', toolsUsed: [] }));
+      });
+      await screen.findByText('First answer.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Second{Enter}');
+      act(() => streams[1].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' })));
+
+      act(() => {
+        streams[0].push(event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['Old?'] }));
+        streams[0].close();
+      });
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Third');
+
+      // The newer reply is still streaming, so its Stop button must stay.
+      expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Old?' })).not.toBeInTheDocument();
+    });
+
+    it('offers a Yes reply when the answer ends with a yes/no question and sends it when clicked', async () => {
+      const { streams, sent } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Make a login page{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', {
+          messageId: 'reply-1', text: 'Here it is.\n\nWould you like me to add more features?', toolsUsed: [],
+        }));
+      });
+
+      await user.click(await screen.findByRole('button', { name: 'Yes' }));
+
+      expect(sent.at(-1)).toEqual({ content: 'Yes', conversationId: 'chat-1' });
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+    });
+
+    it('clears old suggestions and ignores late ones when the answer is regenerated', async () => {
+      const { streams } = stubQueuedConversations(1);
+      const regenerated = createControlledStream();
+      const queuedFetch = fetch;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+        url === '/api/conversation/chat-1/regenerate'
+          ? new Response(regenerated.stream, { headers: { 'Content-Type': 'text/event-stream' } })
+          : queuedFetch(url, init)));
+      const suggestions = (text: string) =>
+        event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: [text] });
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Shall I continue?', toolsUsed: [] }));
+        streams[0].push(suggestions('Old?'));
+      });
+      await screen.findByRole('button', { name: 'Old?' });
+
+      await user.click(screen.getByRole('button', { name: /regenerate/i }));
+      act(() => regenerated.push(event('token', { text: 'Would you like more?' })));
+      await screen.findByText('Would you like more?');
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+      act(() => {
+        streams[0].push(suggestions('Late?'));
+        regenerated.push(event('done', { messageId: 'reply-1', text: 'New answer.', toolsUsed: [] }));
+      });
+
+      await screen.findByText('New answer.');
+      expect(screen.queryByRole('button', { name: 'Old?' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Late?' })).not.toBeInTheDocument();
+    });
+
+    it('drops suggestions that arrive after the user switches chats', async () => {
+      const { streams } = stubQueuedConversations(1);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Hi there.', toolsUsed: [] }));
+      });
+      await screen.findByText('Hi there.');
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      act(() => streams[0].push(event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['Late?'] })));
+      await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+
+      await screen.findByText('Kyoto is mild this weekend.');
+      expect(screen.queryByRole('button', { name: 'Late?' })).not.toBeInTheDocument();
+    });
   });
 
   it('auto-scrolls when a streaming chunk arrives while near the bottom', async () => {
@@ -3025,7 +3223,7 @@ vi.stubGlobal('matchMedia', () => ({
       // Next Enter submits the message.
       await user.keyboard('{Enter}');
       expect(await screen.findByText('Got it.')).toBeInTheDocument();
-      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1' }]);
+      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1'}]);
     });
 
     it('does not pull focus back from the sidebar when a chat switch aborts dictation', async () => {
@@ -3410,7 +3608,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3430,7 +3628,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3452,7 +3650,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3471,7 +3669,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3490,7 +3688,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3510,7 +3708,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3535,7 +3733,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3575,7 +3773,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3626,7 +3824,7 @@ describe('ChatPage mobile sidebar', () => {
       <MemoryRouter initialEntries={['/chats']}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3686,6 +3884,7 @@ describe('chat loading placeholders', () => {
   const never = () => new Promise<Response>(() => {});
 
   function renderPage(path: string, respond: (url: string) => Response | Promise<Response>) {
+    const mockOnChatActivityChange = vi.fn();
     vi.stubGlobal('matchMedia', () => ({
       matches: false,
       addEventListener: vi.fn(),
@@ -3704,8 +3903,8 @@ describe('chat loading placeholders', () => {
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
-            <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+            <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3721,13 +3920,13 @@ describe('chat loading placeholders', () => {
 
     expect(screen.getByTestId('message-placeholders')).toBeInTheDocument();
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(screen.queryByText('What would you like to explore?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: /, Student$/ })).not.toBeInTheDocument();
   });
 
   it('shows the welcome screen at once for a new chat', () => {
     renderPage('/chats', never);
 
-    expect(screen.getByText('What would you like to explore?')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /, Student$/ })).toBeInTheDocument();
     expect(screen.queryByTestId('message-placeholders')).not.toBeInTheDocument();
   });
 

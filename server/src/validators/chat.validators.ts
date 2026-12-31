@@ -1,5 +1,6 @@
 import { body, param, query } from 'express-validator';
 import { responseStyleNames } from '../agent/responseStyles.js';
+import { translationLanguages } from '../agent/translateAgent.js';
 import { tools } from '../agent/toolRegistry.js';
 
 const toolNames = new Set(tools.map((tool) => tool.name));
@@ -112,6 +113,17 @@ export const pinConversationValidators = [
 export const branchMessageValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   param('messageId').isMongoId().withMessage('Invalid message id'),
+];
+
+/** Validates a translation request for one assistant message. */
+export const translateMessageValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation id'),
+  param('messageId').isMongoId().withMessage('Invalid message id'),
+  body('language')
+    .isString()
+    .bail()
+    .isIn(Object.keys(translationLanguages))
+    .withMessage(`Language must be one of: ${Object.keys(translationLanguages).join(', ')}`),
 ];
 
 /** Validates the conversation id and its replacement disabled-tool list. */
