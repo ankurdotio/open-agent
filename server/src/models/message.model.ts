@@ -13,12 +13,18 @@ export interface TokenUsage {
   isEstimated?: boolean;
 }
 
+export interface ToolStep {
+  name: string;
+  input: string;
+}
+
 interface MessageFields {
   chatId: Types.ObjectId;
   userId: Types.ObjectId;
   role: 'user' | 'assistant';
   content: string;
   toolsUsed: string[];
+  toolSteps: ToolStep[];
   createdAt: Date;
   updatedAt: Date;
   usage?: TokenUsage;
@@ -31,6 +37,14 @@ const tokenUsageSchema = new Schema<TokenUsage>(
     inputTokens: { type: Number, required: true },
     outputTokens: { type: Number, required: true },
     isEstimated: { type: Boolean, required: false },
+  },
+  { _id: false },
+);
+
+const toolStepSchema = new Schema<ToolStep>(
+  {
+    name: { type: String, required: true },
+    input: { type: String, default: '' },
   },
   { _id: false },
 );
@@ -51,6 +65,7 @@ const messageSchema = new Schema<MessageFields>(
     role: { type: String, enum: ['user', 'assistant'], required: true },
     content: { type: String, required: true },
     toolsUsed: { type: [String], default: [] },
+    toolSteps: { type: [toolStepSchema], default: [] },
     usage: { type: tokenUsageSchema, required: false },
     sources: { type: [webSourceSchema], required: false },
     webSearch: { type: Boolean, required: false },

@@ -1,4 +1,4 @@
-import { MessageModel, type TokenUsage, type WebSource } from '../models/message.model.js';
+import { MessageModel, type WebSource, type TokenUsage, type ToolStep } from '../models/message.model.js';
 import { Types } from 'mongoose';
 
 /**
@@ -32,6 +32,7 @@ export class MessageDAO {
     role: 'user' | 'assistant';
     content: string;
     toolsUsed?: string[];
+    toolSteps?: ToolStep[];
     usage?: TokenUsage;
     sources?: WebSource[];
     webSearch?: boolean;
@@ -168,6 +169,7 @@ export class MessageDAO {
     userId: string;
     content: string;
     toolsUsed: string[];
+    toolSteps: ToolStep[];
     usage?: TokenUsage;
     sources?: WebSource[];
   }) {
@@ -182,6 +184,7 @@ export class MessageDAO {
         $set: {
           content: input.content,
           toolsUsed: input.toolsUsed,
+          toolSteps: input.toolSteps,
           ...(input.usage ? { usage: input.usage } : {}),
           ...(input.sources ? { sources: input.sources } : {}),
         },

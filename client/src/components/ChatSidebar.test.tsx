@@ -1,10 +1,9 @@
-
+import { createRef } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatSidebar } from './ChatSidebar.tsx';
-
 describe('ChatSidebar search', () => {
   const chats = [
     { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(2026, 11, 21, 10, 0).toISOString() },
@@ -14,7 +13,7 @@ describe('ChatSidebar search', () => {
   function renderSidebar() {
     return render(
       <MemoryRouter>
-        <ChatSidebar
+        <ChatSidebar drawerRef={createRef<HTMLElement>()}
           chats={chats}
           open={false}
           collapsed={false}
@@ -70,7 +69,7 @@ describe('ChatSidebar search', () => {
 
     render(
       <MemoryRouter>
-        <ChatSidebar
+        <ChatSidebar drawerRef={createRef<HTMLElement>()}
           chats={[
             {
               id: 'pinned-1',
@@ -109,7 +108,7 @@ describe('ChatSidebar date groups', () => {
 
       render(
         <MemoryRouter>
-          <ChatSidebar
+          <ChatSidebar drawerRef={createRef<HTMLElement>()}
             chats={[
               { id: 'today', title: 'Today chat', updatedAt: new Date(2026, 11, 21, 9, 0).toISOString() },
               {
@@ -130,6 +129,7 @@ describe('ChatSidebar date groups', () => {
             onSignOut={vi.fn()}
             onClose={vi.fn()}
             onCollapse={vi.fn()}
+            
           />
         </MemoryRouter>,
       );
@@ -159,7 +159,7 @@ describe('ChatSidebar pinning', () => {
   it('displays pinned chats above date groups, most recently pinned first', () => {
     render(
       <MemoryRouter>
-        <ChatSidebar
+        <ChatSidebar drawerRef={createRef<HTMLElement>()}
           chats={[
             {
               id: 'chat-1',
@@ -186,6 +186,7 @@ describe('ChatSidebar pinning', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
+          
         />
       </MemoryRouter>,
     );
@@ -196,10 +197,7 @@ describe('ChatSidebar pinning', () => {
 
     const pinnedLinks = within(pinnedSection!).getAllByRole('link');
 
-    expect(pinnedLinks.map((link) => link.textContent)).toEqual([
-      'Recently pinned',
-      'First pinned',
-    ]);
+    expect(pinnedLinks.map((link) => link.textContent)).toEqual(['Recently pinned', 'First pinned']);
 
     const regularChat = screen.getByRole('link', { name: 'Regular chat' });
 
@@ -214,7 +212,7 @@ describe('ChatSidebar pinning', () => {
 
     render(
       <MemoryRouter>
-        <ChatSidebar
+        <ChatSidebar drawerRef={createRef<HTMLElement>()}
           chats={[{ id: 'chat-1', title: 'Trip to Kyoto' }]}
           open={false}
           collapsed={false}
@@ -225,6 +223,7 @@ describe('ChatSidebar pinning', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
+          
         />
       </MemoryRouter>,
     );
@@ -240,7 +239,7 @@ describe('ChatSidebar pinning', () => {
 
     render(
       <MemoryRouter>
-        <ChatSidebar
+        <ChatSidebar drawerRef={createRef<HTMLElement>()}
           chats={[
             {
               id: 'chat-1',
@@ -257,6 +256,7 @@ describe('ChatSidebar pinning', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
+         
         />
       </MemoryRouter>,
     );
@@ -272,10 +272,11 @@ describe('ChatSidebar pinning', () => {
 
     render(
       <MemoryRouter>
-        <ChatSidebar
+        <ChatSidebar drawerRef={createRef<HTMLElement>()}
           chats={[{ id: 'chat-1', title: 'Trip to Kyoto' }]}
           open={false}
           collapsed={false}
+         
           onNewChat={vi.fn()}
           onOpenSwitcher={vi.fn()}
           onRenameChat={vi.fn().mockResolvedValue(undefined)}
@@ -300,7 +301,7 @@ describe('ChatSidebar loading states', () => {
   ) {
     return render(
       <MemoryRouter>
-        <ChatSidebar
+        <ChatSidebar drawerRef={createRef<HTMLElement>()}
           chats={chats}
           status={status}
           open={false}

@@ -1,11 +1,11 @@
-import type { TokenUsage, WebSource } from './chats.ts';
+import type { TokenUsage, WebSource, ToolStep } from './chats.ts';
 
 export type StreamEvent =
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'token'; text: string }
-  | { type: 'tool'; name: string; status: 'started' | 'finished' }
+  | { type: 'tool'; id: string; name: string; status: 'started' | 'finished'; input?: string }
   | { type: 'sources'; sources: WebSource[] }
-  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; usage?: TokenUsage; sources?: WebSource[] }
+  | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; toolSteps?: ToolStep[]; usage?: TokenUsage; sources?: WebSource[] }
   | { type: 'title'; conversationId: string; title: string }
   | { type: 'error'; message: string };
 

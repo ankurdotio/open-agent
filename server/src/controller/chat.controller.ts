@@ -373,7 +373,12 @@ export class ChatController {
       if (sources.length > 0) writeSseEvent(res, { type: 'sources', sources });
 
       try {
-        for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+        for await (const event of streamAgentReply(
+          agent,
+          history,
+          abortController.signal,
+          attachment?.text,
+        )) {
           if (abortController.signal.aborted) break;
           if (event.type === 'done') {
             const citedText = sources.length > 0 ? validateCitations(event.text, sources) : event.text;
@@ -384,6 +389,7 @@ export class ChatController {
               role: 'assistant',
               content: finalText,
               toolsUsed: event.toolsUsed,
+              toolSteps: event.toolSteps,
               ...(event.usage ? { usage: event.usage } : {}),
               ...(sources.length > 0 ? { sources } : {}),
             });
@@ -399,6 +405,7 @@ export class ChatController {
                 messageId: assistantMessage._id.toString(),
                 text: finalText,
                 toolsUsed: event.toolsUsed,
+                toolSteps: event.toolSteps,
                 ...(sources.length > 0 ? { sources } : {}),
                 ...(event.usage ? { usage: event.usage } : {}),
               });
@@ -544,6 +551,7 @@ export class ChatController {
               userId,
               content: finalText,
               toolsUsed: event.toolsUsed,
+              toolSteps: event.toolSteps,
               usage: event.usage,
               ...(sources.length > 0 ? { sources } : {}),
             });
@@ -567,6 +575,7 @@ export class ChatController {
               messageId: updatedMessage._id.toString(),
               text: finalText,
               toolsUsed: event.toolsUsed,
+              toolSteps: event.toolSteps,
               ...(updatedMessage.usage ? { usage: updatedMessage.usage } : {}),
               ...(sources.length > 0 ? { sources } : {}),
             });
