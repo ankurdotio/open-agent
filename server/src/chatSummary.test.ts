@@ -2,6 +2,7 @@ import { AIMessage } from '@langchain/core/messages';
 import express from 'express';
 import { Types } from 'mongoose';
 import request from 'supertest';
+import { userDAO } from './DAO/user.dao.js';
 import { memoryDAO } from './DAO/memory.dao.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildAgent } from './agent/agent.js';
@@ -14,6 +15,7 @@ import { ScriptedModel } from './test/scriptedModel.js';
 import { createAccessToken } from './utils/tokens.js';
 
 beforeEach(() => {
+  vi.spyOn(userDAO, 'findInstructions').mockResolvedValue(null);
   vi.spyOn(memoryDAO, 'getSettings').mockResolvedValue({ memoryEnabled: false } as Awaited<ReturnType<typeof memoryDAO.getSettings>>);
 });
 

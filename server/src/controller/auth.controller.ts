@@ -15,7 +15,14 @@ import {
   refreshCookieName,
   refreshCookieOptions,
 } from '../utils/tokens.js';
-import type { LoginInput, PublicUser, RegisterInput, User, VerifiedGoogleIdentity } from '../types/user.js';
+import type {
+  CustomInstructions,
+  LoginInput,
+  PublicUser,
+  RegisterInput,
+  User,
+  VerifiedGoogleIdentity,
+} from '../types/user.js';
 
 function publicUser(user: { _id: { toString(): string }; name: string; email: string }): PublicUser {
   return { id: user._id.toString(), name: user.name, email: user.email };
@@ -229,6 +236,21 @@ export class AuthController {
     await this.users.updatePassword(user._id.toString(), await bcrypt.hash(input.newPassword, 12));
     res.clearCookie(refreshCookieName, refreshCookieOptions());
     sendSuccess(res, 200, 'Password changed; please log in again', {});
+  };
+
+  /** Returns the signed-in user's custom instructions. */
+  getInstructions: RequestHandler = async (req, res) => {
+    const instructions = await this.users.findInstructions(req.userId!);
+    if (!instructions) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    sendSuccess(res, 200, 'Custom instructions', { instructions });
+  };
+
+  /** Saves the signed-in user's custom instructions. */
+  updateInstructions: RequestHandler = async (req, res) => {
+    const { about, style } = matchedData<CustomInstructions>(req);
+    const instructions = await this.users.updateInstructions(req.userId!, { about, style });
+    if (!instructions) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    sendSuccess(res, 200, 'Custom instructions saved', { instructions });
   };
 }
 

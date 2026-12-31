@@ -1,4 +1,5 @@
 import { body, query } from 'express-validator';
+import { MAX_INSTRUCTIONS_LENGTH } from '../models/user.model.js';
 
 /** Validates and normalizes registration input. */
 export const registerValidators = [
@@ -51,3 +52,15 @@ export const changePasswordValidators = [
     .isLength({ min: 8, max: 72 })
     .withMessage('Password must be 8–72 characters'),
 ];
+
+/** Validates the two optional custom-instructions fields; a missing field is saved as empty. */
+export const instructionsValidators = ['about', 'style'].map((field) =>
+  body(field)
+    .default('')
+    .isString()
+    .withMessage(`${field} must be text`)
+    .bail()
+    .trim()
+    .isLength({ max: MAX_INSTRUCTIONS_LENGTH })
+    .withMessage(`${field} must be at most ${MAX_INSTRUCTIONS_LENGTH} characters`),
+);

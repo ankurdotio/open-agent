@@ -6,7 +6,10 @@ import { memoryDAO } from '../DAO/memory.dao.js';
 import type { MemoryDAO } from '../DAO/memory.dao.js';
 import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
+import { userDAO } from '../DAO/user.dao.js';
+import type { UserDAO } from '../DAO/user.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
+import { buildUserPreferencesPrompt } from '../agent/agent.js';
 import type { buildAgent, BuildAgentMemoryOptions } from '../agent/agent.js';
 import { generateFollowUps } from '../agent/followUpAgent.js';
 import type { FollowUpAgent } from '../agent/followUpAgent.js';
@@ -72,13 +75,14 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, (number | MemoryDAO)?, FollowUpAgentGetter?, TranslationAgentGetter?]
+    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, (number | MemoryDAO)?, FollowUpAgentGetter?, TranslationAgentGetter?, UserDAO?]
   ) {
     // Controllers created with only the two DAOs do not schedule model work.
     if (typeof deps[0] === 'function') {
       this.getSummaryAgent = deps[0];
       if (deps[4]) this.getFollowUpAgent = deps[4];
       if (deps[5]) this.getTranslationAgent = deps[5];
+      if (deps[6]) this.users = deps[6];
       this.chats = (deps[1] as ChatDAO | undefined) ?? chatDAO;
       this.messages = deps[2] ?? messageDAO;
       this.maxConcurrentSummaries = typeof deps[3] === 'number' ? deps[3] : MAX_CONCURRENT_SUMMARIES;
@@ -90,6 +94,7 @@ export class ChatController {
     }
   }
 
+  private readonly users: UserDAO = userDAO;
   /** Global count of summary jobs currently running on this server instance. */
   private readonly memories: MemoryDAO = memoryDAO;
   private activeSummaries = 0;
@@ -330,6 +335,7 @@ export class ChatController {
     const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
     const style = existing?.style ?? initialStyle ?? DEFAULT_RESPONSE_STYLE;
+    const instructions = await this.users.findInstructions(userId);
 
     const memoryEnabled = (await this.memories.getSettings(userId))?.memoryEnabled ?? true;
     const savedMemories = memoryEnabled
@@ -343,6 +349,7 @@ export class ChatController {
         memoryEnabled,
       },
       savedMemories,
+      extraPrompt: buildUserPreferencesPrompt(instructions),
     });
     // Reserve an existing chat before counting, so a send rejected with 409 never uses up the limit.
     const existingId = existing?._id.toString();
@@ -581,6 +588,7 @@ export class ChatController {
       }
 
       const [userMessage, assistantMessage] = latestPair;
+      const instructions = await this.users.findInstructions(userId);
       const memoryEnabled = (await this.memories.getSettings(userId))?.memoryEnabled ?? true;
       const savedMemories = memoryEnabled
         ? (await this.memories.listMemories(userId)).map((memory) => memory.content)
@@ -591,6 +599,7 @@ export class ChatController {
           memoryEnabled,
         },
         savedMemories,
+      extraPrompt: buildUserPreferencesPrompt(instructions),
       });
 
       // Regenerating calls the model too, so it counts.
