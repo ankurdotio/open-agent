@@ -36,7 +36,11 @@ const path = () => screen.getByTestId('path').textContent;
 
 describe('keyboard shortcuts', () => {
   beforeEach(() => {
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    vi.stubGlobal('matchMedia', () => ({
+  matches: false,
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
 
     // Fake server: no real network calls
     const chat = { id: 'chat-1', title: 'Old chat', updatedAt: new Date().toISOString(), disabledTools: [] };
