@@ -129,6 +129,12 @@ describe('UpdatePrompt', () => {
     ).toBeInTheDocument();
   });
 
+  it('leaves the composer clear when the chat already has an offline banner', () => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    render(<UpdatePrompt hasOfflineBanner />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('explains unavailable chats on a cold offline launch', async () => {
     Object.defineProperty(navigator, 'onLine', {
       configurable: true,

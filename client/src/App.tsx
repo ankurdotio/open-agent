@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useMatch } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext.tsx';
 import { ChatPage } from './pages/ChatPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
@@ -27,11 +27,17 @@ function ProtectedSettings() {
   return user ? <SettingsPage /> : <Navigate to="/login" replace />;
 }
 
+function AppUpdates({ isChatActive }: { isChatActive: boolean }) {
+  const { user, loading } = useAuth();
+  const chat = useMatch('/chats/*');
+  return <UpdatePrompt isChatActive={isChatActive} hasOfflineBanner={Boolean(chat && user && !loading)} />;
+}
+
 export default function App() {
   const [isChatActive, setIsChatActive] = useState(false);
   return (
     <BrowserRouter>
-      <UpdatePrompt isChatActive={isChatActive} />
+      <AppUpdates isChatActive={isChatActive} />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />

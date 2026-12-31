@@ -7,6 +7,7 @@ type SseEvent =
   | { type: 'done'; messageId: string; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; usage?: TokenUsage; sources?: { title: string; url: string }[] }
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'title'; conversationId: string; title: string }
+  | { type: 'suggestions'; conversationId: string; messageId: string; suggestions: string[] }
   | { type: 'error'; message: string };
 
 /** Writes one named server-sent event and its JSON payload. */

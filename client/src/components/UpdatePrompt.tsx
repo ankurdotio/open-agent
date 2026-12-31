@@ -3,10 +3,12 @@ import { registerServiceWorker } from '../pwa/registerSW';
 
 interface UpdatePromptProps {
   isChatActive?: boolean;
+  hasOfflineBanner?: boolean;
 }
 
 export default function UpdatePrompt({
   isChatActive = false,
+  hasOfflineBanner = false,
 }: UpdatePromptProps) {
   const [needRefresh, setNeedRefresh] = useState(false);
   const [offlineReady, setOfflineReady] = useState(false);
@@ -58,6 +60,7 @@ export default function UpdatePrompt({
     setOfflineReady(false);
   };
 
+  if (isOffline && hasOfflineBanner) return null;
   if (!needRefresh && !offlineReady && !isOffline) return null;
 
   return (
