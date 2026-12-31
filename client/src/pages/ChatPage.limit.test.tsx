@@ -33,7 +33,7 @@ const sendButton = () => screen.getByRole('button', { name: 'Send message' });
 describe('daily message limit in the chat page', () => {
   beforeEach(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2030-01-01T23:00:00.000Z') });
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
     vi.stubGlobal(
       'fetch',
