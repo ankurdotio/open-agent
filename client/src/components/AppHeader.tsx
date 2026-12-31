@@ -96,6 +96,11 @@ export function AppHeader({
     .map((message) => `${message.role}: ${message.content}`)
     .join('\n\n');
 
+  function closeActions() {
+    actionsTrigger.current?.focus();
+    setActionsOpen(false);
+  }
+
   function exportChat() {
     if (messages.length === 0 || busy) return;
 
@@ -165,8 +170,7 @@ export function AppHeader({
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.shiftKey || !actionsOpen) return;
           event.stopPropagation();
-          setActionsOpen(false);
-          actionsTrigger.current?.focus();
+          closeActions();
         }}
       >
         <IconButton ref={actionsTrigger} label="More actions" aria-expanded={actionsOpen}
@@ -186,13 +190,18 @@ export function AppHeader({
               </IconButton>
               {onShortcutsClick && (
                 <IconButton label="Keyboard shortcuts" onClick={() => {
-                  actionsTrigger.current?.focus();
-                  setActionsOpen(false);
+                  closeActions();
                   onShortcutsClick();
                 }}>
                   <Icon name="keyboard" />
                 </IconButton>
               )}
+              <IconButton label="Custom instructions" aria-haspopup="dialog" onClick={() => {
+                closeActions();
+                setSettingsOpen(true);
+              }}>
+                <Icon name="settings" />
+              </IconButton>
             </div>
             <div className="flex flex-wrap items-center gap-1 border-t border-field pt-2">
               <TextSizeControl value={textSize} onChange={onTextSizeChange} />
@@ -218,6 +227,12 @@ export function AppHeader({
         <p role="alert" className="absolute end-4 top-full z-10 rounded-card bg-surface px-3 py-2 text-sm text-danger sm:end-6 lg:end-10">
           {exportError}
         </p>
+      )}
+      {settingsOpen && (
+        <SettingsDialog onClose={() => {
+          setSettingsOpen(false);
+          actionsTrigger.current?.focus();
+        }} />
       )}
       <QuestionOutline
         open={questionsOpen}

@@ -1,5 +1,5 @@
 import { createRef } from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,40 @@ it('reveals secondary actions and returns keyboard focus when dismissed', async 
   await user.keyboard('{Escape}');
 
   expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+  expect(more).toHaveFocus();
+});
+
+it('opens custom instructions from More actions and restores focus on close', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url !== '/api/auth/me/instructions') throw new Error(`Unexpected request: ${url}`);
+    return Response.json({
+      success: true,
+      message: 'Loaded',
+      data: { instructions: { about: 'I study computer science.', style: '' } },
+    });
+  }));
+  const user = userEvent.setup();
+  render(
+    <ThemeProvider>
+      <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()}
+        onSearchClick={vi.fn()} textSize="default" onTextSizeChange={vi.fn()} />
+    </ThemeProvider>,
+    { wrapper: MemoryRouter },
+  );
+
+  const more = screen.getByRole('button', { name: 'More actions' });
+  await user.click(more);
+  await user.click(screen.getByRole('button', { name: 'Custom instructions' }));
+
+  expect(more).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('dialog', { name: 'Custom instructions' })).toBeInTheDocument();
+  const about = screen.getByRole('textbox', { name: 'About you' });
+  await waitFor(() => expect(about).toHaveFocus());
+  expect(about).toHaveValue('I study computer science.');
+
+  await user.keyboard('{Escape}');
+
+  expect(screen.queryByRole('dialog', { name: 'Custom instructions' })).not.toBeInTheDocument();
   expect(more).toHaveFocus();
 });
 
@@ -139,25 +173,6 @@ onTextSizeChange={vi.fn()}
     expect(downloadedName).toBe('trip-to-kyoto.md');
     expect(click).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:chat-export');
-  });
-
-  it('opens the custom instructions dialog from the header', async () => {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-      success: true,
-      message: 'Loaded',
-      data: { instructions: { about: '', style: '' } },
-    })));
-
-    render(
-      <ThemeProvider>
-        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} />
-      </ThemeProvider>,
-      { wrapper: MemoryRouter },
-    );
-    await userEvent.click(screen.getByRole('button', { name: 'Custom instructions' }));
-
-    expect(await screen.findByRole('dialog', { name: 'Custom instructions' })).toBeInTheDocument();
   });
 
   it('activates Large text size when clicked', async () => {

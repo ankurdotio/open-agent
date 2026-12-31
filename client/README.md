@@ -11,6 +11,6 @@ Set `VITE_API_PROXY` to change the proxy target; it defaults to `http://localhos
 
 Google sign-in uses the same `/api` proxy. Configure the OAuth client ID, secret, and callback URL on the server only; see [Google sign-in setup](../README.md#google-sign-in-setup).
 
-In chat, **More actions** holds copy, export, print, appearance, settings, and keyboard shortcuts. Chat tools, web search, and response style are in the message composer.
+In chat, **More actions** holds copy, export, print, appearance, account settings, keyboard shortcuts, and **Custom instructions**. Chat tools, web search, and response style are in the message composer.
 
 Configure tool and web search keys on the server only; see [optional tool API keys](../README.md#optional-tool-api-keys).
