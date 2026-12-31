@@ -336,3 +336,180 @@ html[data-theme='dark'] {
   text-decoration: underline 2px solid var(--find-match-active-line);
   text-underline-offset: 2px;
 }
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  .chat-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .chat-print-root main,
+  .chat-message-scroll,
+  .chat-print-root section,
+  .chat-message-list {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    flex: none !important;
+    overflow-y: visible !important;
+    overflow-x: visible !important;
+    overflow: visible !important;
+  }
+
+  .chat-print-root aside,
+  .chat-print-root header,
+  .chat-print-root nav,
+  .chat-print-root footer,
+  .chat-composer,
+  .chat-print-root button,
+  .chat-print-root input,
+  .chat-print-root textarea,
+  .chat-print-root select {
+    display: none !important;
+  }
+
+  .chat-message-list article,
+  .chat-message-list pre {
+    break-inside: auto !important;
+  }
+
+  :root,
+  html[data-theme='dark'] {
+    color-scheme: light;
+    --background: #ffffff;
+    --surface: #ffffff;
+    --sidebar: #ffffff;
+    --field: #f3f3f1;
+    --hover: #e5e5e1;
+    --text: #1a1c1a;
+    --muted: #626762;
+    --accent: #1f4d3f;
+    --accent-hover: #183d32;
+    --accent-text: #ffffff;
+    --accent-soft: #e3ece7;
+    --danger: #a21b16;
+    --overlay: rgb(0 0 0 / 30%);
+    --code-background: #f3f3f1;
+    --code-foreground: #1a1c1a;
+    --code-keyword: #7a347f;
+    --code-string: #17633f;
+    --code-number: #8a4218;
+    --code-comment: #626862;
+    --code-function: #245f9c;
+    --code-operator: #6f3f82;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #1a1c1a !important;
+  }
+
+  aside,
+  header,
+  footer,
+  nav,
+  button,
+  input,
+  textarea,
+  select,
+  [role='status'],
+  [role='alert'] {
+    display: none !important;
+  }
+
+  main,
+  section,
+  article,
+  .markdown-content {
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  section,
+  main {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .markdown-content pre,
+  .markdown-content pre code {
+    max-width: 100% !important;
+    overflow-x: visible !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    white-space: pre-wrap !important;
+  }
+
+  .markdown-content pre {
+    margin: 0.75rem 0 !important;
+    padding: 0.75rem !important;
+    border: 1px solid #d2d2cd;
+    border-radius: 4px;
+    background: #f3f3f1 !important;
+    color: #1a1c1a !important;
+  }
+
+  .markdown-content pre code {
+    background: transparent !important;
+  }
+
+  .markdown-content img {
+    max-width: 100% !important;
+  }
+
+  .print-user-message::before,
+  .print-assistant-message::before {
+    display: block;
+    margin-bottom: 0.5rem;
+    color: #626762;
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0.025em;
+  }
+
+  .print-user-message::before {
+    content: "User";
+  }
+
+  .print-assistant-message::before {
+    content: "Assistant";
+    padding-bottom: 0.25rem;
+    border-bottom: 1px solid #d1d5db;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  pre,
+  blockquote {
+    break-after: avoid-page;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

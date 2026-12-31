@@ -7,11 +7,12 @@ import type { Message } from '../api/chats.ts';
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { AppHeader } from './AppHeader.tsx';
 
-describe('AppHeader export', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
+describe('AppHeader export', () => {
   it('disables export when there are no messages or a reply is streaming', () => {
     vi.stubGlobal(
       'matchMedia',
@@ -165,11 +166,6 @@ onTextSizeChange={vi.fn()}
 });
 
 describe('AppHeader account data export', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   it('shows a busy state while exporting and downloads the JSON file', async () => {
     vi.stubGlobal(
       'matchMedia',
@@ -261,5 +257,65 @@ describe('AppHeader account data export', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Export my data' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Export failed');
+  });
+});
+
+describe('AppHeader print', () => {
+  it('disables Print chat when messages are empty', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={[]} busy={false} />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
+  });
+
+  it('disables Print chat while busy', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
+  });
+
+  it('enables Print chat when messages exist and the reply is not busy', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy={false} />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    expect(screen.getByRole('button', { name: 'Print chat' })).toBeEnabled();
+  });
+
+  it('calls window.print exactly once when Print chat is clicked', async () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+    const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
+
+    render(
+      <ThemeProvider>
+        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} messages={messages} busy={false} />
+      </ThemeProvider>,
+      { wrapper: MemoryRouter },
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Print chat' }));
+
+    expect(print).toHaveBeenCalledOnce();
   });
 });

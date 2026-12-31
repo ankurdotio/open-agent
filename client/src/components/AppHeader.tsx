@@ -84,7 +84,7 @@ export function AppHeader({
     }
   }
   return (
-    <header className="flex min-h-18 shrink-0 flex-wrap items-center gap-2 px-4 py-2 sm:h-18 sm:flex-nowrap sm:px-6 sm:py-0 lg:px-10">
+    <header className="print:hidden flex min-h-18 shrink-0 flex-wrap items-center gap-2 px-4 py-2 sm:h-18 sm:flex-nowrap sm:px-6 sm:py-0 lg:px-10">
       <IconButton ref={menuButtonRef} label="Open sidebar" onClick={onMenuClick} className={sidebarCollapsed ? '' : 'md:hidden'}>
         <Icon name="panel" />
       </IconButton>
@@ -137,8 +137,10 @@ export function AppHeader({
       </IconButton>
 
       <TextSizeControl value={textSize} onChange={onTextSizeChange} />
-
-      {onShortcutsClick && (
+      <IconButton label="Print chat" onClick={() => window.print()} disabled={messages.length === 0 || busy}>
+        <Icon name="printer" />
+      </IconButton>
+            {onShortcutsClick && (
         <IconButton label="Keyboard shortcuts" onClick={onShortcutsClick}>
           <Icon name="keyboard" />
         </IconButton>
