@@ -1,3 +1,4 @@
+
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { BaseMessage } from '@langchain/core/messages';
 import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager';
@@ -6,6 +7,7 @@ import type { ChatResult } from '@langchain/core/outputs';
 /** Returns a predetermined model response for each agent model call. */
 export class ScriptedModel extends BaseChatModel {
   private nextResponse = 0;
+  readonly receivedMessages: BaseMessage[][] = [];
 
   /** The messages each model call received, so tests can inspect prompts. */
   readonly calls: BaseMessage[][] = [];
@@ -24,13 +26,16 @@ export class ScriptedModel extends BaseChatModel {
 
   /** Returns the next scripted response without network access. */
   async _generate(
-    _messages: BaseMessage[],
+    messages: BaseMessage[],
     _options: this['ParsedCallOptions'],
     _runManager?: CallbackManagerForLLMRun,
   ): Promise<ChatResult> {
-    this.calls.push(_messages);
+    this.calls.push(messages);
+    this.receivedMessages.push([...messages]);
+
     const responseIndex = this.nextResponse;
     const message = this.responses[responseIndex];
+
     if (!message) throw new Error('ScriptedModel has no response left');
 
     this.nextResponse += 1;
@@ -38,7 +43,10 @@ export class ScriptedModel extends BaseChatModel {
     return {
       generations: [
         {
-          text: typeof message.content === 'string' ? message.content : JSON.stringify(message.content),
+          text:
+            typeof message.content === 'string'
+              ? message.content
+              : JSON.stringify(message.content),
           message,
         },
       ],

@@ -1,5 +1,4 @@
-
-import { Schema, model } from 'mongoose';
+import mongoose, { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
 import { DEFAULT_RESPONSE_STYLE, responseStyleNames, type ResponseStyle } from '../agent/responseStyles.js';
 
@@ -18,6 +17,7 @@ interface ChatFields {
   summaryLeaseUntil?: Date;
   pinnedAt: Date | null;
   disabledTools: string[];
+  projectId?: mongoose.Types.ObjectId;
   style: ResponseStyle;
   createdAt: Date;
   updatedAt: Date;
@@ -34,6 +34,11 @@ const chatSchema = new Schema<ChatFields>(
     summaryLeaseUntil: { type: Date },
     pinnedAt: { type: Date, default: null },
     disabledTools: { type: [String], default: [] },
+    projectId: {
+      type: Schema.Types.ObjectId,
+      ref:'Project',
+      default: null
+    },
     style: { type: String, enum: responseStyleNames, default: DEFAULT_RESPONSE_STYLE },
   },
   {

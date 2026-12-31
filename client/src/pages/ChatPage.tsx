@@ -1,25 +1,28 @@
 import useOnlineStatus from '../hooks/useOnlineStatus.ts';
 import OfflineBanner from '../components/OfflineBanner.tsx';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
 import { FindBar } from '../components/FindBar.tsx';
 import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
 import {
-  branchChat,
   getChat,
   listChats,
   listMessages,
-  pinChat,
   renameChat,
   streamMessage,
-  streamRegenerate,
-  updateChatStyle,
   updateChatTools,
   type ActiveTool,
   type Chat,
-  type ChatAttachment,
   type Message,
+  assignChatToProject,
+  removeChatFromProject,
+  listProjectChats,
+  branchChat,
+  pinChat,
+  streamRegenerate,
+  updateChatStyle,
+  type ChatAttachment,
   type ResponseStyle,
 } from '../api/chats.ts';
 import { getTodayUsage, type DailyUsage } from '../api/usage.ts';
@@ -35,12 +38,20 @@ import { MessageList, type FollowUps } from '../components/MessageList.tsx';
 import { QuickSwitcher } from '../components/QuickSwitcher.tsx';
 import { SearchDialog } from '../components/SearchDialog.tsx';
 import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
+import { ShortcutsDialog } from '../components/ShortcutsDialog.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 import { ReplyAnnouncer } from '../components/ReplyAnnouncer.tsx';
 import { useTextSize } from '../hooks/useTextSize.ts';
-import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
 import { useShortcuts } from '../hooks/useShortcuts.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
+import {
+  createProject,
+  deleteProject,
+  listProjects,
+  renameProject,
+  updateProjectInstructions,
+  type Project,
+} from '../api/projects.ts';
 
 type ChatDialog = 'search' | 'switcher' | 'shortcuts';
 
@@ -188,9 +199,10 @@ export function ChatPage({
   onChatActivityChange,
 }: ChatPageProps) {
   const online = useOnlineStatus();
-  const { chatId } = useParams();
+  const { chatId, projectId } = useParams();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatsStatus, setChatsStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [settledChatId, setSettledChatId] = useState<string>();
@@ -198,6 +210,7 @@ export function ChatPage({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
+
   const [attachment, setAttachment] = useState<ChatAttachment>();
   const [webSearch, setWebSearch] = useState(false);
   const [attachmentResetKey, setAttachmentResetKey] = useState(0);
@@ -216,7 +229,24 @@ export function ChatPage({
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
   const [savingTools, setSavingTools] = useState(false);
   const [followUps, setFollowUps] = useState<(FollowUps & { conversationId: string }) | null>(null);
+
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectComposerOpen, setProjectComposerOpen] = useState(false);
+  const [editingInstructions, setEditingInstructions] = useState(false);
+  const [instructionsDraft, setInstructionsDraft] = useState('');
+  const [savingInstructions, setSavingInstructions] = useState(false);
+  const [instructionsError, setInstructionsError] = useState('');
+
+  const [projectChats, setProjectChats] = useState<Chat[]>([]);
+  const [projectChatsPage, setProjectChatsPage] = useState(1);
+  const [projectChatsHasMore, setProjectChatsHasMore] = useState(false);
+  const [projectChatsLoading, setProjectChatsLoading] = useState(false);
+  const [projectChatsError, setProjectChatsError] = useState('');
+  const [loadingMoreProjectChats, setLoadingMoreProjectChats] = useState(false);
+
   const [newChatStyle, setNewChatStyle] = useState<ResponseStyle>('default');
+
   // Styles that are still being saved, by chat id, so a slow save only holds up its own chat.
   const [pendingStyles, setPendingStyles] = useState<Partial<Record<string, ResponseStyle>>>({});
   const { textSize, setTextSize } = useTextSize();
@@ -226,6 +256,10 @@ export function ChatPage({
   const [matchCount, setMatchCount] = useState(0);
   const findButtonRef = useRef<HTMLDivElement | null>(null);
   const lastScrolledFindKeyRef = useRef<string | null>(null);
+  const loadingMoreProjectChatsRef = useRef(false);
+  const currentProjectIdRef = useRef(projectId);
+  currentProjectIdRef.current = projectId;
+
   const bottom = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -244,10 +278,15 @@ export function ChatPage({
   const currentChat = chats.find((chat) => chat.id === chatId);
   const activeTitle = currentChat?.title;
   const title = activeTitle || 'New chat';
+
   const messagesLoading = chatId !== undefined && settledChatId !== chatId;
+
   const disabledTools = chatId ? (currentChat?.disabledTools ?? []) : newChatDisabledTools;
+
   const savedStyle = chatId ? (currentChat?.style ?? 'default') : newChatStyle;
+
   const pendingStyle = chatId ? pendingStyles[chatId] : undefined;
+
   // Show a picked style right away, even though it is still being saved.
   const style = pendingStyle ?? savedStyle;
   const chatIsMissing = Boolean(chatId) && !currentChat;
@@ -295,6 +334,7 @@ export function ChatPage({
     });
     return true;
   }
+  const activeProject = projectId ? projects.find((project) => project.id === projectId) : undefined;
 
   function setPrompt(value: string) {
     setDrafts((current) => ({ ...current, [draftKey]: value }));
@@ -418,9 +458,100 @@ export function ChatPage({
     container.addEventListener('scrollend', finishManualNavigation);
     return () => container.removeEventListener('scrollend', finishManualNavigation);
   }, []);
+  // Load the first page whenever the active project changes.
+  useEffect(() => {
+    let ignore = false;
+
+    setProjectChats([]);
+    setProjectChatsPage(1);
+    setProjectChatsHasMore(false);
+    setProjectChatsError('');
+    setProjectChatsLoading(!!projectId);
+    setLoadingMoreProjectChats(false);
+    loadingMoreProjectChatsRef.current = false;
+
+    if (!projectId) {
+      setProjectChatsLoading(false);
+      return;
+    }
+
+    listProjectChats(projectId, 1)
+      .then(({ conversations, pagination }) => {
+        if (ignore) return;
+
+        setProjectChats(conversations);
+        setProjectChatsPage(pagination.page);
+        setProjectChatsHasMore(pagination.hasMore);
+      })
+      .catch((reason: unknown) => {
+        if (ignore) return;
+
+        setProjectChatsError(reason instanceof ApiError ? reason.message : 'Unable to load project chats.');
+      })
+      .finally(() => {
+        if (!ignore) setProjectChatsLoading(false);
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [projectId]);
+
+  // Append the next page without replacing already-loaded chats.
+  async function loadMoreProjectChats() {
+    if (!projectId || !projectChatsHasMore || loadingMoreProjectChatsRef.current) {
+      return;
+    }
+
+    const nextPage = projectChatsPage + 1;
+
+    loadingMoreProjectChatsRef.current = true;
+    setLoadingMoreProjectChats(true);
+    setProjectChatsError('');
+
+    try {
+      const { conversations, pagination } = await listProjectChats(projectId, nextPage);
+
+      if (currentProjectIdRef.current !== projectId) return;
+
+      setProjectChats((current) => {
+        const existingIds = new Set(current.map((chat) => chat.id));
+        const newChats = conversations.filter((chat) => !existingIds.has(chat.id));
+
+        return [...current, ...newChats];
+      });
+
+      setProjectChatsPage(pagination.page);
+      setProjectChatsHasMore(pagination.hasMore);
+    } catch (reason: unknown) {
+      if (currentProjectIdRef.current === projectId) {
+        setProjectChatsError(
+          reason instanceof ApiError ? reason.message : 'Unable to load more project chats.',
+        );
+      }
+    } finally {
+      if (currentProjectIdRef.current === projectId) {
+        loadingMoreProjectChatsRef.current = false;
+        setLoadingMoreProjectChats(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    setProjectComposerOpen(false);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!activeProject) return;
+
+    setInstructionsDraft(activeProject.data.instructions ?? '');
+    setEditingInstructions(false);
+    setInstructionsError('');
+  }, [activeProject?.id, activeProject?.data.instructions]);
 
   useEffect(() => {
     currentChatId.current = chatId;
+
     if (chatId) {
       setNewChatDisabledTools([]);
       setNewChatStyle('default');
@@ -442,13 +573,26 @@ export function ChatPage({
   // The list only holds recent chats, so an older chat opened by its link is loaded here with its style.
   useEffect(() => {
     if (!chatId || chatsStatus === 'loading' || !chatIsMissing) return;
+
     getChat(chatId)
-      .then((chat) => setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])))
-      .catch(() => {}); // Loading this chat's messages already reports the error.
+      .then((chat) =>
+        setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])),
+      )
+      .catch(() => {});
   }, [chatId, chatIsMissing, chatsStatus]);
 
   useEffect(() => {
+    listProjects()
+      .then(setProjects)
+      .catch((reason: unknown) => {
+        setError(reason instanceof ApiError ? reason.message : 'Unable to load projects.');
+      })
+      .finally(() => setProjectsLoading(false));
+  }, []);
+
+  useEffect(() => {
     let ignore = false;
+
     regenerationId.current += 1;
 
     if (regenerationInProgress.current) {
@@ -478,31 +622,39 @@ export function ChatPage({
       resetAutoScroll();
       setSettledChatId(undefined);
       setMessages([]);
+
       listMessages(chatId)
         .then((loadedMessages) => {
           if (!ignore) {
             resetAutoScroll();
             setSettledChatId(chatId);
+
             setMessages((current) => {
               const streamedAssistantById = new Map(
                 current
                   .filter((message) => message.role === 'assistant' && message.id !== 'assistant-pending')
                   .map((message) => [message.id, message]),
               );
+
               const loadedIds = new Set(loadedMessages.map((message) => message.id));
+
               const latestLoadedMessages = loadedMessages.map(
                 (message) => streamedAssistantById.get(message.id) ?? message,
               );
+
               const streamedAssistantMessages = [...streamedAssistantById.values()].filter(
                 (message) => !loadedIds.has(message.id),
               );
+
               const pendingMessages = current.filter((message) => message.id === 'assistant-pending');
+
               return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
             });
           }
         })
         .catch((reason: unknown) => {
           if (ignore) return;
+
           setSettledChatId(chatId);
           setError(reason instanceof ApiError ? reason.message : 'Unable to load messages.');
         });
@@ -521,6 +673,7 @@ export function ChatPage({
   // when the title changes and when this page unmounts, for example after sign-out.
   useEffect(() => {
     document.title = activeTitle ? `${activeTitle} · QuietChat` : 'QuietChat';
+
     return () => {
       document.title = 'QuietChat';
     };
@@ -528,8 +681,9 @@ export function ChatPage({
 
   const markResponseDone = useBackgroundDoneTitle(activeTitle);
 
-  // The server creates a conversation with the first message, so a new chat is just the empty composer.
+  // The server creates a conversation with the first message.
   function newChat() {
+    setNewChatStyle('default');
     abortVoice();
     setDrafts((current) => ({ ...current, new: '' }));
     setError('');
@@ -538,10 +692,10 @@ export function ChatPage({
     setAttachmentResetKey((current) => current + 1);
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
-    setNewChatStyle('default');
-    navigate('/chats');
-  }
+    setProjectComposerOpen(!!projectId);
 
+    navigate(projectId ? `/projects/${projectId}` : '/chats');
+  }
   function openDialog(next: ChatDialog) {
     setDialog((current) => current ?? next);
   }
@@ -560,17 +714,20 @@ export function ChatPage({
     dialog === null,
   );
 
-  function storeChatTools(chat: Chat) {
+  function storeChat(chat: Chat) {
     setChats((current) => {
       const existing = current.find((item) => item.id === chat.id);
+
       return existing
-        ? current.map((item) => (item.id === chat.id ? { ...item, disabledTools: chat.disabledTools } : item))
+        ? current.map((item) => (item.id === chat.id ? { ...item, ...chat } : item))
         : [chat, ...current];
     });
   }
 
   async function loadChatTools() {
-    if (chatId) storeChatTools(await getChat(chatId));
+    if (chatId) {
+      storeChat(await getChat(chatId));
+    }
   }
 
   async function changeChatTools(next: string[]) {
@@ -578,9 +735,11 @@ export function ChatPage({
       setNewChatDisabledTools(next);
       return;
     }
+
     setSavingTools(true);
+
     try {
-      storeChatTools(await updateChatTools(chatId, next));
+      storeChat(await updateChatTools(chatId, next));
     } finally {
       setSavingTools(false);
     }
@@ -591,11 +750,15 @@ export function ChatPage({
       setNewChatStyle(next);
       return;
     }
+
     setError('');
     setPendingStyles((current) => ({ ...current, [chatId]: next }));
+
     try {
       const updatedChat = await updateChatStyle(chatId, next);
+
       savedStyleCount.current += 1;
+
       setChats((current) =>
         current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)),
       );
@@ -604,14 +767,84 @@ export function ChatPage({
         setError(reason instanceof ApiError ? reason.message : 'Unable to save the response style.');
       }
     } finally {
-      setPendingStyles((current) => ({ ...current, [chatId]: undefined }));
+      setPendingStyles((current) => ({
+        ...current,
+        [chatId]: undefined,
+      }));
     }
   }
 
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
-    // A rename never changes the style, so keep the one shown here: it may be newer than this response.
-    setChats((current) => current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)));
+
+    setChats((current) =>
+      current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)),
+    );
+  }
+
+  async function handleCreateProject(title: string, instructions: string) {
+    const project = await createProject(title, instructions);
+
+    setProjects((current) => [...current, project]);
+
+    return project;
+  }
+
+  async function handleRenameProject(projectId: string, title: string) {
+    const updatedProject = await renameProject(projectId, title);
+
+    setProjects((current) => current.map((project) => (project.id === projectId ? updatedProject : project)));
+  }
+
+  async function handleUpdateProjectInstructions(projectId: string, instructions: string) {
+    const updatedProject = await updateProjectInstructions(projectId, instructions);
+
+    setProjects((current) => current.map((project) => (project.id === projectId ? updatedProject : project)));
+  }
+
+  async function saveProjectInstructions() {
+    if (!activeProject || savingInstructions) return;
+
+    setSavingInstructions(true);
+    setInstructionsError('');
+
+    try {
+      await handleUpdateProjectInstructions(activeProject.id, instructionsDraft.trim());
+
+      setEditingInstructions(false);
+    } catch (reason) {
+      setInstructionsError(reason instanceof Error ? reason.message : 'Unable to save instructions.');
+    } finally {
+      setSavingInstructions(false);
+    }
+  }
+
+  async function handleDeleteProject(projectId: string) {
+    await deleteProject(projectId);
+
+    setProjects((current) => current.filter((project) => project.id !== projectId));
+
+    setChats((current) =>
+      current.map((chat) => (chat.projectId === projectId ? { ...chat, projectId: null } : chat)),
+    );
+
+    setProjectChats((current) => current.filter((chat) => chat.projectId !== projectId));
+  }
+
+  async function handleAssignChatToProject(targetChatId: string, projectId: string | null) {
+    const updatedChat = projectId
+      ? await assignChatToProject(targetChatId, projectId)
+      : await removeChatFromProject(targetChatId);
+
+    storeChat(updatedChat);
+
+    setProjectChats((current) => {
+      if (updatedChat.projectId !== projectId) {
+        return current.filter((chat) => chat.id !== targetChatId);
+      }
+
+      return [updatedChat, ...current.filter((chat) => chat.id !== targetChatId)];
+    });
   }
 
   async function handleBranch(messageId: string) {
@@ -622,21 +855,15 @@ export function ChatPage({
     try {
       const newChat = await branchChat(chatId, messageId);
 
-      setChats((current) => [
-        newChat,
-        ...current.filter((chat) => chat.id !== newChat.id),
-      ]);
+      setChats((current) => [newChat, ...current.filter((chat) => chat.id !== newChat.id)]);
 
       setSidebarOpen(false);
       navigate(`/chats/${newChat.id}`);
     } catch (reason) {
-      setError(
-        reason instanceof ApiError
-          ? reason.message
-          : 'Unable to branch this conversation.',
-      );
+      setError(reason instanceof ApiError ? reason.message : 'Unable to branch this conversation.');
     }
   }
+
   async function handlePinChat(id: string, pinned: boolean) {
     const updatedChat = await pinChat(id, pinned);
 
@@ -652,21 +879,31 @@ export function ChatPage({
   function finishAbortedResponse(submittedChatId?: string, responseChatId?: string, receivedConversation = false) {
     setAnnouncement('');
     setActiveTools([]);
-    const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
-      || (responseChatId !== undefined && startedChatId.current === responseChatId);
+
+    const responseIsVisible =
+      currentChatId.current === (responseChatId ?? submittedChatId) ||
+      (responseChatId !== undefined && startedChatId.current === responseChatId);
+
     if (responseIsVisible) {
-      setMessages((current) => current.flatMap((message) => {
-        if (message.id !== 'assistant-pending') return [message];
-        return message.content ? [{ ...message, id: crypto.randomUUID(), stopped: true }] : [];
-      }));
+      setMessages((current) =>
+        current.flatMap((message) => {
+          if (message.id !== 'assistant-pending') return [message];
+
+          return message.content ? [{ ...message, id: crypto.randomUUID(), stopped: true }] : [];
+        }),
+      );
     }
+
     if (!receivedConversation) {
-      listChats().then(setChats).catch(() => {});
+      listChats()
+        .then(setChats)
+        .catch(() => {});
     }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
     const content = prompt.trim();
     if (!online || !content || busy || savingTools || pendingStyle) return;
     // With no messages left, keep the typed text. After the reset time, let the server decide.
@@ -710,6 +947,7 @@ export function ChatPage({
       { id: sentMessageId, role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
+
     try {
       const response = await streamMessage(
         content,
@@ -717,13 +955,22 @@ export function ChatPage({
         submittedAttachment,
         chatId ? undefined : submittedDisabledTools,
         submittedStyle,
+        !chatId ? projectId : undefined,
         controller.signal,
         submittedWebSearch,
       );
-      if (!response.body) throw new Error('The server did not start a response stream.');
+
+      if (!response.body) {
+        throw new Error('The server did not start a response stream.');
+      }
+
       for await (const streamEvent of readSseStream(response.body)) {
         if (controller.signal.aborted) break;
-        if (streamEvent.type === 'conversation') receivedConversation = true;
+
+        if (streamEvent.type === 'conversation') {
+          receivedConversation = true;
+        }
+
         applyEvent(
           streamEvent,
           submittedChatId,
@@ -740,6 +987,7 @@ export function ChatPage({
           if (isLatest()) setBusy(false);
         }
       }
+
       if (controller.signal.aborted) {
         finishAbortedResponse(submittedChatId, responseChatId, receivedConversation);
       }
@@ -763,11 +1011,13 @@ export function ChatPage({
       const responseIsVisible =
         currentChatId.current === (responseChatId ?? submittedChatId) ||
         (responseChatId !== undefined && startedChatId.current === responseChatId);
+
       if (responseIsVisible) {
         setAnnouncement('');
         setError(
           reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.',
         );
+
         setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
       }
     } finally {
@@ -798,6 +1048,7 @@ export function ChatPage({
 
     const temporaryId = 'assistant-regenerating';
     const requestId = ++regenerationId.current;
+
     regenerationInProgress.current = true;
     // The old answer's suggestions no longer apply, including any still on their way.
     latestStreamId.current += 1;
@@ -822,10 +1073,16 @@ export function ChatPage({
 
       for await (const event of readSseStream(response.body)) {
         if (requestId !== regenerationId.current) break;
+
         if (event.type === 'token') {
           setMessages((current) =>
             current.map((message) =>
-              message.id === temporaryId ? { ...message, content: message.content + event.text } : message,
+              message.id === temporaryId
+                ? {
+                    ...message,
+                    content: message.content + event.text,
+                  }
+                : message,
             ),
           );
         } else if (event.type === 'tool') {
@@ -877,7 +1134,9 @@ export function ChatPage({
           completed = true;
           setAnnouncement('');
           setError(event.message);
+
           setMessages((current) => current.filter((message) => message.id !== temporaryId));
+
           setActiveTools([]);
           break;
         }
@@ -930,16 +1189,26 @@ export function ChatPage({
 
   function refreshChat(chatId: string) {
     const countBefore = savedStyleCount.current;
+
     getChat(chatId)
       .then((updatedChat) => {
-        // A style saved while this request was loading is newer than the one in its response.
         const keepStyle = savedStyleCount.current !== countBefore;
+
         setChats((current) =>
           current.map((chat) => {
             if (chat.id !== chatId) return chat;
+
             return keepStyle ? { ...updatedChat, style: chat.style } : updatedChat;
           }),
         );
+
+        setProjectChats((current) => {
+          if (updatedChat.projectId !== projectId) {
+            return current.filter((chat) => chat.id !== chatId);
+          }
+
+          return [updatedChat, ...current.filter((chat) => chat.id !== chatId)];
+        });
       })
       .catch(() => {});
   }
@@ -960,18 +1229,25 @@ export function ChatPage({
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
         const sentChatId = event.conversationId;
+
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
+
           return sentChat
             ? [
-              { ...sentChat, updatedAt: new Date().toISOString() },
-              ...current.filter((chat) => chat.id !== sentChatId),
-            ]
+                {
+                  ...sentChat,
+                  updatedAt: new Date().toISOString(),
+                },
+                ...current.filter((chat) => chat.id !== sentChatId),
+              ]
             : current;
         });
+
         refreshChat(sentChatId);
         return;
       }
+
       setChats((current) => [
         {
           id: event.conversationId,
@@ -980,20 +1256,28 @@ export function ChatPage({
           disabledTools: initialTools,
           style: initialStyle,
         },
-        ...current,
+        ...current.filter((chat) => chat.id !== event.conversationId),
       ]);
+
       refreshChat(event.conversationId);
+
       if (!responseIsVisible) return;
 
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
-      navigate(`/chats/${event.conversationId}`, { replace: true });
+
+      navigate(`/chats/${event.conversationId}`, {
+        replace: true,
+      });
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
       setMessages((current) =>
         current.map((message) =>
           message.id === 'assistant-pending'
-            ? { ...message, content: message.content + event.text }
+            ? {
+                ...message,
+                content: message.content + event.text,
+              }
             : message,
         ),
       );
@@ -1022,8 +1306,12 @@ export function ChatPage({
         ),
       );
     } else if (event.type === 'done') {
-      if (controller && streamControllerRef.current === controller) setStreaming(false);
+      if (controller && streamControllerRef.current === controller) {
+        setStreaming(false);
+      }
+
       markResponseDone();
+
       if (!responseIsVisible) return;
       setAnnouncement('Reply ready');
       setMessages((current) => {
@@ -1058,11 +1346,16 @@ export function ChatPage({
       if (!responseIsVisible || !isLatestStream || event.conversationId !== responseChatId) return;
       setFollowUps({ conversationId: event.conversationId, messageId: event.messageId, suggestions: event.suggestions });
     } else if (event.type === 'error') {
-      if (controller && streamControllerRef.current === controller) setStreaming(false);
+      if (controller && streamControllerRef.current === controller) {
+        setStreaming(false);
+      }
+
       if (!responseIsVisible) return;
       setAnnouncement('');
       setError(event.message);
+
       setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+
       setActiveTools([]);
     }
   }
@@ -1160,6 +1453,13 @@ export function ChatPage({
         onSignOut={() => void logout()}
         onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar}
+        projects={projects}
+        projectsLoading={projectsLoading}
+        onCreateProject={handleCreateProject}
+        onRenameProject={handleRenameProject}
+        onUpdateProjectInstructions={handleUpdateProjectInstructions}
+        onDeleteProject={handleDeleteProject}
+        onAssignChatToProject={handleAssignChatToProject}
       />
 
       <main
@@ -1167,6 +1467,168 @@ export function ChatPage({
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <ReplyAnnouncer message={announcement} />
+        {projectId && !projectComposerOpen ? (
+          <>
+            <AppHeader textSize={textSize} onTextSizeChange={setTextSize}
+              title={activeProject?.data.title ?? 'Project'}
+              sidebarCollapsed={sidebarCollapsed}
+              menuButtonRef={menuButtonRef}
+              onMenuClick={openSidebar}
+              onSearchClick={() => openDialog('search')}
+              messages={[]}
+              busy={false}
+              onShortcutsClick={() => openDialog('shortcuts')}
+            />
+
+            <section className="min-h-0 flex-1 overflow-y-auto px-5 py-8 sm:px-10">
+              {projectsLoading ? (
+                <p className="text-sm text-muted">Loading project...</p>
+              ) : !activeProject ? (
+                <p className="text-sm text-muted">Project not found.</p>
+              ) : (
+                <div className="mx-auto max-w-3xl space-y-8">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <h1 className="truncate text-2xl font-semibold text-text">
+                        {activeProject.data.title}
+                      </h1>
+                      <p className="mt-1 text-sm text-muted">Project workspace</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={newChat}
+                      className="shrink-0 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+                    >
+                      New chat
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <h2 className="text-sm font-semibold text-text">Project instructions</h2>
+
+                      {!editingInstructions && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingInstructions(true)}
+                          className="text-sm text-accent hover:underline"
+                        >
+                          Edit
+                        </button>
+                      )}
+                    </div>
+
+                    {editingInstructions ? (
+                      <div className="space-y-3">
+                        <textarea
+                          value={instructionsDraft}
+                          onChange={(event) => setInstructionsDraft(event.target.value)}
+                          maxLength={4000}
+                          rows={6}
+                          placeholder="Add instructions for chats in this project..."
+                          className="w-full resize-y rounded-lg border border-border bg-surface px-3 py-3 text-sm text-text outline-none focus:border-accent"
+                        />
+
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-xs text-muted">
+                            {instructionsDraft.length}/4000 characters
+                          </span>
+
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={savingInstructions}
+                              onClick={() => {
+                                setInstructionsDraft(activeProject.data.instructions ?? '');
+                                setEditingInstructions(false);
+                                setInstructionsError('');
+                              }}
+                              className="rounded-lg border border-border px-3 py-2 text-sm text-text hover:bg-surface disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={savingInstructions || instructionsDraft.length > 4000}
+                              onClick={() => void saveProjectInstructions()}
+                              className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                              {savingInstructions ? 'Saving...' : 'Save instructions'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {instructionsError && (
+                          <p role="alert" className="text-sm text-danger">
+                            {instructionsError}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-border bg-surface px-4 py-3">
+                        {activeProject.data.instructions?.trim() ? (
+                          <p className="whitespace-pre-wrap text-sm text-text">
+                            {activeProject.data.instructions}
+                          </p>
+                        ) : (
+                          <p className="text-sm text-muted">No project instructions added yet.</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <h2 className="text-sm font-semibold text-text">Project chats</h2>
+
+                    {projectChatsError && (
+                      <p role="alert" className="text-sm text-danger">
+                        {projectChatsError}
+                      </p>
+                    )}
+
+                    {projectChatsLoading ? (
+                      <p role="status" className="text-sm text-muted">
+                        Loading project chats...
+                      </p>
+                    ) : projectChats.length === 0 ? (
+                      <p className="text-sm text-muted">No chats in this project yet.</p>
+                    ) : (
+                      <>
+                        <div className="divide-y divide-border rounded-lg border border-border">
+                          {projectChats.map((chat) => (
+                            <Link
+                              key={chat.id}
+                              to={`/chats/${chat.id}`}
+                              className="block px-4 py-3 text-sm text-text hover:bg-surface"
+                            >
+                              {chat.title}
+                            </Link>
+                          ))}
+                        </div>
+
+                        {projectChatsHasMore && (
+                          <div className="flex justify-center">
+                            <button
+                              type="button"
+                              onClick={() => void loadMoreProjectChats()}
+                              disabled={loadingMoreProjectChats}
+                              className="rounded-lg border border-border px-4 py-2 text-sm text-text hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {loadingMoreProjectChats ? 'Loading...' : 'Load more'}
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          </>
+        ) : (
+          <>
         <AppHeader
           menuButtonRef={menuButtonRef}
           title={title}
@@ -1328,7 +1790,10 @@ export function ChatPage({
             AI can make mistakes. Check important information.
           </p>
         </div>
+          </>
+        )}
       </main>
+
       <SearchDialog
         open={dialog === 'search'}
         onClose={() => setDialog(null)}

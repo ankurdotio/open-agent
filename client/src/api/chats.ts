@@ -22,6 +22,7 @@ export type Chat = {
   updatedAt?: string;
   pinnedAt?: string | null;
   disabledTools?: string[];
+  projectId?: string | null;
   style?: ResponseStyle;
 };
 
@@ -58,6 +59,7 @@ export type Message = {
   stopped?: boolean;
   sources?: WebSource[];
 };
+
 export type ChatAttachment = { name: string; text: string };
 
 export type MessageSearchResult = {
@@ -66,6 +68,17 @@ export type MessageSearchResult = {
   messageId: string;
   snippet: string;
 };
+
+export interface ProjectChatsResponse {
+  conversations: Chat[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasMore: boolean;
+  };
+}
 
 export async function listChats(): Promise<Chat[]> {
   return (await request<{ conversations: Chat[] }>('/conversation')).conversations;
@@ -81,8 +94,20 @@ export async function listMessages(chatId: string): Promise<Message[]> {
 
 export async function searchMessages(q: string): Promise<MessageSearchResult[]> {
   return (
-    await request<{ results: MessageSearchResult[] }>(`/conversation/search?q=${encodeURIComponent(q)}`)
+    await request<{ results: MessageSearchResult[] }>(
+      `/conversation/search?q=${encodeURIComponent(q)}`,
+    )
   ).results;
+}
+
+export async function listProjectChats(
+  projectId: string,
+  page = 1,
+  limit = 20,
+): Promise<ProjectChatsResponse> {
+  return request<ProjectChatsResponse>(
+    `/conversation/project/${projectId}?page=${page}&limit=${limit}`,
+  );
 }
 
 export async function updateChatTools(chatId: string, disabledTools: string[]): Promise<Chat> {
@@ -149,6 +174,7 @@ export function streamMessage(
   attachment?: ChatAttachment,
   disabledTools?: string[],
   style?: ResponseStyle,
+  projectId?: string,
   signal?: AbortSignal,
   webSearch?: boolean,
 ): Promise<Response> {
@@ -158,12 +184,36 @@ export function streamMessage(
       content,
       conversationId,
       ...(attachment ? { attachment } : {}),
-      disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
+      disabledTools:
+        conversationId || !disabledTools?.length
+          ? undefined
+          : disabledTools,
       style: conversationId || style === 'default' ? undefined : style,
       ...(webSearch ? { webSearch: true } : {}),
+      projectId: conversationId ? undefined : projectId,
     }),
     signal,
   });
+}
+
+export async function assignChatToProject(
+  chatId: string,
+  projectId: string,
+): Promise<Chat> {
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/project`, {
+      method: 'PATCH',
+      body: JSON.stringify({ projectId }),
+    })
+  ).conversation;
+}
+
+export async function removeChatFromProject(chatId: string): Promise<Chat> {
+  return (
+    await request<{ conversation: Chat }>(`/conversation/${chatId}/project`, {
+      method: 'DELETE',
+    })
+  ).conversation;
 }
 
 /** Streams a replacement for the latest assistant answer in a conversation. */

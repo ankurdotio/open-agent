@@ -43,7 +43,9 @@ export default function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/chats" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/chats/:chatId" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
+        <Route path="/projects/:projectId" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/settings" element={<ProtectedSettings />} />
+
         <Route path="/" element={<Navigate to="/chats" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>

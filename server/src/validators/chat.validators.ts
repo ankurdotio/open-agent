@@ -63,6 +63,14 @@ export const sendMessageValidators = [
     .trim()
     .isLength({ min: 1, max: 4000 })
     .withMessage('Message must be 1–4000 characters'),
+
+  body('projectId')
+    .optional()
+    .isString()
+    .bail()
+    .isMongoId()
+    .withMessage('Invalid project id'),
+
   body('conversationId').optional().isString().bail().isMongoId().withMessage('Invalid conversation id'),
   body('attachment')
     .optional()
@@ -130,6 +138,19 @@ export const translateMessageValidators = [
 export const conversationToolsValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   disabledToolsValidator(),
+]
+
+/** Validates the conversation and project IDs for project assignment. */
+export const assignProjectValidators = [
+  param('conversationId')
+    .isMongoId()
+    .withMessage('Invalid conversation id'),
+
+  body('projectId')
+    .isString()
+    .bail()
+    .isMongoId()
+    .withMessage('Invalid project id'),
 ];
 
 /** Validates a search query across conversations. */
@@ -141,6 +162,7 @@ export const searchConversationValidators = [
     .isLength({ min: 2, max: 100 })
     .withMessage('Search query must be 2–100 characters'),
 ];
+
 
 /** Validates the conversation id and its replacement response style. */
 export const conversationStyleValidators = [

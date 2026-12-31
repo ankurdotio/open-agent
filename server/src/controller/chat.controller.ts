@@ -1,3 +1,4 @@
+
 import type { RequestHandler, Response } from 'express';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
@@ -6,6 +7,8 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { userDAO } from '../DAO/user.dao.js';
 import type { UserDAO } from '../DAO/user.dao.js';
+import { projectDAO } from '../DAO/project.dao.js';
+import type { ProjectDAO } from '../DAO/project.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import { buildUserPreferencesPrompt } from '../agent/agent.js';
 import type { buildAgent } from '../agent/agent.js';
@@ -39,7 +42,14 @@ import { searchWeb, validateCitations, webSearchContext } from '../services/webS
 import type { WebSource } from '../models/message.model.js';
 
 type Agent = ReturnType<typeof buildAgent>;
-type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle, extraPrompt?: string) => Agent;
+
+type AgentGetter = (
+  disabledTools: readonly string[],
+  style: ResponseStyle,
+  projectInstructions?: string,
+  extraPrompt?: string,
+) => Agent;
+
 type TitleAgentGetter = () => TitleAgent;
 type SummaryAgentGetter = () => SummaryAgent;
 type FollowUpAgentGetter = () => FollowUpAgent;
@@ -98,25 +108,81 @@ export class ChatController {
   private readonly getTranslationAgent: TranslationAgentGetter = () => {
     throw new Error('Translation agent is not configured');
   };
+  private readonly projects: ProjectDAO = projectDAO;
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
     const conversations = await this.chats.listByUser(req.userId!);
+
     sendSuccess(res, 200, 'Conversations retrieved', { conversations });
+  };
+
+  /** Lists conversations belonging to a project owned by the signed-in user. */
+  listByProject: RequestHandler = async (req, res) => {
+    const {
+      projectId,
+      page: requestedPage,
+      limit: requestedLimit,
+    } = matchedData<{
+      projectId: string;
+      page?: number;
+      limit?: number;
+    }>(req);
+
+    const page = Math.max(1, requestedPage ?? 1);
+    const limit = Math.min(100, Math.max(1, requestedLimit ?? 20));
+    const userId = req.userId!;
+
+    const project = await this.projects.findProjectById(projectId, userId);
+
+    if (!project) {
+      throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+    }
+
+    const { conversations, total } = await this.chats.listByProject(
+      projectId,
+      userId,
+      page,
+      limit,
+    );
+
+    sendSuccess(res, 200, 'Project conversations retrieved', {
+      conversations,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
+      },
+    });
   };
 
   /** Returns a conversation only when it belongs to the signed-in user. */
   get: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
     const conversation = await this.findOwned(conversationId, req.userId!);
+
     sendSuccess(res, 200, 'Conversation retrieved', { conversation });
   };
 
   /** Renames a conversation owned by the signed-in user. */
   rename: RequestHandler = async (req, res) => {
-    const { conversationId, title } = matchedData<{ conversationId: string; title: string }>(req);
-    const conversation = await this.chats.updateTitleForUser(conversationId, req.userId!, title);
-    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    const { conversationId, title } = matchedData<{
+      conversationId: string;
+      title: string;
+    }>(req);
+
+    const conversation = await this.chats.updateTitleForUser(
+      conversationId,
+      req.userId!,
+      title,
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
@@ -127,13 +193,22 @@ export class ChatController {
       pinned: boolean;
     }>(req);
 
-    const conversation = await this.chats.updatePinForUser(conversationId, req.userId!, pinned);
+    const conversation = await this.chats.updatePinForUser(
+      conversationId,
+      req.userId!,
+      pinned,
+    );
 
     if (!conversation) {
       throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     }
 
-    sendSuccess(res, 200, pinned ? 'Conversation pinned' : 'Conversation unpinned', { conversation });
+    sendSuccess(
+      res,
+      200,
+      pinned ? 'Conversation pinned' : 'Conversation unpinned',
+      { conversation },
+    );
   };
 
   /** Creates a new conversation from the selected message and its history. */
@@ -145,13 +220,25 @@ export class ChatController {
 
     const userId = req.userId!;
     const sourceChat = await this.findOwned(conversationId, userId);
-    const selectedMessage = await this.messages.findByIdForChat(messageId, conversationId);
+    const selectedMessage = await this.messages.findByIdForChat(
+      messageId,
+      conversationId,
+    );
 
     if (!selectedMessage) {
       throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
     }
 
     const branchChat = await this.chats.create(userId);
+
+    if (!branchChat) {
+      throw new AppError(
+        500,
+        'CHAT_CREATION_FAILED',
+        'Failed to create branch conversation',
+      );
+    }
+
     const branchId = branchChat._id.toString();
     const title = `${sourceChat.title} (branch)`.slice(0, 80);
 
@@ -186,6 +273,7 @@ export class ChatController {
         }
 
         const lastMessage = batch[batch.length - 1];
+
         after = {
           createdAt: lastMessage.createdAt,
           id: lastMessage._id.toString(),
@@ -194,7 +282,11 @@ export class ChatController {
         if (batch.length < batchSize) break;
       }
 
-      const conversation = await this.chats.findByIdForUser(branchId, userId);
+      const conversation = await this.chats.findByIdForUser(
+        branchId,
+        userId,
+      );
+
       sendSuccess(res, 201, 'Conversation branched', { conversation });
     } catch (error) {
       await this.messages.deleteByChat(branchId);
@@ -209,7 +301,12 @@ export class ChatController {
       conversationId: string;
       disabledTools: string[];
     }>(req);
-    const conversation = await this.chats.updateToolsForUser(conversationId, req.userId!, disabledTools);
+
+    const conversation = await this.chats.updateToolsForUser(
+      conversationId,
+      req.userId!,
+      disabledTools,
+    );
 
     if (!conversation) {
       throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
@@ -220,17 +317,32 @@ export class ChatController {
 
   /** Changes the response style of a conversation owned by the caller. */
   updateStyle: RequestHandler = async (req, res) => {
-    const { conversationId, style } = matchedData<{ conversationId: string; style: ResponseStyle }>(req);
-    const conversation = await this.chats.updateStyleForUser(conversationId, req.userId!, style);
-    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    const { conversationId, style } = matchedData<{
+      conversationId: string;
+      style: ResponseStyle;
+    }>(req);
+
+    const conversation = await this.chats.updateStyleForUser(
+      conversationId,
+      req.userId!,
+      style,
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
     sendSuccess(res, 200, 'Conversation style updated', { conversation });
   };
 
   /** Lists chronological messages after checking conversation ownership. */
   listMessages: RequestHandler = async (req, res) => {
     const { conversationId } = matchedData<{ conversationId: string }>(req);
+
     await this.findOwned(conversationId, req.userId!);
+
     const messages = await this.messages.listByChat(conversationId);
+
     sendSuccess(res, 200, 'Messages retrieved', { messages });
   };
 
@@ -307,6 +419,7 @@ export class ChatController {
       disabledTools: initialTools,
       style: initialStyle,
       webSearch,
+      projectId,
     } = matchedData<{
       content: string;
       conversationId?: string;
@@ -314,23 +427,71 @@ export class ChatController {
       disabledTools?: string[];
       style?: ResponseStyle;
       webSearch?: boolean;
+      projectId?: string;
     }>(req);
+
     const userId = req.userId!;
 
     if (conversationId && initialTools !== undefined) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Update existing chat tools using the tools endpoint');
-    }
-    if (conversationId && initialStyle !== undefined) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Update an existing chat style using the style endpoint');
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Update existing chat tools using the tools endpoint',
+      );
     }
 
-    const existing = conversationId ? await this.findOwned(conversationId, userId) : undefined;
+    if (conversationId && initialStyle !== undefined) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Update an existing chat style using the style endpoint',
+      );
+    }
+
+    const existing = conversationId
+      ? await this.findOwned(conversationId, userId)
+      : undefined;
+
+    if (existing && projectId) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Cannot assign a project when continuing an existing conversation',
+      );
+    }
+
     const disabledTools = existing?.disabledTools ?? initialTools ?? [];
     const style = existing?.style ?? initialStyle ?? DEFAULT_RESPONSE_STYLE;
     const instructions = await this.users.findInstructions(userId);
 
-    // Build the agent before creating a chat so configuration errors leave no empty conversation.
-    const agent = this.getAgent(disabledTools, style, buildUserPreferencesPrompt(instructions));
+    let projectInstructions: string | undefined;
+
+    const activeProjectId = existing?.projectId?.toString() ?? projectId;
+
+    if (activeProjectId) {
+      const project = await this.projects.findProjectById(
+        activeProjectId,
+        userId,
+      );
+
+      if (!project) {
+        throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+      }
+
+      if (typeof project.instructions === 'string') {
+        projectInstructions = project.instructions;
+      }
+    }
+
+    // Build the agent before creating a chat so configuration errors
+    // leave no empty conversation.
+    const agent = this.getAgent(
+      disabledTools,
+      style,
+      projectInstructions,
+      buildUserPreferencesPrompt(instructions),
+    );
+
     // Reserve an existing chat before counting, so a send rejected with 409 never uses up the limit.
     const existingId = existing?._id.toString();
     if (existingId) this.reserveGeneration(existingId);
@@ -338,7 +499,8 @@ export class ChatController {
     let chat;
     try {
       await this.useDailyMessage(userId);
-      chat = existing ?? (await this.chats.create(userId, disabledTools, style));
+      chat = existing ?? (await this.chats.create(userId, disabledTools, style, projectId));
+      if (!chat) throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
     } catch (error) {
       if (existingId) activeGenerationChats.delete(existingId);
       throw error;
@@ -371,7 +533,6 @@ export class ChatController {
         ...(webSearch ? { webSearch } : {}),
       });
 
-      // Update chat activity as soon as the user's message is saved.
       await this.chats.touch(chatId);
 
       // Load up to PROMPT_MESSAGE_LIMIT newest unsummarized messages and enforce PROMPT_TOKEN_BUDGET.
@@ -396,11 +557,16 @@ export class ChatController {
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       });
+
       res.flushHeaders();
 
       const stopPing = startSsePing(res);
 
-      writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
+      writeSseEvent(res, {
+        type: 'conversation',
+        conversationId: chatId,
+        title: chat.title,
+      });
 
       // One basic search request, only when this message opted in. Provider
       // problems return a notice and ordinary chat continues without sources.
@@ -457,6 +623,7 @@ export class ChatController {
           attachment?.text,
         )) {
           if (abortController.signal.aborted) break;
+
           if (event.type === 'done') {
             const citedText = sources.length > 0 ? validateCitations(event.text, sources) : event.text;
             const finalText = searchNotice ? `${searchNotice}\n\n${citedText}` : citedText;
@@ -509,6 +676,7 @@ export class ChatController {
       } catch (error) {
         if (!abortController.signal.aborted && isOpen(res)) {
           console.error(error);
+
           writeSseEvent(res, {
             type: 'error',
             message: "The assistant couldn't reply. Please try again.",
@@ -516,8 +684,13 @@ export class ChatController {
         }
       } finally {
         const title = await titleTask;
+
         if (title && !abortController.signal.aborted && isOpen(res)) {
-          writeSseEvent(res, { type: 'title', conversationId: chatId, title });
+          writeSseEvent(res, {
+            type: 'title',
+            conversationId: chatId,
+            title,
+          });
         }
         await suggestionsTask;
 
@@ -557,7 +730,11 @@ export class ChatController {
       const recentMessages = await this.messages.findRecentForChat(conversationId, HISTORY_WINDOW + 1, checkpointOf(chat));
       const latestPair = recentMessages.slice(-2);
 
-      if (latestPair.length !== 2 || latestPair[0].role !== 'user' || latestPair[1].role !== 'assistant') {
+      if (
+        latestPair.length !== 2 ||
+        latestPair[0].role !== 'user' ||
+        latestPair[1].role !== 'assistant'
+      ) {
         throw new AppError(
           400,
           'INVALID_REGENERATION',
@@ -567,7 +744,32 @@ export class ChatController {
 
       const [userMessage, assistantMessage] = latestPair;
       const instructions = await this.users.findInstructions(userId);
-      const agent = this.getAgent(chat.disabledTools, chat.style, buildUserPreferencesPrompt(instructions));
+
+      let projectInstructions: string | undefined;
+
+      const projectId = chat.projectId?.toString();
+
+      if (projectId) {
+        const project = await this.projects.findProjectById(
+          projectId,
+          userId,
+        );
+
+        if (!project) {
+          throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+        }
+
+        if (typeof project.instructions === 'string') {
+          projectInstructions = project.instructions;
+        }
+      }
+
+      const agent = this.getAgent(
+        chat.disabledTools,
+        chat.style,
+        projectInstructions,
+      buildUserPreferencesPrompt(instructions),
+      );
 
       // Regenerating calls the model too, so it counts.
       await this.useDailyMessage(userId);
@@ -611,18 +813,26 @@ export class ChatController {
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       });
+
       res.flushHeaders();
 
       const stopPing = startSsePing(res);
       if (sources.length > 0) writeSseEvent(res, { type: 'sources', sources });
 
       try {
-        for await (const event of streamAgentReply(agent, history, abortController.signal)) {
+        for await (const event of streamAgentReply(
+          agent,
+          history,
+          abortController.signal,
+        )) {
           if (event.type === 'done') {
             const citedText = sources.length > 0 ? validateCitations(event.text, sources) : event.text;
             const finalText = searchNotice ? `${searchNotice}\n\n${citedText}` : citedText;
             // Verify that the conversation still has the pair we originally read.
-            const currentPair = await this.messages.findRecentForChat(conversationId, 2);
+            const currentPair = await this.messages.findRecentForChat(
+              conversationId,
+              2,
+            );
 
             if (
               currentPair.length !== 2 ||
@@ -633,6 +843,7 @@ export class ChatController {
                 type: 'error',
                 message: 'The conversation changed. Please try again.',
               });
+
               break;
             }
 
@@ -652,6 +863,7 @@ export class ChatController {
                 type: 'error',
                 message: 'The assistant answer could not be updated. Please try again.',
               });
+
               break;
             }
 
@@ -670,6 +882,7 @@ export class ChatController {
               ...(updatedMessage.usage ? { usage: updatedMessage.usage } : {}),
               sources: sources.length ? sources : event.sources,
             });
+
             break;
           }
 
@@ -679,6 +892,7 @@ export class ChatController {
       } catch (error) {
         if (!abortController.signal.aborted && isOpen(res)) {
           console.error(error);
+
           writeSseEvent(res, {
             type: 'error',
             message: "The assistant couldn't reply. Please try again.",
@@ -691,7 +905,6 @@ export class ChatController {
         if (isOpen(res)) res.end();
       }
     } finally {
-      // Always release the guard, even if validation or generation fails.
       activeGenerationChats.delete(conversationId);
     }
   };
@@ -721,6 +934,57 @@ export class ChatController {
       }
     })();
   }
+  /** Assigns a conversation to a project owned by the signed-in user. */
+  assignToProject: RequestHandler = async (req, res) => {
+    const { conversationId, projectId } = matchedData<{
+      conversationId: string;
+      projectId: string;
+    }>(req);
+
+    const userId = req.userId!;
+
+    await this.findOwned(conversationId, userId);
+
+    const project = await this.projects.findProjectById(projectId, userId);
+
+    if (!project) {
+      throw new AppError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+    }
+
+    const conversation = await this.chats.assignChatToProject(
+      conversationId,
+      projectId,
+      userId,
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
+    sendSuccess(res, 200, 'Conversation assigned to project', { conversation });
+  };
+
+  /** Removes a conversation from its assigned project. */
+  removeFromProject: RequestHandler = async (req, res) => {
+    const { conversationId } = matchedData<{
+      conversationId: string;
+    }>(req);
+
+    const userId = req.userId!;
+
+    await this.findOwned(conversationId, userId);
+
+    const conversation = await this.chats.removeChatFromProject(
+      conversationId,
+      userId,
+    );
+
+    if (!conversation) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
+    sendSuccess(res, 200, 'Conversation removed from project', { conversation });
+  };
 
   /** Acquires the in-process generation guard synchronously, or throws when the chat is busy. */
   private reserveGeneration(chatId: string) {
@@ -747,7 +1011,11 @@ export class ChatController {
   /** Finds the user's conversation; other users' conversations are reported as not found. */
   private async findOwned(conversationId: string, userId: string) {
     const chat = await this.chats.findByIdForUser(conversationId, userId);
-    if (!chat) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+
+    if (!chat) {
+      throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    }
+
     return chat;
   }
 
@@ -832,7 +1100,9 @@ export class ChatController {
       console.error('Failed to retrieve the first user message.', error);
       return undefined;
     }
+
     const context = `User: ${firstMessage}\nAssistant: ${assistantReply}`;
+
     try {
       title = await generateTitle(
         this.getTitleAgent(),
@@ -844,9 +1114,16 @@ export class ChatController {
       console.error('Title generation failed; using the first message instead.', error);
       title = fallbackTitle(firstMessage);
     }
+
     if (signal.aborted) return undefined;
+
     try {
-      const updatedChat = await this.chats.updateTitleIfCurrent(chatId, DEFAULT_CHAT_TITLE, title);
+      const updatedChat = await this.chats.updateTitleIfCurrent(
+        chatId,
+        DEFAULT_CHAT_TITLE,
+        title,
+      );
+
       return updatedChat?.title;
     } catch (error) {
       if (signal.aborted || isCallerAbort(error, signal)) return undefined;

@@ -20,6 +20,12 @@ vi.mock('../auth/AuthContext.tsx', () => ({
   useAuth: () => ({ user: { name: 'Student' }, logout: vi.fn() }),
 }));
 
+const projectsResponse = () =>
+  Response.json({
+    success: true,
+    data: [],
+  });
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -35,7 +41,10 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: [] } });
+      if (url === '/api/projects') return projectsResponse();
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: [] } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({
           success: true,
@@ -72,11 +81,7 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
 
 describe('chat workspace', () => {
   const chats = [
-    {
-      id: 'chat-1',
-      title: 'Trip to Kyoto',
-      updatedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-    },
+    { id: 'chat-1', title: 'Trip to Kyoto', updatedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
     {
       id: 'chat-2',
       title: 'Team time zones',
@@ -92,6 +97,7 @@ describe('chat workspace', () => {
           <Routes>
             <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
             <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+            <Route path="/projects/:projectId" element={<ChatPage onChatActivityChange={vi.fn()} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -109,8 +115,10 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -441,7 +449,9 @@ vi.stubGlobal('matchMedia', () => ({
     renderChat('/chats/chat-1');
     await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
 
-    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Rename' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);
     await user.type(titleInput, 'Spring in Kyoto');
@@ -461,6 +471,7 @@ vi.stubGlobal('matchMedia', () => ({
 
   it('sends selected tools with the first message of a new chat', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/tools')
         return Response.json({
           success: true,
@@ -477,8 +488,9 @@ vi.stubGlobal('matchMedia', () => ({
             'event: done\ndata: {"messageId":"reply-1","text":"Hi","toolsUsed":[]}\n\n',
         );
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -540,13 +552,14 @@ vi.stubGlobal('matchMedia', () => ({
   it('saves tool changes for the selected chat and reports failed saves', async () => {
     let failSave = false;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/tools')
         return Response.json({
           success: true,
           data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
         });
       if (url === '/api/conversation/chat-1/tools' && init?.method === 'PATCH') {
-        if (failSave)
+        if (failSave) {
           return Response.json(
             {
               success: false,
@@ -555,6 +568,7 @@ vi.stubGlobal('matchMedia', () => ({
             },
             { status: 500 },
           );
+        }
         expect(JSON.parse(String(init.body))).toEqual({ disabledTools: ['calculator'] });
         return Response.json({
           success: true,
@@ -566,8 +580,9 @@ vi.stubGlobal('matchMedia', () => ({
           success: true,
           data: { conversation: { ...chats[0], disabledTools: [] } },
         });
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages')
         return Response.json({
           success: true,
@@ -594,6 +609,7 @@ vi.stubGlobal('matchMedia', () => ({
       finishSave = resolve;
     });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/tools')
         return Response.json({
           success: true,
@@ -605,8 +621,9 @@ vi.stubGlobal('matchMedia', () => ({
           success: true,
           data: { conversation: { ...chats[0], disabledTools: [] } },
         });
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages')
         return Response.json({
           success: true,
@@ -809,7 +826,8 @@ vi.stubGlobal('matchMedia', () => ({
       const user = userEvent.setup();
       renderChat('/chats/chat-1');
       await waitFor(() => expect(stylePicker()).toHaveDisplayValue('Concise'));
-      await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+      await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+      await user.click(screen.getByRole('button', { name: 'Rename'}));
       await user.type(screen.getByRole('textbox', { name: 'Chat title' }), '!');
       await user.click(screen.getByRole('button', { name: 'Save' }));
       await user.selectOptions(stylePicker(), 'Detailed');
@@ -957,6 +975,7 @@ vi.stubGlobal('matchMedia', () => ({
 
   it('renames a chat and updates its sidebar title without reloading', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
         expect(JSON.parse(String(init.body))).toEqual({ title: 'Spring in Kyoto' });
         return Response.json({
@@ -966,8 +985,9 @@ vi.stubGlobal('matchMedia', () => ({
           },
         });
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({ success: true, data: { messages: [] } });
       }
@@ -978,7 +998,8 @@ vi.stubGlobal('matchMedia', () => ({
     renderChat('/chats');
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
-    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Rename' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);
     await user.type(titleInput, 'Spring in Kyoto');
@@ -989,8 +1010,9 @@ vi.stubGlobal('matchMedia', () => ({
       '/api/conversation/chat-1',
       expect.objectContaining({ method: 'PATCH' }),
     );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
   it('preserves a renamed title when pinning finishes without reloading chats', async () => {
     let finishPin!: (response: Response) => void;
     const pinResponse = new Promise<Response>((resolve) => {
@@ -1030,9 +1052,13 @@ vi.stubGlobal('matchMedia', () => ({
 
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
+    // Start pinning first. The request remains pending.
     await user.click(screen.getByRole('button', { name: 'Pin Trip to Kyoto' }));
 
-    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    // Rename while the pin request is still pending.
+    await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Rename' }));
+
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);
     await user.type(titleInput, 'Spring in Kyoto');
@@ -1040,6 +1066,7 @@ vi.stubGlobal('matchMedia', () => ({
 
     expect(await screen.findByRole('link', { name: 'Spring in Kyoto' })).toBeInTheDocument();
 
+    // Now let the older pin response arrive.
     await act(async () => {
       finishPin(
         Response.json({
@@ -1060,11 +1087,22 @@ vi.stubGlobal('matchMedia', () => ({
     expect(screen.getByRole('link', { name: 'Spring in Kyoto' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Trip to Kyoto' })).not.toBeInTheDocument();
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(
+      fetchMock.mock.calls.map(([url, init]) => ({
+        url,
+        method: init?.method ?? 'GET',
+      })),
+    ).toEqual([
+      { url: '/api/conversation', method: 'GET' },
+      { url: '/api/projects', method: 'GET' },
+      { url: '/api/conversation/chat-1/pin', method: 'PATCH' },
+      { url: '/api/conversation/chat-1', method: 'PATCH' },
+    ]);
   });
 
   it('validates a blank title and displays rename request errors accessibly', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
         return Response.json(
           {
@@ -1075,8 +1113,9 @@ vi.stubGlobal('matchMedia', () => ({
           { status: 500 },
         );
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({ success: true, data: { messages: [] } });
       }
@@ -1087,13 +1126,15 @@ vi.stubGlobal('matchMedia', () => ({
     renderChat('/chats');
     await screen.findByRole('link', { name: 'Trip to Kyoto' });
 
-    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    await user.click(screen.getByRole('button', { name: 'Options for Trip to Kyoto' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Rename' }));
     const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
     await user.clear(titleInput);
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(screen.getByRole('alert')).toHaveTextContent('Title must be 1–80 characters.');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     await user.type(titleInput, 'New title');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -1180,12 +1221,14 @@ vi.stubGlobal('matchMedia', () => ({
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         requests.push(`${init?.method ?? 'GET'} ${url}`);
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           sent.push(JSON.parse(String(init.body)));
           return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -1193,13 +1236,7 @@ vi.stubGlobal('matchMedia', () => ({
               messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }],
             },
           });
-      }
-      if (url === '/api/conversation/chat-2/messages') {
-          return Response.json({
-           success: true,
-           data: { messages: [] },
-         });
-          }
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -1384,6 +1421,7 @@ vi.stubGlobal('matchMedia', () => ({
   it('stays on the selected chat when the first conversation event arrives late', async () => {
     let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation' && init?.method === 'POST') {
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -1394,8 +1432,9 @@ vi.stubGlobal('matchMedia', () => ({
           { headers: { 'Content-Type': 'text/event-stream' } },
         );
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({
           success: true,
@@ -1436,6 +1475,7 @@ vi.stubGlobal('matchMedia', () => ({
   it('shows the final reply when returning to a chat before its stream finishes', async () => {
     let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects') return projectsResponse();
       if (url === '/api/conversation' && init?.method === 'POST') {
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -1446,8 +1486,9 @@ vi.stubGlobal('matchMedia', () => ({
           { headers: { 'Content-Type': 'text/event-stream' } },
         );
       }
-      if (url === '/api/conversation')
+      if (url === '/api/conversation') {
         return Response.json({ success: true, data: { conversations: chats } });
+      }
       if (url === '/api/conversation/chat-1/messages') {
         return Response.json({
           success: true,
@@ -1501,6 +1542,7 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             new ReadableStream<Uint8Array>({
@@ -1511,8 +1553,9 @@ vi.stubGlobal('matchMedia', () => ({
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -1566,6 +1609,7 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             'event: conversation\ndata: {"conversationId":"chat-2","title":"Team time zones"}\n\n' +
@@ -1573,10 +1617,12 @@ vi.stubGlobal('matchMedia', () => ({
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
-        if (url === '/api/conversation/chat-2/messages')
+        }
+        if (url === '/api/conversation/chat-2/messages') {
           return Response.json({ success: true, data: { messages: [] } });
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -1607,13 +1653,16 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
-        if (url === '/api/conversation/chat-2/messages')
+        }
+        if (url === '/api/conversation/chat-2/messages') {
           return Response.json({ success: true, data: { messages: [] } });
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -1809,6 +1858,7 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n' +
@@ -1861,6 +1911,7 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(
             'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n' +
@@ -1924,8 +1975,10 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -1975,8 +2028,10 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') return chatAResponse;
         if (url === '/api/conversation/chat-2/messages') return chatBResponse;
         throw new Error(`Unexpected request: ${url}`);
@@ -2028,8 +2083,10 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') return chatAResponse;
         if (url === '/api/conversation/chat-2/messages') return chatBResponse;
         throw new Error(`Unexpected request: ${url}`);
@@ -2357,8 +2414,10 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url === '/api/conversation')
+        if (url === '/api/projects') return projectsResponse();
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -2457,11 +2516,13 @@ vi.stubGlobal('matchMedia', () => ({
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response(controlled.stream, { headers: { 'Content-Type': 'text/event-stream' } });
         }
-        if (url === '/api/conversation')
+        if (url === '/api/conversation') {
           return Response.json({ success: true, data: { conversations: chats } });
+        }
         if (url === '/api/conversation/chat-1/messages') {
           return Response.json({
             success: true,
@@ -3306,6 +3367,7 @@ vi.stubGlobal('matchMedia', () => ({
 
       // Abort on form submit (e.g. programmatic submit)
       const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/projects') return projectsResponse();
         if (url === '/api/conversation' && init?.method === 'POST') {
           return new Response('event: done\ndata: {"messageId":"reply-3","text":"Done","toolsUsed":[]}\n\n', {
             headers: { 'Content-Type': 'text/event-stream' },
@@ -3398,6 +3460,7 @@ vi.stubGlobal('matchMedia', () => ({
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === '/api/projects') return projectsResponse();
           if (url === '/api/conversation' && init?.method === 'POST') {
             sent.push(JSON.parse(String(init.body)));
             return new Response(
@@ -3406,8 +3469,9 @@ vi.stubGlobal('matchMedia', () => ({
               { headers: { 'Content-Type': 'text/event-stream' } },
             );
           }
-          if (url === '/api/conversation')
+          if (url === '/api/conversation') {
             return Response.json({ success: true, data: { conversations: chats } });
+          }
           if (url === '/api/conversation/chat-1') {
             return Response.json({ success: true, data: { conversation: chats[0] } });
           }
@@ -4019,6 +4083,11 @@ describe('ChatPage mobile sidebar', () => {
 });
 
 describe('chat loading placeholders', () => {
+  const projectList = () =>
+    Response.json({
+      success: true,
+      data: [],
+    });
   const chats = [
     { id: 'chat-1', title: 'First', updatedAt: new Date().toISOString() },
     { id: 'chat-2', title: 'Second', updatedAt: new Date().toISOString() },
@@ -4041,7 +4110,10 @@ describe('chat loading placeholders', () => {
     }));
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => respond(url)),
+      vi.fn(async (url: string) => {
+        if (url === '/api/projects') return projectList();
+        return respond(url);
+      }),
     );
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,

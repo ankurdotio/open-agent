@@ -25,6 +25,7 @@ describe('ChatDAO summary lease and persistence', () => {
   it('allows only one replica to claim a lease until it expires or is released', async () => {
     const userId = new Types.ObjectId().toString();
     const chat = await dao.create(userId);
+    if (!chat) throw new Error('Failed to create the lease test chat');
     const chatId = chat._id.toString();
     const now = new Date('2026-01-01T00:00:00.000Z');
 
@@ -53,6 +54,7 @@ describe('ChatDAO summary lease and persistence', () => {
   it('requires matching checkpoint and lease owner when saving a summary, and hides internal fields in JSON', async () => {
     const userId = new Types.ObjectId().toString();
     const chat = await dao.create(userId);
+    if (!chat) throw new Error('Failed to create the lease test chat');
     const chatId = chat._id.toString();
     const now = new Date('2026-01-01T00:00:00.000Z');
     const throughId = new Types.ObjectId().toString();

@@ -1,5 +1,11 @@
-import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
+
+import mongoose from 'mongoose';
+import {
+  DEFAULT_RESPONSE_STYLE,
+  type ResponseStyle,
+} from '../agent/responseStyles.js';
 import { ChatModel } from '../models/chat.model.js';
+import { ProjectModel } from '../models/project.model.js';
 
 /** Provides chat persistence scoped to its owner. */
 export class ChatDAO {
@@ -8,14 +14,57 @@ export class ChatDAO {
     userId: string,
     disabledTools: readonly string[] = [],
     style: ResponseStyle = DEFAULT_RESPONSE_STYLE,
+    projectId?: string,
   ) {
-    return ChatModel.create({ userId, disabledTools: [...disabledTools], style });
+    if (!projectId) {
+      return ChatModel.create({
+        userId,
+        disabledTools: [...disabledTools],
+        style,
+      });
+    }
+
+    const session = await mongoose.startSession();
+
+    try {
+      const chat = await session.withTransaction(async () => {
+        const project = await ProjectModel.findOneAndUpdate(
+          { _id: projectId, userId },
+          { $inc: { assignmentRevision: 1 } },
+          { new: true, session },
+        ).exec();
+
+        if (!project) return null;
+
+        const [createdChat] = await ChatModel.create(
+          [
+            {
+              userId,
+              disabledTools: [...disabledTools],
+              style,
+              projectId: project._id,
+            },
+          ],
+          { session },
+        );
+
+        return createdChat;
+      });
+
+      return chat ?? null;
+    } finally {
+      await session.endSession();
+    }
   }
 
   /** Lists a user's pinned chats first, followed by recently active chats. */
   async listByUser(userId: string) {
-    return ChatModel.find({ userId }).sort({ pinnedAt: -1, updatedAt: -1, _id: -1 }).limit(50).exec();
+    return ChatModel.find({ userId })
+      .sort({ pinnedAt: -1, updatedAt: -1, _id: -1 })
+      .limit(50)
+      .exec();
   }
+
   /** Pins or unpins a chat only when it belongs to the supplied user. */
   async updatePinForUser(chatId: string, userId: string, pinned: boolean) {
     return ChatModel.findOneAndUpdate(
@@ -32,7 +81,11 @@ export class ChatDAO {
 
   /** Updates a chat title. */
   async updateTitle(chatId: string, title: string) {
-    return ChatModel.findByIdAndUpdate(chatId, { $set: { title } }, { new: true }).exec();
+    return ChatModel.findByIdAndUpdate(
+      chatId,
+      { $set: { title } },
+      { new: true },
+    ).exec();
   }
 
   /** Updates a chat title only when it belongs to the supplied user. */
@@ -45,7 +98,11 @@ export class ChatDAO {
   }
 
   /** Updates tool settings only for the conversation's owner. */
-  async updateToolsForUser(chatId: string, userId: string, disabledTools: readonly string[]) {
+  async updateToolsForUser(
+    chatId: string,
+    userId: string,
+    disabledTools: readonly string[],
+  ) {
     return ChatModel.findOneAndUpdate(
       { _id: chatId, userId },
       { $set: { disabledTools: [...disabledTools] } },
@@ -53,8 +110,12 @@ export class ChatDAO {
     ).exec();
   }
 
-  /** Updates the response style only for the conversation's owner, without counting it as chat activity. */
-  async updateStyleForUser(chatId: string, userId: string, style: ResponseStyle) {
+  /** Updates the response style only for the conversation's owner. */
+  async updateStyleForUser(
+    chatId: string,
+    userId: string,
+    style: ResponseStyle,
+  ) {
     return ChatModel.findOneAndUpdate(
       { _id: chatId, userId },
       { $set: { style } },
@@ -63,7 +124,11 @@ export class ChatDAO {
   }
 
   /** Updates a chat title only when its current title matches the expected value. */
-  async updateTitleIfCurrent(chatId: string, currentTitle: string, newTitle: string) {
+  async updateTitleIfCurrent(
+    chatId: string,
+    currentTitle: string,
+    newTitle: string,
+  ) {
     return ChatModel.findOneAndUpdate(
       { _id: chatId, title: currentTitle },
       { $set: { title: newTitle } },
@@ -137,7 +202,81 @@ export class ChatDAO {
 
   /** Updates the chat's most-recent activity timestamp. */
   async touch(chatId: string): Promise<void> {
-    await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
+    await ChatModel.updateOne(
+      { _id: chatId },
+      { $set: { updatedAt: new Date() } },
+    ).exec();
+  }
+
+  /** Assigns a chat to a project owned by the supplied user. */
+  async assignChatToProject(
+    chatId: string,
+    projectId: string,
+    userId: string,
+  ) {
+    const session = await mongoose.startSession();
+
+    try {
+      const conversation = await session.withTransaction(async () => {
+        // Write to the project document to coordinate with deletion.
+        const project = await ProjectModel.findOneAndUpdate(
+          { _id: projectId, userId },
+          { $inc: { assignmentRevision: 1 } },
+          { new: true, session },
+        ).exec();
+
+        if (!project) return null;
+
+        return ChatModel.findOneAndUpdate(
+          { _id: chatId, userId },
+          { $set: { projectId: project._id } },
+          { new: true, runValidators: true, session },
+        ).exec();
+      });
+
+      return conversation ?? null;
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  /** Removes a chat from its currently assigned project. */
+  async removeChatFromProject(chatId: string, userId: string) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { projectId: null } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Lists a paginated set of chats belonging to a specific project and user. */
+  async listByProject(
+    projectId: string,
+    userId: string,
+    page: number,
+    limit: number,
+  ) {
+    const filter = { projectId, userId };
+
+    const [conversations, total] = await Promise.all([
+      ChatModel.find(filter)
+        .sort({ updatedAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .exec(),
+
+      ChatModel.countDocuments(filter).exec(),
+    ]);
+
+    return { conversations, total };
+  }
+
+  /** Removes project association from all chats belonging to a project. */
+  async unassignAllFromProject(projectId: string, userId: string) {
+    return ChatModel.updateMany(
+      { projectId, userId },
+      { $set: { projectId: null } },
+    ).exec();
   }
 
   /** Deletes a chat by its identifier. */
@@ -148,8 +287,13 @@ export class ChatDAO {
   /** Lists a bounded batch of a user's chats in creation order using an _id. */
   async listBatchByUser(userId: string, limit: number, afterId?: string) {
     const filter = afterId ? { userId, _id: { $gt: afterId } } : { userId };
-    return ChatModel.find(filter).sort({ _id: 1 }).limit(limit).exec();
+
+    return ChatModel.find(filter)
+      .sort({ _id: 1 })
+      .limit(limit)
+      .exec();
   }
+
 }
 
 /** Shared chat persistence adapter. */
