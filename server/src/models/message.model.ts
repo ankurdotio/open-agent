@@ -2,6 +2,12 @@ import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
 import type { TranslationLanguage } from '../agent/translateAgent.js';
 
+export interface WebSource {
+  title: string;
+  url: string;
+  snippet?: string;
+}
+
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
@@ -24,10 +30,8 @@ interface MessageFields {
   createdAt: Date;
   updatedAt: Date;
   usage?: TokenUsage;
-  sources: {
-    title: string;
-    url: string;
-  }[];
+  sources?: WebSource[];
+  webSearch?: boolean;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -47,6 +51,15 @@ const toolStepSchema = new Schema<ToolStep>(
   { _id: false },
 );
 
+const webSourceSchema = new Schema<WebSource>(
+  {
+    title: { type: String, required: true },
+    url: { type: String, required: true },
+    snippet: { type: String, required: false },
+  },
+  { _id: false },
+);
+
 const messageSchema = new Schema<MessageFields>(
   {
     chatId: { type: Schema.Types.ObjectId, ref: 'Chat', required: true },
@@ -57,16 +70,8 @@ const messageSchema = new Schema<MessageFields>(
     toolSteps: { type: [toolStepSchema], default: [] },
     translations: { type: Map, of: String, required: false },
     usage: { type: tokenUsageSchema, required: false },
-    sources: {
-      type: [
-        {
-          title: { type: String, required: true },
-          url: { type: String, required: true },
-          _id: false,
-        },
-      ],
-      default: [],
-    },
+    sources: { type: [webSourceSchema], required: false },
+    webSearch: { type: Boolean, required: false },
   },
   {
     timestamps: true,

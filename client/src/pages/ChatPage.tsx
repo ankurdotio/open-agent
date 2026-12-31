@@ -199,6 +199,7 @@ export function ChatPage({
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
   const [attachment, setAttachment] = useState<ChatAttachment>();
+  const [webSearch, setWebSearch] = useState(false);
   const [attachmentResetKey, setAttachmentResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -462,6 +463,7 @@ export function ChatPage({
     setError('');
     setFollowUps(null);
     setAttachment(undefined);
+    setWebSearch(false);
 
     if (!chatId) {
       setAnnouncement('');
@@ -532,6 +534,7 @@ export function ChatPage({
     setDrafts((current) => ({ ...current, new: '' }));
     setError('');
     setAttachment(undefined);
+    setWebSearch(false);
     setAttachmentResetKey((current) => current + 1);
     setSidebarOpen(false);
     setNewChatDisabledTools([]);
@@ -693,6 +696,8 @@ export function ChatPage({
     streamControllerRef.current = controller;
     abortVoice();
     setFollowUps(null);
+    const submittedWebSearch = webSearch;
+    setWebSearch(false);
     setError('');
     setActiveTools([]);
     setBusy(true);
@@ -713,6 +718,7 @@ export function ChatPage({
         chatId ? undefined : submittedDisabledTools,
         submittedStyle,
         controller.signal,
+        submittedWebSearch,
       );
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
@@ -837,6 +843,12 @@ export function ChatPage({
               ? current.map((tool) => (tool.id === event.id ? updated : tool))
               : [...current, updated];
           });
+        } else if (event.type === 'sources') {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === temporaryId ? { ...message, sources: event.sources } : message,
+            ),
+          );
         } else if (event.type === 'done') {
           completed = true;
           setAnnouncement('Reply ready');
@@ -851,9 +863,9 @@ export function ChatPage({
                       id: event.messageId,
                       content: event.text,
                       toolsUsed: event.toolsUsed,
-                      sources: event.sources,
                       toolSteps: event.toolSteps ?? [],
                       usage: event.usage,
+                      sources: event.sources,
                     }
                   : message,
               ),
@@ -1001,6 +1013,14 @@ export function ChatPage({
           ? current.map((tool) => (tool.id === event.id ? updated : tool))
           : [...current, updated];
       });
+    } else if (event.type === 'sources') {
+      if (!responseIsVisible) return;
+
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === 'assistant-pending' ? { ...message, sources: event.sources } : message,
+        ),
+      );
     } else if (event.type === 'done') {
       if (controller && streamControllerRef.current === controller) setStreaming(false);
       markResponseDone();
@@ -1267,6 +1287,15 @@ export function ChatPage({
               onLoad={loadChatTools}
               onChange={changeChatTools}
             />
+            <button type="button" aria-label="Web search" aria-pressed={webSearch}
+              disabled={busy || voice.status !== 'idle'}
+              onClick={() => setWebSearch((current) => !current)}
+              className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
+                webSearch ? 'bg-accent-soft font-medium text-accent' : 'bg-field text-muted hover:bg-hover hover:text-text'
+              }`}>
+              <Icon name="search" className="size-[18px]" />
+              <span>Web search</span>
+            </button>
             <ResponseStylePicker
               style={style}
               disabled={busy || chatIsMissing}

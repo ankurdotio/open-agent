@@ -2359,4 +2359,265 @@ describe('conversation API', () => {
       message: 'Attachment text must not contain a NUL character',
     });
   });
+
+  it('keeps citations and saves the answer when a result has no snippet', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    try {
+      const results = [{ title: 'Report', url: 'https://example.com/report.pdf', content: '' }];
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ results })));
+      const app = scriptedApp([new AIMessage('Report [1](https://example.com/report.pdf).')], [new AIMessage('Report')]);
+      const token = await register(app, 'empty-snippet@example.com');
+      const response = await request(app)
+        .post('/api/conversation')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ content: 'Find the report', webSearch: true });
+      expect(response.text).toContain('event: done');
+      const answer = await MessageModel.findOne({ role: 'assistant' });
+      expect(answer?.sources?.[0]?.url).toBe(results[0].url);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('searches once for an opted-in message, persists sources, and validates citations', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          results: [
+            { title: 'Release notes', url: 'https://example.com/release', content: 'Version 2 is out.' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const app = scriptedApp(
+      [new AIMessage('Version 2 is out [1](https://example.com/release). Fake [2](https://evil.example/x).')],
+      [new AIMessage('Release')],
+    );
+    const token = await register(app, 'web-search@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the latest release?', webSearch: true });
+    const chatId = conversationIdFrom(response.text);
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(response.text).toContain('event: sources');
+    expect(response.text).toContain('https://example.com/release');
+    expect(response.text).not.toContain('https://evil.example/x');
+    expect(messages[1].content).toContain('[1](https://example.com/release)');
+    expect(messages[1].content).not.toContain('evil.example');
+    expect(messages[1].sources).toEqual([
+      expect.objectContaining({ title: 'Release notes', url: 'https://example.com/release', snippet: 'Version 2 is out.' }),
+    ]);
+
+    const listed = await request(app)
+      .get(`/api/conversation/${chatId}/messages`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(listed.body.data.messages[1].sources[0].url).toBe('https://example.com/release');
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not search when web search is off and rejects a non-boolean mode', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const app = scriptedApp([new AIMessage('Normal answer.')], [new AIMessage('Normal')]);
+    const token = await register(app, 'web-search-off@example.com');
+
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello', webSearch: false });
+    expect(response.status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const invalid = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello', webSearch: 'yes' });
+    expect(invalid.status).toBe(400);
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps chat working with a clear notice when the search key is missing', async () => {
+    vi.stubEnv('TAVILY_API_KEY', '');
+    const app = scriptedApp([new AIMessage('Normal answer.')], [new AIMessage('Normal')]);
+    const token = await register(app, 'web-search-missing-key@example.com');
+    const response = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Check the web', webSearch: true });
+    const chatId = conversationIdFrom(response.text);
+    const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.text).toContain('Web search is not configured');
+    expect(messages[1].content).toContain('Web search is not configured');
+    expect(messages[1].content).toContain('Normal answer.');
+    expect(messages[1].sources ?? []).toEqual([]);
+    vi.unstubAllEnvs();
+  });
+
+  it('searches again when an answer whose web search failed is regenerated', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const results = [{ title: 'Release notes', url: 'https://example.com/release', content: 'Version 2 is out.' }];
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('slow down', { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ results }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const app = scriptedApp(
+      [new AIMessage('Normal answer.'), new AIMessage('Version 2 is out [1](https://example.com/release).')],
+      [new AIMessage('Release')],
+    );
+    const token = await register(app, 'web-search-regenerate@example.com');
+    const sent = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'What is the latest release?', webSearch: true });
+    const chatId = conversationIdFrom(sent.text);
+    await request(app)
+      .post(`/api/conversation/${chatId}/regenerate`)
+      .set('Authorization', `Bearer ${token}`);
+    const answer = await MessageModel.findOne({ chatId, role: 'assistant' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(answer?.content).toBe('Version 2 is out [1](https://example.com/release).');
+    expect(answer?.sources).toHaveLength(1);
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('aborts the web search on disconnect during send and regenerate, starts no model call, and releases the guard', async () => {
+    vi.stubEnv('TAVILY_API_KEY', 'test-key');
+    const replyModel = new ScriptedModel([
+      new AIMessage('Version 2 is out [1](https://example.com/release).'),
+      new AIMessage('Version 2 is still out [1](https://example.com/release).'),
+    ]);
+    const replySpy = vi.spyOn(replyModel, '_generate');
+    const app = createApp({
+      buildAgent: (_model, disabledTools) => buildAgent(replyModel, disabledTools),
+      buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Release')])),
+    });
+    const token = await register(app, 'web-search-abort@example.com');
+    const authorization = { Authorization: `Bearer ${token}` };
+
+    let mode: 'hang' | 'ok' = 'hang';
+    let searchSignal: AbortSignal | undefined;
+    let markStarted!: () => void;
+    let markAborted!: () => void;
+    let started = new Promise<void>((resolve) => { markStarted = resolve; });
+    let aborted = new Promise<void>((resolve) => { markAborted = resolve; });
+    const resetSearchWait = () => {
+      started = new Promise<void>((resolve) => { markStarted = resolve; });
+      aborted = new Promise<void>((resolve) => { markAborted = resolve; });
+    };
+    const results = [{ title: 'Release notes', url: 'https://example.com/release', content: 'Version 2 is out.' }];
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (mode === 'ok') {
+        return Promise.resolve(new Response(JSON.stringify({ results }), { status: 200 }));
+      }
+      searchSignal = init?.signal ?? undefined;
+      markStarted();
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) {
+          markAborted();
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        signal?.addEventListener('abort', () => {
+          markAborted();
+          reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const { port } = server.address() as AddressInfo;
+    const rawPost = (path: string, body?: object) => {
+      const text = body ? JSON.stringify(body) : '';
+      const clientReq = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path,
+        method: 'POST',
+        headers: {
+          ...authorization,
+          ...(body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text) } : {}),
+        },
+      });
+      clientReq.on('error', () => {
+        // Expected when the client destroys the socket during the search.
+      });
+      if (text) clientReq.write(text);
+      clientReq.end();
+      return clientReq;
+    };
+    const waitForAbort = async () => {
+      await Promise.race([
+        aborted,
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error('Timed out waiting for web search to abort')), 2000)),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    };
+
+    try {
+      // Stop during the search on send: the page already has the conversation
+      // event, so it stays on this chat. No model call, no assistant message.
+      const sendReq = rawPost('/api/conversation', { content: 'What is the latest release?', webSearch: true });
+      let received = '';
+      sendReq.on('response', (response) => response.on('data', (chunk) => { received += String(chunk); }));
+      await started;
+      await vi.waitFor(() => expect(received).toContain('event: conversation'));
+      sendReq.destroy();
+      await waitForAbort();
+      expect(searchSignal?.aborted).toBe(true);
+      expect(replySpy).not.toHaveBeenCalled();
+      const chat = await ChatModel.findOne({});
+      const chatId = chat!._id.toString();
+      expect((await MessageModel.find({ chatId })).map((message) => message.role)).toEqual(['user']);
+
+      // The guard is released, so the same chat can send again.
+      mode = 'ok';
+      const sent = await request(app).post('/api/conversation').set(authorization)
+        .send({ content: 'What is the latest release?', conversationId: chatId, webSearch: true });
+      expect(sent.text).toContain('event: done');
+      expect(replySpy).toHaveBeenCalledTimes(1);
+
+      // Stop during the search on regenerate: no new model call, answer unchanged.
+      mode = 'hang';
+      resetSearchWait();
+      const regenerateReq = rawPost(`/api/conversation/${chatId}/regenerate`);
+      await started;
+      regenerateReq.destroy();
+      await waitForAbort();
+      expect(searchSignal?.aborted).toBe(true);
+      expect(replySpy).toHaveBeenCalledTimes(1);
+      const answer = await MessageModel.findOne({ chatId, role: 'assistant' });
+      expect(answer?.content).toBe('Version 2 is out [1](https://example.com/release).');
+
+      // The guard is released again, so regenerate can run to completion.
+      mode = 'ok';
+      const regenerated = await request(app).post(`/api/conversation/${chatId}/regenerate`).set(authorization);
+      expect(regenerated.text).toContain('event: done');
+      expect(replySpy).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

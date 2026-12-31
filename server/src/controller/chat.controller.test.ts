@@ -90,7 +90,7 @@ describe('ChatController sendMessage abort handling', () => {
 
     const messages = {
       create: createMessage,
-      findRecentForChat: vi.fn().mockResolvedValue([{ role: 'user', content: 'Hello' }]),
+      findRecentForChat: vi.fn().mockResolvedValue([{ _id: new mongoose.Types.ObjectId(), role: 'user', content: 'Hello' }]),
       findFirstUserMessage: vi.fn().mockResolvedValue({ content: 'Hello' }),
     } as unknown as MessageDAO;
 
@@ -166,7 +166,7 @@ describe('ChatController sendMessage abort handling', () => {
       findRecentForChat: vi.fn().mockImplementation(async () => {
         // Client disconnects during the DB calls, before res.on('close', onClose) is registered.
         res.disconnect();
-        return [{ role: 'user', content: 'Hello' }];
+        return [{ _id: new mongoose.Types.ObjectId(), role: 'user', content: 'Hello' }];
       }),
       findFirstUserMessage: vi.fn().mockResolvedValue({ content: 'Hello' }),
     } as unknown as MessageDAO;
@@ -229,7 +229,7 @@ describe('ChatController sendMessage abort handling', () => {
     const findFirstUserMessage = vi.fn().mockResolvedValue({ content: 'Hello' });
     const messages = {
       create: createMessage,
-      findRecentForChat: vi.fn().mockResolvedValue([{ role: 'user', content: 'Hello' }]),
+      findRecentForChat: vi.fn().mockResolvedValue([{ _id: new mongoose.Types.ObjectId(), role: 'user', content: 'Hello' }]),
       findFirstUserMessage,
     } as unknown as MessageDAO;
 

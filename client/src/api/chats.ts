@@ -41,10 +41,12 @@ export type ActiveTool = {
   input?: string;
 };
 
-export type Source = {
+export type WebSource = {
   title: string;
   url: string;
+  snippet?: string;
 };
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
@@ -54,7 +56,7 @@ export type Message = {
   translations?: Partial<Record<TranslationLanguage, string>>;
   usage?: TokenUsage;
   stopped?: boolean;
-  sources?: Source[];
+  sources?: WebSource[];
 };
 export type ChatAttachment = { name: string; text: string };
 
@@ -148,6 +150,7 @@ export function streamMessage(
   disabledTools?: string[],
   style?: ResponseStyle,
   signal?: AbortSignal,
+  webSearch?: boolean,
 ): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
@@ -157,6 +160,7 @@ export function streamMessage(
       ...(attachment ? { attachment } : {}),
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
       style: conversationId || style === 'default' ? undefined : style,
+      ...(webSearch ? { webSearch: true } : {}),
     }),
     signal,
   });

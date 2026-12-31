@@ -1,4 +1,4 @@
-import { MessageModel, type TokenUsage, type ToolStep } from '../models/message.model.js';
+import { MessageModel, type WebSource, type TokenUsage, type ToolStep } from '../models/message.model.js';
 import { Types } from 'mongoose';
 import type { TranslationLanguage } from '../agent/translateAgent.js';
 
@@ -35,10 +35,8 @@ export class MessageDAO {
     toolsUsed?: string[];
     toolSteps?: ToolStep[];
     usage?: TokenUsage;
-    sources?: {
-      title: string;
-      url: string;
-    }[];
+    sources?: WebSource[];
+    webSearch?: boolean;
   }) {
     return MessageModel.create(input);
   }
@@ -214,10 +212,7 @@ export class MessageDAO {
     toolsUsed: string[];
     toolSteps: ToolStep[];
     usage?: TokenUsage;
-    sources: {
-      title: string;
-      url: string;
-    }[];
+    sources?: WebSource[];
   }) {
     return MessageModel.findOneAndUpdate(
       {

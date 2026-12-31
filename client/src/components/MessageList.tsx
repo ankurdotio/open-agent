@@ -1,4 +1,4 @@
-import { useRef, useEffect, useId, memo, type ReactNode, useState } from 'react';
+import { useRef, useEffect, useId, memo, useState } from 'react';
 import type { ActiveTool, Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -106,12 +106,6 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
-const markdownRehypePlugins = [rehypeHighlight];
-
-const markdownComponents = {
-  pre: ({ children }: { children?: ReactNode }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
-  img: () => null,
-};
 
 function isPersistedMessageId(id: string) {
   return /^[a-f\d]{24}$/i.test(id);
@@ -320,31 +314,39 @@ const AssistantMessage = memo(function AssistantMessage({
       )}
       {message.content && (
         <div className="markdown-content leading-8">
-          <ReactMarkdown
-            rehypePlugins={markdownRehypePlugins}
-            components={markdownComponents}
-          >
-            {message.content}
-          </ReactMarkdown>
+      <ReactMarkdown
+    rehypePlugins={[rehypeHighlight]}
+    components={{
+      pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+      img: () => null,
+      a: ({ href, children }) =>
+        message.sources?.some((source) => typeof source.snippet === 'string') && !message.sources.some((source) => source.url === href) ? (
+          <>{children}</>
+        ) : (
+          <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+        ),
+        }}
+       >
+      {message.content}
+       </ReactMarkdown>
         </div>
       )}
 
-      {!pending && message.sources && message.sources.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-muted">Sources:</span>
-
-          {message.sources.map((source) => (
-            <a
-              key={source.url}
-              href={source.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-full border border-border px-3 py-1.5 text-sm text-muted transition-colors hover:bg-hover hover:text-foreground"
-            >
-              {source.title}
-            </a>
-          ))}
-        </div>
+      {message.sources && message.sources.length > 0 && (
+        <nav aria-label="Sources" className="mt-4">
+          <h2 className="text-sm font-medium text-muted">{message.sources.some((source) => typeof source.snippet === 'string') ? 'Sources' : 'Sources:'}</h2>
+          <ol className="mt-2 space-y-2">
+            {message.sources.map((source, index) => (
+              <li key={source.url} className="text-sm leading-6">
+                <a href={source.url} target="_blank" rel="noopener noreferrer"
+                  className="font-medium text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  {typeof source.snippet === 'string' ? `[${index + 1}] ` : ''}{source.title}
+                </a>
+                {source.snippet && <span className="line-clamp-2 text-muted">{source.snippet}</span>}
+              </li>
+            ))}
+          </ol>
+        </nav>
       )}
 
       {onYes && (
