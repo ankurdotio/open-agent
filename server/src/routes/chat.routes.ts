@@ -7,6 +7,7 @@ import {
   conversationIdValidators,
   conversationStyleValidators,
   conversationToolsValidators,
+  editMessageValidators,
   pinConversationValidators,
   renameConversationValidators,
   searchConversationValidators,
@@ -22,6 +23,7 @@ export function createChatRouter(controller: ChatController): Router {
   // POST /: body content, conversationId (optional), disabledTools and style (optional for new chats).
   // GET /: none.
   // PATCH /:conversationId: param conversationId, body title.
+  // PATCH /:conversationId/messages/:messageId: replacement message content.
   // PATCH /:conversationId/pin: param conversationId, body pinned.
   // PATCH /:conversationId/tools: param conversationId, body disabledTools.
   // PATCH /:conversationId/style: param conversationId, body style.
@@ -32,14 +34,63 @@ export function createChatRouter(controller: ChatController): Router {
   router.use(requireAuth);
 
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
-  router.post('/:conversationId/regenerate', conversationIdValidators, validate, controller.regenerate);
+
+  router.patch(
+    '/:conversationId/messages/:messageId',
+    editMessageValidators,
+    validate,
+    controller.editMessage,
+  );
+
+  router.post(
+    '/:conversationId/regenerate',
+    conversationIdValidators,
+    validate,
+    controller.regenerate,
+  );
+
   router.get('/', controller.list);
-  router.get('/search', searchConversationValidators, validate, controller.search);
-  router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
-  router.patch('/:conversationId/pin', pinConversationValidators, validate, controller.pin);
-  router.patch('/:conversationId/tools', conversationToolsValidators, validate, controller.updateTools);
-  router.patch('/:conversationId/style', conversationStyleValidators, validate, controller.updateStyle);
-  router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
+  router.get(
+    '/search',
+    searchConversationValidators,
+    validate,
+    controller.search,
+  );
+
+  router.patch(
+    '/:conversationId',
+    renameConversationValidators,
+    validate,
+    controller.rename,
+  );
+
+  router.patch(
+    '/:conversationId/pin',
+    pinConversationValidators,
+    validate,
+    controller.pin,
+  );
+
+  router.patch(
+    '/:conversationId/tools',
+    conversationToolsValidators,
+    validate,
+    controller.updateTools,
+  );
+
+  router.patch(
+    '/:conversationId/style',
+    conversationStyleValidators,
+    validate,
+    controller.updateStyle,
+  );
+
+  router.get(
+    '/:conversationId/messages',
+    conversationIdValidators,
+    validate,
+    controller.listMessages,
+  );
   router.post(
     '/:conversationId/messages/:messageId/translate',
     translateMessageValidators,
@@ -52,7 +103,13 @@ export function createChatRouter(controller: ChatController): Router {
     validate,
     controller.branchMessage,
   );
-  router.get('/:conversationId', conversationIdValidators, validate, controller.get);
+
+  router.get(
+    '/:conversationId',
+    conversationIdValidators,
+    validate,
+    controller.get,
+  );
 
   return router;
 }

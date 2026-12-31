@@ -166,6 +166,18 @@ export function streamMessage(
   });
 }
 
+/** Edits the latest user message and streams its replacement assistant reply. */
+export function streamEditMessage(
+  conversationId: string,
+  messageId: string,
+  content: string,
+): Promise<Response> {
+  return requestStream(`/conversation/${conversationId}/messages/${messageId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ content }),
+  });
+}
+
 /** Streams a replacement for the latest assistant answer in a conversation. */
 export function streamRegenerate(chatId: string): Promise<Response> {
   return requestStream(`/conversation/${chatId}/regenerate`, { method: 'POST' });

@@ -67,7 +67,59 @@ export class ChatDAO {
     return ChatModel.findOneAndUpdate(
       { _id: chatId, title: currentTitle },
       { $set: { title: newTitle } },
-      { new: true, runValidators: true },
+      { new: true, runValidators: true, timestamps: false },
+    ).exec();
+  }
+
+  /** Atomically acquires a generation lock if no active lock exists. */
+  async acquireGenerationLock(chatId: string, generationId: string, leaseMs: number) {
+    const now = new Date();
+
+    return ChatModel.findOneAndUpdate(
+      {
+        _id: chatId,
+        $or: [
+          { generationId: { $exists: false } },
+          { generationId: null },
+          { generationExpiresAt: { $exists: false } },
+          { generationExpiresAt: { $lte: now } },
+        ],
+      },
+      {
+        $set: {
+          generationId,
+          generationExpiresAt: new Date(now.getTime() + leaseMs),
+        },
+      },
+      { new: true, timestamps: false },
+    ).exec();
+  }
+
+   /** Renews a generation lock only if this request still owns an active lease. */
+  async renewGenerationLock(chatId: string, generationId: string, leaseMs: number) {
+    const now = new Date();
+
+    return ChatModel.findOneAndUpdate(
+      {
+        _id: chatId,
+        generationId,
+        generationExpiresAt: { $gt: now },
+      },
+      {
+        $set: {
+          generationExpiresAt: new Date(now.getTime() + leaseMs),
+        },
+      },
+      { new: true, timestamps: false },
+    ).exec();
+  }
+
+  /** Releases a generation lock only if this request still owns it. */
+  async releaseGenerationLock(chatId: string, generationId: string) {
+    return ChatModel.updateOne(
+      { _id: chatId, generationId },
+      { $unset: { generationId: 1, generationExpiresAt: 1 } },
+      { timestamps: false },
     ).exec();
   }
 

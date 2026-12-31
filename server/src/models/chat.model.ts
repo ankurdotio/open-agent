@@ -1,7 +1,11 @@
 
 import { Schema, model } from 'mongoose';
 import type { InferSchemaType, Types } from 'mongoose';
-import { DEFAULT_RESPONSE_STYLE, responseStyleNames, type ResponseStyle } from '../agent/responseStyles.js';
+import {
+  DEFAULT_RESPONSE_STYLE,
+  responseStyleNames,
+  type ResponseStyle,
+} from '../agent/responseStyles.js';
 
 /** Title a chat keeps until its first message is named. */
 export const DEFAULT_CHAT_TITLE = 'New chat';
@@ -16,6 +20,8 @@ interface ChatFields {
   /** Durable cross-instance lease preventing duplicate summary LLM calls across replicas. */
   summaryLeaseOwner?: string;
   summaryLeaseUntil?: Date;
+  generationId?: string;
+  generationExpiresAt?: Date;
   pinnedAt: Date | null;
   disabledTools: string[];
   style: ResponseStyle;
@@ -35,6 +41,14 @@ const chatSchema = new Schema<ChatFields>(
     pinnedAt: { type: Date, default: null },
     disabledTools: { type: [String], default: [] },
     style: { type: String, enum: responseStyleNames, default: DEFAULT_RESPONSE_STYLE },
+    generationId: {
+      type: String,
+      required: false,
+    },
+    generationExpiresAt: {
+      type: Date,
+      required: false,
+    },
   },
   {
     timestamps: true,
@@ -44,6 +58,8 @@ const chatSchema = new Schema<ChatFields>(
         const {
           _id,
           __v,
+          generationId,
+          generationExpiresAt,
           summary,
           summaryThroughMessageId,
           summaryThroughCreatedAt,
@@ -53,6 +69,8 @@ const chatSchema = new Schema<ChatFields>(
         } = record;
         void [
           __v,
+          generationId,
+          generationExpiresAt,
           summary,
           summaryThroughMessageId,
           summaryThroughCreatedAt,

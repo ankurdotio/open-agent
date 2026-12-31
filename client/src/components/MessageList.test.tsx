@@ -4,37 +4,66 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 
+
 const assistantMessage = (content: string): Message => ({
   id: '507f1f77bcf86cd799439011',
   role: 'assistant',
   content,
 });
 
-const userMessage = (content: string): Message => ({
-  id: '507f1f77bcf86cd799439012',
+const userMessage = (
+  content: string,
+  id = '507f1f77bcf86cd799439012',
+): Message => ({
+  id,
   role: 'user',
   content,
 });
 
+
 function renderMessages(
   messages: Message[],
-  onBranch = vi.fn(),
+  optionsOrOnBranch:
+    | {
+        busy?: boolean;
+        onEdit?: (messageId: string, content: string) => void;
+        onBranch?: (messageId: string) => void;
+        onRegenerate?: (messageId: string) => void;
+      }
+    | ((messageId: string) => void)
+    | undefined = {},
   busy = false,
   onRegenerate = vi.fn(),
   userName?: string,
 ) {
+   const options: {
+    busy?: boolean;
+    onEdit?: (messageId: string, content: string) => void;
+    onBranch?: (messageId: string) => void;
+    onRegenerate?: (messageId: string) => void;
+  } =
+    typeof optionsOrOnBranch === 'function'
+      ? {
+          busy,
+          onBranch: optionsOrOnBranch,
+          onRegenerate,
+        }
+      : optionsOrOnBranch ?? {};
+
   return render(
     <MessageList
       messages={messages}
-      busy={busy}
+      busy={options.busy ?? false}
       activeTools={[]}
       userName={userName}
       onSuggestion={vi.fn()}
-      onBranch={onBranch}
-      onRegenerate={onRegenerate}
+      onEdit={options.onEdit ?? vi.fn()}
+      onBranch={options.onBranch ?? vi.fn()}
+      onRegenerate={options.onRegenerate ?? vi.fn()}
     />,
   );
 }
+
 
 describe('MessageList', () => {
   beforeEach(() => {
@@ -174,6 +203,7 @@ describe('MessageList', () => {
           userName="Student"
           onSuggestion={vi.fn()}
           onRegenerate={vi.fn()}
+          onEdit={vi.fn()}
         />,
       );
 
@@ -249,20 +279,19 @@ describe('MessageList', () => {
   });
 
   it('does not show a copy button for a streaming assistant message', () => {
-    renderMessages(
-      [
-        {
-          id: 'assistant-pending',
-          role: 'assistant',
-          content: 'This answer is still streaming...',
-        },
-      ],
-      vi.fn(),
-      true,
-    );
+  renderMessages(
+    [
+      {
+        id: 'assistant-pending',
+        role: 'assistant',
+        content: 'This answer is still streaming...',
+      },
+    ],
+    { busy: true },
+  );
 
-    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
-  });
+  expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
+});
 
   it('copies the complete user message', async () => {
     renderMessages([userMessage('What is React?')]);
@@ -298,7 +327,7 @@ describe('MessageList', () => {
     expect(code?.querySelector('.hljs-keyword')).toBeInTheDocument();
   });
 
-  it('copies only the code from an individual code block', async () => {
+    it('copies only the code from an individual code block', async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
 
@@ -383,12 +412,77 @@ describe('MessageList', () => {
   });
 });
 
+describe('MessageList message editing', () => {
+  it('shows the edit action only for the latest user message', () => {
+    renderMessages([
+      userMessage('First message', 'user-1'),
+      assistantMessage('First reply'),
+      userMessage('Latest message', 'user-2'),
+    ]);
+
+    const editButtons = screen.getAllByRole('button', {
+      name: /edit/i,
+    });
+
+    expect(editButtons).toHaveLength(1);
+  });
+
+  it('sends the edited message when Save and resend is clicked', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+
+    renderMessages([userMessage('Original message', 'user-1')], { onEdit });
+
+    await user.click(screen.getByRole('button', { name: /edit/i }));
+
+    const editor = screen.getByRole('textbox');
+    await user.clear(editor);
+    await user.type(editor, 'Updated message');
+
+    await user.click(
+      screen.getByRole('button', { name: /save.*resend/i }),
+    );
+
+    expect(onEdit).toHaveBeenCalledWith('user-1', 'Updated message');
+  });
+
+  it('discards the draft when Cancel is clicked', async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+
+    renderMessages([userMessage('Original message', 'user-1')], { onEdit });
+
+    await user.click(screen.getByRole('button', { name: /edit/i }));
+
+    const editor = screen.getByRole('textbox');
+    await user.clear(editor);
+    await user.type(editor, 'Temporary draft');
+
+    await user.click(screen.getByRole('button', { name: /cancel/i }));
+
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.getByText('Original message')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('disables editing while a response is streaming', () => {
+    renderMessages(
+      [userMessage('Latest message', 'user-1')],
+      { busy: true },
+    );
+
+    expect(
+      screen.getByRole('button', { name: /edit/i }),
+    ).toBeDisabled();
+  });
+});
+
 describe('MessageList branching', () => {
   it('branches from a user message', async () => {
     const user = userEvent.setup();
     const onBranch = vi.fn();
 
-    renderMessages([userMessage('Hello')], onBranch);
+    renderMessages([userMessage('Hello')], { onBranch });
 
     await user.click(
       screen.getByRole('button', { name: 'Branch from this message' }),
@@ -401,7 +495,7 @@ describe('MessageList branching', () => {
     const user = userEvent.setup();
     const onBranch = vi.fn();
 
-    renderMessages([assistantMessage('Hello')], onBranch);
+    renderMessages([assistantMessage('Hello')], { onBranch });
 
     await user.click(
       screen.getByRole('button', { name: 'Branch from this message' }),
@@ -412,12 +506,8 @@ describe('MessageList branching', () => {
 
   it('hides branch buttons while a response is generating', () => {
     renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      true,
+      [userMessage('Hello'), assistantMessage('Response')],
+      { busy: true },
     );
 
     expect(
@@ -443,13 +533,8 @@ describe('MessageList regeneration', () => {
     const onRegenerate = vi.fn();
 
     renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      false,
-      onRegenerate,
+      [userMessage('Hello'), assistantMessage('Response')],
+      { onRegenerate },
     );
 
     await user.click(
@@ -461,12 +546,8 @@ describe('MessageList regeneration', () => {
 
   it('does not show regenerate while a response is generating', () => {
     renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      true,
+      [userMessage('Hello'), assistantMessage('Response')],
+      { busy: true },
     );
 
     expect(
@@ -605,6 +686,7 @@ describe('MessageList tool steps', () => {
         busy
         activeTools={[{ id: 'call-1', name: 'get_current_weather', status: 'started' }]}
         onSuggestion={vi.fn()}
+        onEdit={vi.fn()}
         onBranch={vi.fn()}
         onRegenerate={vi.fn()}
       />,
@@ -654,4 +736,3 @@ describe('MessageList web search sources', () => {
     expect(links.every((link) => link.getAttribute('href') === 'https://example.com/one')).toBe(true);
   });
 });
-

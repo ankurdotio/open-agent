@@ -33,7 +33,6 @@ interface MessageFields {
   sources?: WebSource[];
   webSearch?: boolean;
 }
-
 const tokenUsageSchema = new Schema<TokenUsage>(
   {
     inputTokens: { type: Number, required: true },

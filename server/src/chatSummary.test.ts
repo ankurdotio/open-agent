@@ -35,6 +35,9 @@ function setup(options: { existingMessages: number; summary?: string; summaryRep
   }));
   const chat: Record<string, unknown> = { _id: CHAT_ID, title: 'Existing chat', summary: options.summary };
   const chats = {
+    acquireGenerationLock: vi.fn().mockResolvedValue(true),
+    renewGenerationLock: vi.fn().mockResolvedValue(true),
+    releaseGenerationLock: vi.fn().mockResolvedValue(true),
     create: vi.fn(),
     findByIdForUser: vi.fn(async () => chat),
     touch: vi.fn(async () => undefined),
@@ -169,6 +172,9 @@ describe('chat replies with summaries', () => {
     }));
     const chat: Record<string, unknown> = { _id: CHAT_ID, title: 'Existing chat' };
     const chats = {
+      acquireGenerationLock: vi.fn().mockResolvedValue(true),
+      renewGenerationLock: vi.fn().mockResolvedValue(true),
+      releaseGenerationLock: vi.fn().mockResolvedValue(true),
       create: vi.fn(),
       findByIdForUser: vi.fn(async () => chat),
       touch: vi.fn(async () => undefined),
@@ -232,6 +238,9 @@ describe('chat replies with summaries', () => {
     const { mainModel, messages } = setup({ existingMessages: 4 });
     const summaryAgent = buildSummaryAgent(new ScriptedModel([]));
     const chats = {
+      acquireGenerationLock: vi.fn().mockResolvedValue(true),
+      renewGenerationLock: vi.fn().mockResolvedValue(true),
+      releaseGenerationLock: vi.fn().mockResolvedValue(true),
       create: vi.fn(),
       findByIdForUser: vi.fn(async () => ({ _id: CHAT_ID, title: 'Existing chat' })),
       touch: vi.fn(async () => undefined),
@@ -283,6 +292,9 @@ describe('chat replies with summaries', () => {
       summaryThroughCreatedAt: stored[3].createdAt,
     };
     const chats = {
+      acquireGenerationLock: vi.fn().mockResolvedValue(true),
+      renewGenerationLock: vi.fn().mockResolvedValue(true),
+      releaseGenerationLock: vi.fn().mockResolvedValue(true),
       findByIdForUser: vi.fn(async () => chat),
       touch: vi.fn(async () => undefined),
     };

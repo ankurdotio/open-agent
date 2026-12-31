@@ -243,6 +243,32 @@ export class MessageDAO {
     return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: 1, _id: 1 }).exec();
   }
 
+  /** Retrieves the latest user message in a chat. */
+  async findLatestUserMessage(chatId: string) {
+    return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: -1, _id: -1 }).exec();
+  }
+
+  /** Updates a user's message content. */
+  async updateUserMessage(messageId: string, chatId: string, userId: string, content: string) {
+    return MessageModel.findOneAndUpdate(
+      { _id: messageId, chatId, userId, role: 'user' },
+      { $set: { content } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Deletes assistant replies strictly after the specified user message. */
+  async deleteAssistantRepliesAfter(chatId: string, messageCreatedAt: Date, messageId: string) {
+    return MessageModel.deleteMany({
+      chatId,
+      role: 'assistant',
+      $or: [
+        { createdAt: { $gt: messageCreatedAt } },
+        { createdAt: messageCreatedAt, _id: { $gt: messageId } },
+      ],
+    }).exec();
+  }
+
   /** Lists a bounded batch of a chat's messages for its owner, oldest first. */
   async listBatchByChatForUser(
     chatId: string,
@@ -262,7 +288,8 @@ export class MessageDAO {
       : { chatId, userId };
     return MessageModel.find(filter).sort({ createdAt: 1, _id: 1 }).limit(limit).exec();
   }
-}
+  }
+
 
 /** Shared message persistence adapter. */
 export const messageDAO = new MessageDAO();

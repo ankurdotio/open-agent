@@ -12,15 +12,22 @@ function validDisabledTools(value: unknown): boolean {
     && value.every((name: unknown) => typeof name === 'string' && toolNames.has(name));
 }
 
-const disabledToolsValidator = () => body('disabledTools').isArray().bail()
-  .custom(validDisabledTools).withMessage('Disabled tools must contain unique registered tool names');
+const disabledToolsValidator = () => body('disabledTools')
+  .isArray()
+  .bail()
+  .custom(validDisabledTools)
+  .withMessage('Disabled tools must contain unique registered tool names');
 
 /** Largest JSON-encoded attachment text accepted. */
 export const MAX_ATTACHMENT_JSON_BYTES = 64 * 1024;
 
 function isStrictAttachment(value: unknown): value is { name: string; text: string } {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
   const attachment = value as Record<string, unknown>;
+
   return Object.keys(attachment).length === 2
     && Object.hasOwn(attachment, 'name')
     && Object.hasOwn(attachment, 'text')
@@ -47,7 +54,10 @@ function hasNoNulInAttachmentText(value: unknown): boolean {
   return isStrictAttachment(value) && !value.text.includes('\u0000');
 }
 
-const styleValidator = () => body('style').isString().bail().isIn(responseStyleNames)
+const styleValidator = () => body('style')
+  .isString()
+  .bail()
+  .isIn(responseStyleNames)
   .withMessage(`Style must be one of: ${responseStyleNames.join(', ')}`);
 
 /** Validates a conversation route identifier. */
@@ -62,8 +72,15 @@ export const sendMessageValidators = [
     .bail()
     .trim()
     .isLength({ min: 1, max: 4000 })
-    .withMessage('Message must be 1–4000 characters'),
-  body('conversationId').optional().isString().bail().isMongoId().withMessage('Invalid conversation id'),
+    .withMessage('Message must be 1-4000 characters'),
+
+  body('conversationId')
+    .optional()
+    .isString()
+    .bail()
+    .isMongoId()
+    .withMessage('Invalid conversation id'),
+
   body('attachment')
     .optional()
     .isObject()
@@ -72,7 +89,7 @@ export const sendMessageValidators = [
     .withMessage('Attachment must contain exactly a non-empty name and text')
     .bail()
     .custom(validAttachmentNameLength)
-    .withMessage('Attachment name must be 1–255 characters')
+    .withMessage('Attachment name must be 1-255 characters')
     .bail()
     .custom(hasPlainTextFilename)
     .withMessage('Only plain text (.txt) files are supported')
@@ -82,6 +99,7 @@ export const sendMessageValidators = [
     .bail()
     .custom(hasNoNulInAttachmentText)
     .withMessage('Attachment text must not contain a NUL character'),
+
   disabledToolsValidator().optional(),
   styleValidator().optional(),
   body('webSearch')
@@ -99,6 +117,18 @@ export const renameConversationValidators = [
     .trim()
     .isLength({ min: 1, max: 80 })
     .withMessage('Title must be 1–80 characters'),
+];
+
+/** Validates an edit-message request. */
+export const editMessageValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation id'),
+  param('messageId').isMongoId().withMessage('Invalid message id'),
+  body('content')
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ min: 1, max: 4000 })
+    .withMessage('Message must be 1-4000 characters'),
 ];
 
 /** Validates a conversation pin or unpin request. */

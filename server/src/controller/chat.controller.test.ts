@@ -66,9 +66,11 @@ async function makeRequest(content: string, userId: string) {
     body: { content },
     userId,
   } as unknown as Request;
+
   for (const validator of sendMessageValidators) {
     await validator.run(req);
   }
+
   return req;
 }
 
@@ -76,6 +78,7 @@ describe('ChatController sendMessage abort handling', () => {
   it('aborts the signal, saves no assistant message, and starts no title or suggestions when a client disconnects mid-stream and the agent stops quietly', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
     const chatId = new mongoose.Types.ObjectId();
+
     const createMessage = vi.fn().mockImplementation(async (input: { role: 'user' | 'assistant'; content: string }) => ({
       _id: new mongoose.Types.ObjectId(),
       chatId,
@@ -87,6 +90,9 @@ describe('ChatController sendMessage abort handling', () => {
     const chats = {
       create: vi.fn().mockResolvedValue({ _id: chatId, title: DEFAULT_CHAT_TITLE }),
       touch: vi.fn().mockResolvedValue(undefined),
+      acquireGenerationLock: vi.fn().mockResolvedValue(true),
+      renewGenerationLock: vi.fn().mockResolvedValue(true),
+      releaseGenerationLock: vi.fn().mockResolvedValue(true),
     } as unknown as ChatDAO;
 
     const messages = {
@@ -96,24 +102,28 @@ describe('ChatController sendMessage abort handling', () => {
     } as unknown as MessageDAO;
 
     let capturedSignal: AbortSignal | undefined;
+
     const fakeAgent = {
       stream: vi.fn(async (_input: unknown, options?: { signal?: AbortSignal }) => {
         capturedSignal = options?.signal;
+
         return (async function* () {
           yield [new AIMessageChunk('Partial ')];
+
           await new Promise<void>((resolve) => {
             if (options?.signal?.aborted) {
               resolve();
               return;
             }
+
             options?.signal?.addEventListener('abort', () => resolve(), { once: true });
           });
-          // Stop quietly on abort without throwing.
         })();
       }),
     } as unknown as Agent;
 
-    const getTitleAgent = vi.fn(() => ({}) as TitleAgent);
+    const titleAgent = {} as TitleAgent;
+    const getTitleAgent = vi.fn(() => titleAgent);
     const getFollowUpAgent = vi.fn(() => ({}) as FollowUpAgent);
     const controller = new ChatController(
       () => fakeAgent,
@@ -128,19 +138,23 @@ describe('ChatController sendMessage abort handling', () => {
     );
 
     let disconnected = false;
+
     const res = new FakeResponse((chunk) => {
       if (!disconnected && chunk.includes('event: token')) {
         disconnected = true;
         res.disconnect();
       }
     });
+
     const req = await makeRequest('Hello', userId);
 
     await controller.sendMessage(req, res as unknown as Response, vi.fn());
 
     expect(capturedSignal?.aborted).toBe(true);
     expect(createMessage).toHaveBeenCalledTimes(1);
-    expect(createMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', content: 'Hello' }));
+    expect(createMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'user', content: 'Hello' }),
+    );
     expect(res.chunks.join('')).not.toContain('event: done');
     expect(getTitleAgent).not.toHaveBeenCalled();
     expect(getFollowUpAgent).not.toHaveBeenCalled();
@@ -149,6 +163,7 @@ describe('ChatController sendMessage abort handling', () => {
   it('does not complete or save generation when a client disconnects before the close listener is registered', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
     const chatId = new mongoose.Types.ObjectId();
+
     const createMessage = vi.fn().mockImplementation(async (input: { role: 'user' | 'assistant'; content: string }) => ({
       _id: new mongoose.Types.ObjectId(),
       chatId,
@@ -162,6 +177,9 @@ describe('ChatController sendMessage abort handling', () => {
     const chats = {
       create: vi.fn().mockResolvedValue({ _id: chatId, title: DEFAULT_CHAT_TITLE }),
       touch: vi.fn().mockResolvedValue(undefined),
+      acquireGenerationLock: vi.fn().mockResolvedValue(true),
+      renewGenerationLock: vi.fn().mockResolvedValue(true),
+      releaseGenerationLock: vi.fn().mockResolvedValue(true),
     } as unknown as ChatDAO;
 
     const messages = {
@@ -179,6 +197,7 @@ describe('ChatController sendMessage abort handling', () => {
         yield [new AIMessageChunk('Full answer')];
       })();
     });
+
     const fakeAgent = { stream: streamSpy } as unknown as Agent;
     const getTitleAgent = vi.fn(() => ({}) as TitleAgent);
     const getFollowUpAgent = vi.fn(() => ({}) as FollowUpAgent);
@@ -196,11 +215,14 @@ describe('ChatController sendMessage abort handling', () => {
     );
 
     const req = await makeRequest('Hello', userId);
+
     await controller.sendMessage(req, res as unknown as Response, vi.fn());
 
     expect(streamSpy).not.toHaveBeenCalled();
     expect(createMessage).toHaveBeenCalledTimes(1);
-    expect(createMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', content: 'Hello' }));
+    expect(createMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'user', content: 'Hello' }),
+    );
     expect(res.chunks.join('')).not.toContain('event: done');
     expect(getTitleAgent).not.toHaveBeenCalled();
     expect(getFollowUpAgent).not.toHaveBeenCalled();
@@ -215,6 +237,7 @@ describe('ChatController sendMessage abort handling', () => {
       if (input.role === 'assistant') {
         res.disconnect();
       }
+
       return {
         _id: new mongoose.Types.ObjectId(),
         chatId,
@@ -225,13 +248,18 @@ describe('ChatController sendMessage abort handling', () => {
     });
 
     const updateTitleIfCurrent = vi.fn();
+
     const chats = {
       create: vi.fn().mockResolvedValue({ _id: chatId, title: DEFAULT_CHAT_TITLE }),
       touch: vi.fn().mockResolvedValue(undefined),
       updateTitleIfCurrent,
+      acquireGenerationLock: vi.fn().mockResolvedValue(true),
+      renewGenerationLock: vi.fn().mockResolvedValue(true),
+      releaseGenerationLock: vi.fn().mockResolvedValue(true),
     } as unknown as ChatDAO;
 
     const findFirstUserMessage = vi.fn().mockResolvedValue({ content: 'Hello' });
+
     const messages = {
       create: createMessage,
       findRecentForChat: vi.fn().mockResolvedValue([{ _id: new mongoose.Types.ObjectId(), role: 'user', content: 'Hello' }]),
@@ -263,6 +291,7 @@ describe('ChatController sendMessage abort handling', () => {
     );
 
     const req = await makeRequest('Hello', userId);
+
     await controller.sendMessage(req, res as unknown as Response, vi.fn());
 
     expect(createMessage).toHaveBeenCalledTimes(2);
