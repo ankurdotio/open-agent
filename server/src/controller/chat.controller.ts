@@ -6,6 +6,8 @@ import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import type { buildAgent } from '../agent/agent.js';
+import { generateFollowUps } from '../agent/followUpAgent.js';
+import type { FollowUpAgent } from '../agent/followUpAgent.js';
 import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
 import {
   checkpointOf,
@@ -33,8 +35,10 @@ type Agent = ReturnType<typeof buildAgent>;
 type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 type SummaryAgentGetter = () => SummaryAgent;
+type FollowUpAgentGetter = () => FollowUpAgent;
 
 const TITLE_TIMEOUT_MS = 10_000;
+const FOLLOW_UP_TIMEOUT_MS = 8_000;
 
 /**
  * Tracks conversations that currently have an active generation request.
@@ -56,11 +60,12 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?]
+    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?]
   ) {
     // Controllers created with only the two DAOs do not schedule model work.
     if (typeof deps[0] === 'function') {
       this.getSummaryAgent = deps[0];
+      if (deps[4]) this.getFollowUpAgent = deps[4];
       this.chats = (deps[1] as ChatDAO | undefined) ?? chatDAO;
       this.messages = deps[2] ?? messageDAO;
       this.maxConcurrentSummaries = deps[3] ?? MAX_CONCURRENT_SUMMARIES;
@@ -75,6 +80,9 @@ export class ChatController {
   private activeSummaries = 0;
   private readonly usage: DailyUsageDAO = dailyUsageDAO;
   private readonly dailyLimit = config.dailyMessageLimit;
+  private readonly getFollowUpAgent: FollowUpAgentGetter = () => {
+    throw new Error('FollowUp agent is not configured');
+  };
 
   /** Lists the signed-in user's recent conversations. */
   list: RequestHandler = async (req, res) => {
@@ -277,9 +285,17 @@ export class ChatController {
     const chatId = chat._id.toString();
     // A new chat has no id until it is created, so it is reserved here.
     if (!existingId) this.reserveGeneration(chatId);
+    let ownsGuard = true;
+    // Release only once, so this request can never remove a newer request's guard.
+    const releaseGuard = () => {
+      if (ownsGuard) activeGenerationChats.delete(chatId);
+      ownsGuard = false;
+    };
 
     const abortController = new AbortController();
     let titleTask: Promise<string | undefined> | undefined;
+    // Suggest follow-up questions after the answer is sent; they never delay or break the reply.
+    let suggestionsTask: Promise<void> | undefined;
 
     try {
       const userMessage = await this.messages.create({ chatId, userId, role: 'user', content });
@@ -362,15 +378,25 @@ export class ChatController {
               titleTask = this.nameConversation(chatId, event.text, abortController.signal);
             }
 
-            if (isOpen(res)) {
+            // The answer is saved, so the user may send again while the title and suggestions load.
+            releaseGuard();
+
+            // A stopped or disconnected request gets no further events or model calls.
+            if (!abortController.signal.aborted && isOpen(res)) {
+              const messageId = assistantMessage._id.toString();
               writeSseEvent(res, {
                 type: 'done',
-                messageId: assistantMessage._id.toString(),
+                messageId,
                 text: event.text,
                 toolsUsed: event.toolsUsed,
                 toolSteps: event.toolSteps,
                 ...(event.usage ? { usage: event.usage } : {}),
                 sources: event.sources,
+              });
+              suggestionsTask = this.suggestFollowUps(content, event.text, abortController.signal).then((suggestions) => {
+                if (suggestions && isOpen(res)) {
+                  writeSseEvent(res, { type: 'suggestions', conversationId: chatId, messageId, suggestions });
+                }
               });
             }
             this.startSummaryUpdate(chatId, userId);
@@ -392,6 +418,7 @@ export class ChatController {
         if (title && !abortController.signal.aborted && isOpen(res)) {
           writeSseEvent(res, { type: 'title', conversationId: chatId, title });
         }
+        await suggestionsTask;
 
         stopPing();
         res.off('close', onClose);
@@ -400,7 +427,7 @@ export class ChatController {
       }
     } finally {
       // Always release the guard, even if saving or generation fails.
-      activeGenerationChats.delete(chatId);
+      releaseGuard();
     }
   };
 
@@ -594,6 +621,17 @@ export class ChatController {
     const chat = await this.chats.findByIdForUser(conversationId, userId);
     if (!chat) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
     return chat;
+  }
+
+  /** Returns follow-up questions for a finished answer, or undefined on failure or timeout; never rejects. */
+  private async suggestFollowUps(question: string, answer: string, signal: AbortSignal): Promise<string[] | undefined> {
+    try {
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(FOLLOW_UP_TIMEOUT_MS)]);
+      return await generateFollowUps(this.getFollowUpAgent(), question, answer, timeout);
+    } catch (error) {
+      if (!signal.aborted) console.warn('Follow-up suggestions failed; sending none.', error);
+      return undefined;
+    }
   }
 
   /** Saves a title from the title agent, or from the first message if the agent fails; never rejects. */

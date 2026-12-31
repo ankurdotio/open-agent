@@ -13,6 +13,7 @@ export type StreamEvent =
       sources?: Source[];
     }
   | { type: 'title'; conversationId: string; title: string }
+  | { type: 'suggestions'; conversationId: string; messageId: string; suggestions: string[] }
   | { type: 'error'; message: string };
 
 // The server names each event (`event: token`) and sends the rest of the fields as JSON data.
