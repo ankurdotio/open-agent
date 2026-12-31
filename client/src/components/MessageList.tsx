@@ -9,6 +9,7 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import { Skeleton } from './Skeleton.tsx';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
+import { AnswerCodeBlock } from './MermaidDiagram.tsx';
 import { TranslateMenu } from './TranslateMenu.tsx';
 
 
@@ -317,7 +318,7 @@ const AssistantMessage = memo(function AssistantMessage({
       <ReactMarkdown
     rehypePlugins={[rehypeHighlight]}
     components={{
-      pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+      pre: pending ? ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock> : AnswerCodeBlock,
       img: () => null,
       a: ({ href, children }) =>
         message.sources?.some((source) => typeof source.snippet === 'string') && !message.sources.some((source) => source.url === href) ? (
