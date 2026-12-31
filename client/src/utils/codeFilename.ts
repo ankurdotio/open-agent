@@ -30,10 +30,11 @@ const extensions: Record<string,string> = {
 export function codeFilename(language?: string): string {
     const normalizedLanguage = language?.toLocaleLowerCase().trim() ?? '';
     const extension = Object.prototype.hasOwnProperty.call(
-      extensions,
+       extensions,
       normalizedLanguage,
 )
   ? extensions[normalizedLanguage]
   : 'txt';
-  return `code.${extension}`;
+    return `code.${extension}`;
+
 }
