@@ -1,4 +1,4 @@
-import { body, param, query } from 'express-validator';
+import { body, matchedData, param, query } from 'express-validator';
 import { responseStyleNames } from '../agent/responseStyles.js';
 import { translationLanguages } from '../agent/translateAgent.js';
 import { tools } from '../agent/toolRegistry.js';
@@ -6,14 +6,20 @@ import { tools } from '../agent/toolRegistry.js';
 const toolNames = new Set(tools.map((tool) => tool.name));
 
 function validDisabledTools(value: unknown): boolean {
-  return Array.isArray(value)
-    && value.length <= toolNames.size
-    && new Set(value).size === value.length
-    && value.every((name: unknown) => typeof name === 'string' && toolNames.has(name));
+  return (
+    Array.isArray(value) &&
+    value.length <= toolNames.size &&
+    new Set(value).size === value.length &&
+    value.every((name: unknown) => typeof name === 'string' && toolNames.has(name))
+  );
 }
 
-const disabledToolsValidator = () => body('disabledTools').isArray().bail()
-  .custom(validDisabledTools).withMessage('Disabled tools must contain unique registered tool names');
+const disabledToolsValidator = () =>
+  body('disabledTools')
+    .isArray()
+    .bail()
+    .custom(validDisabledTools)
+    .withMessage('Disabled tools must contain unique registered tool names');
 
 /** Largest JSON-encoded attachment text accepted. */
 export const MAX_ATTACHMENT_JSON_BYTES = 64 * 1024;
@@ -21,13 +27,15 @@ export const MAX_ATTACHMENT_JSON_BYTES = 64 * 1024;
 function isStrictAttachment(value: unknown): value is { name: string; text: string } {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const attachment = value as Record<string, unknown>;
-  return Object.keys(attachment).length === 2
-    && Object.hasOwn(attachment, 'name')
-    && Object.hasOwn(attachment, 'text')
-    && typeof attachment.name === 'string'
-    && attachment.name.length > 0
-    && typeof attachment.text === 'string'
-    && attachment.text.length > 0;
+  return (
+    Object.keys(attachment).length === 2 &&
+    Object.hasOwn(attachment, 'name') &&
+    Object.hasOwn(attachment, 'text') &&
+    typeof attachment.name === 'string' &&
+    attachment.name.length > 0 &&
+    typeof attachment.text === 'string' &&
+    attachment.text.length > 0
+  );
 }
 
 function validAttachmentNameLength(value: unknown): boolean {
@@ -39,16 +47,22 @@ function hasPlainTextFilename(value: unknown): boolean {
 }
 
 function fitsAttachmentJsonByteLimit(value: unknown): boolean {
-  return isStrictAttachment(value)
-    && Buffer.byteLength(JSON.stringify(value.text), 'utf8') <= MAX_ATTACHMENT_JSON_BYTES;
+  return (
+    isStrictAttachment(value) &&
+    Buffer.byteLength(JSON.stringify(value.text), 'utf8') <= MAX_ATTACHMENT_JSON_BYTES
+  );
 }
 
 function hasNoNulInAttachmentText(value: unknown): boolean {
   return isStrictAttachment(value) && !value.text.includes('\u0000');
 }
 
-const styleValidator = () => body('style').isString().bail().isIn(responseStyleNames)
-  .withMessage(`Style must be one of: ${responseStyleNames.join(', ')}`);
+const styleValidator = () =>
+  body('style')
+    .isString()
+    .bail()
+    .isIn(responseStyleNames)
+    .withMessage(`Style must be one of: ${responseStyleNames.join(', ')}`);
 
 /** Validates a conversation route identifier. */
 export const conversationIdValidators = [
@@ -130,6 +144,33 @@ export const translateMessageValidators = [
 export const conversationToolsValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
   disabledToolsValidator(),
+];
+
+export const saveMessageValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation ID'),
+  param('messageId').isMongoId().withMessage('Invalid message ID'),
+  body('saved')
+    .custom((value) => typeof value === 'boolean')
+    .withMessage('Saved must be a boolean'),
+];
+
+export const savedMessagesValidators = [
+  query('beforeSavedAt').optional().isISO8601().withMessage('Invalid saved date'),
+
+  query('beforeId').optional().isMongoId().withMessage('Invalid message ID'),
+
+  query().custom((_, { req }) => {
+    const { beforeSavedAt, beforeId } = matchedData<{
+      beforeSavedAt?: string;
+      beforeId?: string;
+    }>(req, { locations: ['query'] });
+
+    if (Boolean(beforeSavedAt) !== Boolean(beforeId)) {
+      throw new Error('Both pagination cursor fields are required');
+    }
+
+    return true;
+  }),
 ];
 
 /** Validates a search query across conversations. */

@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type RefObject } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { Chat } from '../api/chats.ts';
 import { groupChatsByDate } from '../utils/groupChatsByDate.ts';
 import { Icon } from './Icon.tsx';
@@ -67,6 +67,7 @@ export function ChatSidebar({
   onClose,
   onCollapse,
 }: Props) {
+  const location = useLocation();
   const [query, setQuery] = useState('');
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
@@ -78,16 +79,12 @@ export function ChatSidebar({
   const search = query.trim().toLowerCase();
 
   const visibleChats = search
-    ? chats.filter((chat) =>
-        (chat.title || 'New chat').toLowerCase().includes(search),
-      )
+    ? chats.filter((chat) => (chat.title || 'New chat').toLowerCase().includes(search))
     : chats;
 
   const pinnedChats = visibleChats
     .filter((chat) => Boolean(chat.pinnedAt))
-    .sort(
-      (a, b) => Date.parse(b.pinnedAt!) - Date.parse(a.pinnedAt!),
-    );
+    .sort((a, b) => Date.parse(b.pinnedAt!) - Date.parse(a.pinnedAt!));
 
   const unpinnedChats = visibleChats.filter((chat) => !chat.pinnedAt);
   const chatGroups = groupChatsByDate(unpinnedChats, new Date());
@@ -117,11 +114,7 @@ export function ChatSidebar({
       await onRenameChat(editingChatId, title);
       setEditingChatId(null);
     } catch (reason) {
-      setRenameError(
-        reason instanceof Error
-          ? reason.message
-          : 'Unable to rename chat. Please try again.',
-      );
+      setRenameError(reason instanceof Error ? reason.message : 'Unable to rename chat. Please try again.');
     } finally {
       setSavingRename(false);
     }
@@ -136,11 +129,7 @@ export function ChatSidebar({
     try {
       await onPinChat(chat.id, !chat.pinnedAt);
     } catch (reason) {
-      setPinError(
-        reason instanceof Error
-          ? reason.message
-          : 'Unable to update chat pin. Please try again.',
-      );
+      setPinError(reason instanceof Error ? reason.message : 'Unable to update chat pin. Please try again.');
     } finally {
       setPinningChatId(null);
     }
@@ -153,15 +142,8 @@ export function ChatSidebar({
 
     if (editingChatId === chat.id) {
       return (
-        <form
-          key={chat.id}
-          onSubmit={saveRename}
-          className="rounded-card bg-surface p-2"
-        >
-          <label
-            className="sr-only"
-            htmlFor={`chat-title-${chat.id}`}
-          >
+        <form key={chat.id} onSubmit={saveRename} className="rounded-card bg-surface p-2">
+          <label className="sr-only" htmlFor={`chat-title-${chat.id}`}>
             Chat title
           </label>
 
@@ -175,20 +157,12 @@ export function ChatSidebar({
               setRenameError('');
             }}
             aria-invalid={renameError ? true : undefined}
-            aria-describedby={
-              renameError
-                ? `chat-title-error-${chat.id}`
-                : undefined
-            }
+            aria-describedby={renameError ? `chat-title-error-${chat.id}` : undefined}
             className="h-10 w-full rounded-card bg-field px-3 text-sm"
           />
 
           {renameError && (
-            <p
-              id={`chat-title-error-${chat.id}`}
-              role="alert"
-              className="mt-1 px-2 text-xs text-danger"
-            >
+            <p id={`chat-title-error-${chat.id}`} role="alert" className="mt-1 px-2 text-xs text-danger">
               {renameError}
             </p>
           )}
@@ -216,18 +190,13 @@ export function ChatSidebar({
     }
 
     return (
-      <div
-        key={chat.id}
-        className="group flex items-center rounded-full hover:bg-hover"
-      >
+      <div key={chat.id} className="group flex items-center rounded-full hover:bg-hover">
         <Link
           to={`/chats/${chat.id}`}
           onClick={onClose}
           aria-current={active ? 'page' : undefined}
           className={`min-w-0 flex-1 truncate rounded-full px-4 py-2.5 text-sm transition-colors ${
-            active
-              ? 'bg-surface font-medium text-text'
-              : 'text-muted hover:text-text'
+            active ? 'bg-surface font-medium text-text' : 'text-muted hover:text-text'
           }`}
         >
           {chatTitle}
@@ -285,7 +254,19 @@ export function ChatSidebar({
           <Icon name="plus" />
           New chat
         </button>
-
+        <Link
+          to="/saved-messages"
+          onClick={onClose}
+          aria-current={location.pathname === '/saved-messages' ? 'page' : undefined}
+          className={`mt-3 flex h-11 items-center gap-3 rounded-full px-4 text-sm transition-colors ${
+            location.pathname === '/saved-messages'
+              ? 'bg-surface font-medium text-text'
+              : 'text-muted hover:bg-hover hover:text-text'
+          }`}
+        >
+          <Icon name="bookmark" className="size-4" />
+          Saved messages
+        </Link>
         <button
           type="button"
           aria-haspopup="dialog"
@@ -295,11 +276,13 @@ export function ChatSidebar({
         >
           <Icon name="search" className="size-4" />
           Quick switcher
-          <kbd aria-hidden="true" className="ml-auto rounded-md bg-surface px-2 py-1 font-sans text-xs text-muted">
+          <kbd
+            aria-hidden="true"
+            className="ml-auto rounded-md bg-surface px-2 py-1 font-sans text-xs text-muted"
+          >
             {/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}
           </kbd>
         </button>
-
         <label className="relative mt-4 block">
           <span className="sr-only">Search chats</span>
           <Icon
@@ -315,10 +298,7 @@ export function ChatSidebar({
           />
         </label>
 
-        <nav
-          aria-label="Chats"
-          className="-mx-1 flex-1 overflow-y-auto px-1 pb-1"
-        >
+        <nav aria-label="Chats" className="-mx-1 flex-1 overflow-y-auto px-1 pb-1">
           {pinError && (
             <p role="alert" className="mt-3 px-4 text-xs text-danger">
               {pinError}
@@ -327,25 +307,17 @@ export function ChatSidebar({
 
           {pinnedChats.length > 0 && (
             <section>
-              <h2 className="mb-2 mt-8 px-4 text-xs font-medium text-muted">
-                Pinned
-              </h2>
+              <h2 className="mb-2 mt-8 px-4 text-xs font-medium text-muted">Pinned</h2>
 
-              <div className="space-y-1">
-                {pinnedChats.map(renderChat)}
-              </div>
+              <div className="space-y-1">{pinnedChats.map(renderChat)}</div>
             </section>
           )}
 
           {chatGroups.map((group) => (
             <section key={group.heading}>
-              <h2 className="mb-2 mt-8 px-4 text-xs font-medium text-muted">
-                {group.heading}
-              </h2>
+              <h2 className="mb-2 mt-8 px-4 text-xs font-medium text-muted">{group.heading}</h2>
 
-              <div className="space-y-1">
-                {group.chats.map(renderChat)}
-              </div>
+              <div className="space-y-1">{group.chats.map(renderChat)}</div>
             </section>
           ))}
 
@@ -364,9 +336,7 @@ export function ChatSidebar({
           )}
 
           {status === 'loaded' && visibleChats.length === 0 && (
-            <p className="px-4 py-2 text-sm text-muted">
-              {search ? 'No matching chats' : 'No chats yet'}
-            </p>
+            <p className="px-4 py-2 text-sm text-muted">{search ? 'No matching chats' : 'No chats yet'}</p>
           )}
         </nav>
 
@@ -378,9 +348,7 @@ export function ChatSidebar({
             {initials(userName)}
           </span>
 
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {userName}
-          </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{userName}</span>
 
           <IconButton label="Sign out" onClick={onSignOut}>
             <Icon name="log-out" />

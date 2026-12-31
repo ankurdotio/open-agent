@@ -1,7 +1,7 @@
 import useOnlineStatus from '../hooks/useOnlineStatus.ts';
 import OfflineBanner from '../components/OfflineBanner.tsx';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client.ts';
 import { FindBar } from '../components/FindBar.tsx';
 import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
@@ -16,6 +16,7 @@ import {
   streamRegenerate,
   updateChatStyle,
   updateChatTools,
+  updateMessageSavedStatus,
   type ActiveTool,
   type Chat,
   type ChatAttachment,
@@ -38,7 +39,7 @@ import { ResponseStylePicker } from '../components/ResponseStylePicker.tsx';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition.ts';
 import { ReplyAnnouncer } from '../components/ReplyAnnouncer.tsx';
 import { useTextSize } from '../hooks/useTextSize.ts';
-import { ShortcutsDialog } from "../components/ShortcutsDialog.tsx";
+import { ShortcutsDialog } from '../components/ShortcutsDialog.tsx';
 import { useShortcuts } from '../hooks/useShortcuts.ts';
 import useBackgroundDoneTitle from '../hooks/useBackgroundDoneTitle.ts';
 
@@ -163,8 +164,7 @@ function scrollRangeIntoView(container: HTMLElement, range: Range) {
 
   if (hasRect) {
     const containerRect = container.getBoundingClientRect();
-    const targetTop =
-      rect.top - containerRect.top + container.scrollTop - container.clientHeight / 2;
+    const targetTop = rect.top - containerRect.top + container.scrollTop - container.clientHeight / 2;
     container.scrollTo({
       top: Math.max(0, targetTop),
       behavior: 'smooth',
@@ -184,11 +184,10 @@ interface ChatPageProps {
   onChatActivityChange?: (active: boolean) => void;
 }
 
-export function ChatPage({
-  onChatActivityChange,
-}: ChatPageProps) {
+export function ChatPage({ onChatActivityChange }: ChatPageProps) {
   const online = useOnlineStatus();
   const { chatId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [chats, setChats] = useState<Chat[]>([]);
@@ -211,6 +210,7 @@ export function ChatPage({
   const drawerRef = useRef<HTMLElement>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const [toast, setToast] = useState('');
   const [activeTools, setActiveTools] = useState<ActiveTool[]>([]);
   const [dialog, setDialog] = useState<ChatDialog | null>(null);
   const [newChatDisabledTools, setNewChatDisabledTools] = useState<string[]>([]);
@@ -245,6 +245,7 @@ export function ChatPage({
   const activeTitle = currentChat?.title;
   const title = activeTitle || 'New chat';
   const messagesLoading = chatId !== undefined && settledChatId !== chatId;
+  const targetMessageId = searchParams.get('message');
   const disabledTools = chatId ? (currentChat?.disabledTools ?? []) : newChatDisabledTools;
   const savedStyle = chatId ? (currentChat?.style ?? 'default') : newChatStyle;
   const pendingStyle = chatId ? pendingStyles[chatId] : undefined;
@@ -396,7 +397,7 @@ export function ChatPage({
       scrollRangeIntoView(container, activeRange);
     }
   }, [activeMatchIndex, chatId, findOpen, findQuery, messages, messagesLoading]);
-// On Activity Change
+  // On Activity Change
   useEffect(() => {
     onChatActivityChange?.(busy);
   }, [busy, onChatActivityChange]);
@@ -428,6 +429,12 @@ export function ChatPage({
   }, [chatId]);
 
   useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(''), 2500);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
+
+  useEffect(() => {
     listChats()
       .then((loadedChats) => {
         setChats(loadedChats);
@@ -443,7 +450,9 @@ export function ChatPage({
   useEffect(() => {
     if (!chatId || chatsStatus === 'loading' || !chatIsMissing) return;
     getChat(chatId)
-      .then((chat) => setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])))
+      .then((chat) =>
+        setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])),
+      )
       .catch(() => {}); // Loading this chat's messages already reports the error.
   }, [chatId, chatIsMissing, chatsStatus]);
 
@@ -517,6 +526,16 @@ export function ChatPage({
       bottom.current?.scrollIntoView?.({ behavior: 'auto' });
     }
   }, [messages, chatId, followUps]);
+  useEffect(() => {
+    if (!chatId || !targetMessageId || messagesLoading) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = Array.from(
+        scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [],
+      ).find((element) => element.dataset.messageId === targetMessageId);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [chatId, messagesLoading, messages, targetMessageId]);
   // Show the open chat's title in the browser tab. The cleanup restores the default
   // when the title changes and when this page unmounts, for example after sign-out.
   useEffect(() => {
@@ -611,7 +630,9 @@ export function ChatPage({
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
     // A rename never changes the style, so keep the one shown here: it may be newer than this response.
-    setChats((current) => current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)));
+    setChats((current) =>
+      current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)),
+    );
   }
 
   async function handleBranch(messageId: string) {
@@ -622,24 +643,16 @@ export function ChatPage({
     try {
       const newChat = await branchChat(chatId, messageId);
 
-      setChats((current) => [
-        newChat,
-        ...current.filter((chat) => chat.id !== newChat.id),
-      ]);
+      setChats((current) => [newChat, ...current.filter((chat) => chat.id !== newChat.id)]);
 
       setSidebarOpen(false);
       navigate(`/chats/${newChat.id}`);
     } catch (reason) {
-      setError(
-        reason instanceof ApiError
-          ? reason.message
-          : 'Unable to branch this conversation.',
-      );
+      setError(reason instanceof ApiError ? reason.message : 'Unable to branch this conversation.');
     }
   }
   async function handlePinChat(id: string, pinned: boolean) {
     const updatedChat = await pinChat(id, pinned);
-
     setChats((current) =>
       current.map((chat) => (chat.id === id ? { ...chat, pinnedAt: updatedChat.pinnedAt } : chat)),
     );
@@ -649,19 +662,56 @@ export function ChatPage({
     streamControllerRef.current?.abort();
   }
 
-  function finishAbortedResponse(submittedChatId?: string, responseChatId?: string, receivedConversation = false) {
+  function finishAbortedResponse(
+    submittedChatId?: string,
+    responseChatId?: string,
+    receivedConversation = false,
+  ) {
     setAnnouncement('');
     setActiveTools([]);
-    const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
-      || (responseChatId !== undefined && startedChatId.current === responseChatId);
+    const responseIsVisible =
+      currentChatId.current === (responseChatId ?? submittedChatId) ||
+      (responseChatId !== undefined && startedChatId.current === responseChatId);
     if (responseIsVisible) {
-      setMessages((current) => current.flatMap((message) => {
-        if (message.id !== 'assistant-pending') return [message];
-        return message.content ? [{ ...message, id: crypto.randomUUID(), stopped: true }] : [];
-      }));
+      setMessages((current) =>
+        current.flatMap((message) => {
+          if (message.id !== 'assistant-pending') return [message];
+          return message.content ? [{ ...message, id: crypto.randomUUID(), stopped: true }] : [];
+        }),
+      );
     }
     if (!receivedConversation) {
-      listChats().then(setChats).catch(() => {});
+      listChats()
+        .then(setChats)
+        .catch(() => {});
+    }
+  }
+
+  async function handleToggleSaved(messageId: string, saved: boolean) {
+    if (!chatId) return;
+    const previousSavedAt = messages.find((message) => message.id === messageId)?.savedAt;
+
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === messageId
+          ? { ...message, savedAt: saved ? new Date().toISOString() : undefined }
+          : message,
+      ),
+    );
+
+    try {
+      const updatedMessage = await updateMessageSavedStatus(chatId, messageId, saved);
+      setMessages((current) =>
+        current.map((message) => (message.id === messageId ? updatedMessage : message)),
+      );
+      setToast(saved ? 'Message saved' : 'Message removed from saved');
+    } catch (reason) {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === messageId ? { ...message, savedAt: previousSavedAt } : message,
+        ),
+      );
+      setError(reason instanceof ApiError ? reason.message : 'Unable to update saved message.');
     }
   }
 
@@ -732,6 +782,7 @@ export function ChatPage({
           submittedStyle,
           controller,
           isLatest(),
+          sentMessageId,
         );
         if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
         // The answer is saved, so free the composer while the title and suggestions arrive.
@@ -753,7 +804,8 @@ export function ChatPage({
       if (applyDailyLimit(reason)) {
         // Nothing was saved, so put the text and file back and remove the unsent message.
         setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || content }));
-        if (currentChatId.current === submittedChatId) setAttachment((current) => current ?? submittedAttachment);
+        if (currentChatId.current === submittedChatId)
+          setAttachment((current) => current ?? submittedAttachment);
         setMessages((current) =>
           current.filter((message) => message.id !== sentMessageId && message.id !== 'assistant-pending'),
         );
@@ -952,21 +1004,30 @@ export function ChatPage({
     initialStyle: ResponseStyle = 'default',
     controller?: AbortController,
     isLatestStream = true,
+    temporaryUserMessageId?: string,
   ) {
     const responseIsVisible =
       currentChatId.current === (responseChatId ?? submittedChatId) ||
       (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
+      const persistedUserMessageId = event.userMessageId;
+      if (persistedUserMessageId && temporaryUserMessageId) {
+        setMessages((current) =>
+          current.map((message) =>
+            message.id === temporaryUserMessageId ? { ...message, id: persistedUserMessageId } : message,
+          ),
+        );
+      }
       if (event.conversationId === submittedChatId) {
         const sentChatId = event.conversationId;
         setChats((current) => {
           const sentChat = current.find((chat) => chat.id === sentChatId);
           return sentChat
             ? [
-              { ...sentChat, updatedAt: new Date().toISOString() },
-              ...current.filter((chat) => chat.id !== sentChatId),
-            ]
+                { ...sentChat, updatedAt: new Date().toISOString() },
+                ...current.filter((chat) => chat.id !== sentChatId),
+              ]
             : current;
         });
         refreshChat(sentChatId);
@@ -1027,6 +1088,13 @@ export function ChatPage({
       if (!responseIsVisible) return;
       setAnnouncement('Reply ready');
       setMessages((current) => {
+        const persistedUserMessageId = event.userMessageId;
+        const reconciled =
+          persistedUserMessageId && temporaryUserMessageId
+            ? current.map((message) =>
+                message.id === temporaryUserMessageId ? { ...message, id: persistedUserMessageId } : message,
+              )
+            : current;
         const reply: Message = {
           id: event.messageId,
           role: 'assistant',
@@ -1037,14 +1105,14 @@ export function ChatPage({
           ...(event.usage ? { usage: event.usage } : {}),
         };
 
-        if (current.some((message) => message.id === event.messageId)) {
-          return current
+        if (reconciled.some((message) => message.id === event.messageId)) {
+          return reconciled
             .filter((message) => message.id !== 'assistant-pending')
             .map((message) => (message.id === event.messageId ? reply : message));
         }
 
-        if (current.some((message) => message.id === 'assistant-pending')) {
-          return current.map((message) => (message.id === 'assistant-pending' ? reply : message));
+        if (reconciled.some((message) => message.id === 'assistant-pending')) {
+          return reconciled.map((message) => (message.id === 'assistant-pending' ? reply : message));
         }
 
         return [...current, reply];
@@ -1056,7 +1124,11 @@ export function ChatPage({
     } else if (event.type === 'suggestions') {
       // Late suggestions are dropped once the user switches chats or sends another message.
       if (!responseIsVisible || !isLatestStream || event.conversationId !== responseChatId) return;
-      setFollowUps({ conversationId: event.conversationId, messageId: event.messageId, suggestions: event.suggestions });
+      setFollowUps({
+        conversationId: event.conversationId,
+        messageId: event.messageId,
+        suggestions: event.suggestions,
+      });
     } else if (event.type === 'error') {
       if (controller && streamControllerRef.current === controller) setStreaming(false);
       if (!responseIsVisible) return;
@@ -1083,9 +1155,9 @@ export function ChatPage({
     if (!sidebarOpen) {
       if (!drawerWasOpen.current) return;
       drawerWasOpen.current = false;
-      menuButtonRef.current?.focus()
-      return 
-    } 
+      menuButtonRef.current?.focus();
+      return;
+    }
 
     drawerWasOpen.current = true;
     const timer = window.setTimeout(() => {
@@ -1145,6 +1217,15 @@ export function ChatPage({
 
   return (
     <div className="chat-print-root flex h-dvh min-h-120 bg-background print:block print:h-auto print:min-h-0 print:overflow-visible print:bg-white">
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 top-5 z-50 -translate-x-1/2 rounded-full bg-accent px-5 py-3 text-sm font-medium text-accent-text shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
       <ChatSidebar
         drawerRef={drawerRef}
         chats={chats}
@@ -1212,21 +1293,21 @@ export function ChatPage({
             data-text-size={textSize}
             className="chat-message-scroll h-full overflow-y-auto px-5 pb-10 pt-4 sm:px-10 print:h-auto print:max-h-none print:flex-none print:overflow-visible print:px-0 print:pb-0 print:pt-0"
             onWheel={() => {
-            manualNavigationRef.current = false;
-          }}
-          onTouchStart={() => {
-            manualNavigationRef.current = false;
-          }}
-          onPointerDown={() => {
-            manualNavigationRef.current = false;
-          }}
-          onKeyDown={(event) => {
-            if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
               manualNavigationRef.current = false;
-            }
-          }}
-          onScroll={(event) => {
-            if (manualNavigationRef.current) return;
+            }}
+            onTouchStart={() => {
+              manualNavigationRef.current = false;
+            }}
+            onPointerDown={() => {
+              manualNavigationRef.current = false;
+            }}
+            onKeyDown={(event) => {
+              if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+                manualNavigationRef.current = false;
+              }
+            }}
+            onScroll={(event) => {
+              if (manualNavigationRef.current) return;
               const container = event.currentTarget;
               const { scrollHeight, scrollTop, clientHeight } = container;
               const distance = scrollHeight - scrollTop - clientHeight;
@@ -1248,11 +1329,11 @@ export function ChatPage({
               </p>
             )}
             <h1 className="hidden print:block text-xl font-semibold mb-6 break-words">{title}</h1>
-          <MessageList
-                userName={user?.name}
+            <MessageList
+              userName={user?.name}
               followUps={online && remaining !== 0 && followUps?.conversationId === chatId ? followUps : null}
               onFollowUp={sendFollowUp}
-                conversationId={chatId}
+              conversationId={chatId}
               messages={messages}
               loading={messagesLoading}
               busy={busy || Boolean(pendingStyle)}
@@ -1260,6 +1341,7 @@ export function ChatPage({
               onSuggestion={applySuggestion}
               onRegenerate={regenerate}
               onBranch={handleBranch}
+              onToggleSaved={handleToggleSaved}
             />
             <div ref={bottom} className="print:hidden" />
           </section>
@@ -1287,12 +1369,18 @@ export function ChatPage({
               onLoad={loadChatTools}
               onChange={changeChatTools}
             />
-            <button type="button" aria-label="Web search" aria-pressed={webSearch}
+            <button
+              type="button"
+              aria-label="Web search"
+              aria-pressed={webSearch}
               disabled={busy || voice.status !== 'idle'}
               onClick={() => setWebSearch((current) => !current)}
               className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
-                webSearch ? 'bg-accent-soft font-medium text-accent' : 'bg-field text-muted hover:bg-hover hover:text-text'
-              }`}>
+                webSearch
+                  ? 'bg-accent-soft font-medium text-accent'
+                  : 'bg-field text-muted hover:bg-hover hover:text-text'
+              }`}
+            >
               <Icon name="search" className="size-[18px]" />
               <span>Web search</span>
             </button>

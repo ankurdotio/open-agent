@@ -29,6 +29,14 @@ describe('ChatSidebar search', () => {
     );
   }
 
+  it('links to the saved messages page', () => {
+    renderSidebar();
+    expect(screen.getByRole('link', { name: 'Saved messages' })).toHaveAttribute(
+      'href',
+      '/saved-messages',
+    );
+  });
+
   it('filters chat titles case-insensitively', async () => {
     const user = userEvent.setup();
     renderSidebar();
@@ -129,7 +137,7 @@ describe('ChatSidebar date groups', () => {
             onSignOut={vi.fn()}
             onClose={vi.fn()}
             onCollapse={vi.fn()}
-            
+
           />
         </MemoryRouter>,
       );
@@ -186,7 +194,7 @@ describe('ChatSidebar pinning', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
-          
+
         />
       </MemoryRouter>,
     );
@@ -223,7 +231,7 @@ describe('ChatSidebar pinning', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
-          
+
         />
       </MemoryRouter>,
     );
@@ -256,7 +264,7 @@ describe('ChatSidebar pinning', () => {
           onSignOut={vi.fn()}
           onClose={vi.fn()}
           onCollapse={vi.fn()}
-         
+
         />
       </MemoryRouter>,
     );
@@ -276,7 +284,7 @@ describe('ChatSidebar pinning', () => {
           chats={[{ id: 'chat-1', title: 'Trip to Kyoto' }]}
           open={false}
           collapsed={false}
-         
+
           onNewChat={vi.fn()}
           onOpenSwitcher={vi.fn()}
           onRenameChat={vi.fn().mockResolvedValue(undefined)}

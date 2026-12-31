@@ -262,6 +262,41 @@ export class MessageDAO {
       : { chatId, userId };
     return MessageModel.find(filter).sort({ createdAt: 1, _id: 1 }).limit(limit).exec();
   }
+
+  async updateSavedStatus(input: { messageId: string; chatId: string; userId: string; saved: boolean }) {
+    return MessageModel.findOneAndUpdate(
+      {
+        _id: input.messageId,
+        chatId: input.chatId,
+        userId: input.userId,
+      },
+      input.saved ? { $set: { savedAt: new Date() } } : { $unset: { savedAt: 1 } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
+  async listSavedForUser(userId: string, limit: number, before?: { savedAt: Date; id: string }) {
+    const filter = {
+      userId,
+      savedAt: { $type: 'date' },
+      ...(before
+        ? {
+            $or: [
+              { savedAt: { $lt: before.savedAt } },
+              {
+                savedAt: before.savedAt,
+                _id: { $lt: before.id },
+              },
+            ],
+          }
+        : {}),
+    };
+    return MessageModel.find(filter)
+      .populate({ path: 'chatId', select: 'title' })
+      .sort({ savedAt: -1, _id: -1 })
+      .limit(limit)
+      .exec();
+  }
 }
 
 /** Shared message persistence adapter. */

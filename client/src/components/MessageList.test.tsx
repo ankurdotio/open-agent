@@ -22,6 +22,7 @@ function renderMessages(
   busy = false,
   onRegenerate = vi.fn(),
   userName?: string,
+  onToggleSaved = vi.fn(),
 ) {
   return render(
     <MessageList
@@ -30,6 +31,7 @@ function renderMessages(
       activeTools={[]}
       userName={userName}
       onSuggestion={vi.fn()}
+      onToggleSaved={onToggleSaved}
       onBranch={onBranch}
       onRegenerate={onRegenerate}
     />,
@@ -70,9 +72,7 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(
-        screen.getByRole('heading', { name: `${greeting}, Student` }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: `${greeting}, Student` })).toBeInTheDocument();
     });
 
     it('shows the username after the greeting', () => {
@@ -80,9 +80,7 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(
-        screen.getByRole('heading', { name: 'Good Morning, Student' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Good Morning, Student' })).toBeInTheDocument();
     });
 
     it('shows the fallback heading when there is no username', () => {
@@ -90,45 +88,35 @@ describe('MessageList', () => {
 
       renderMessages([]);
 
-      expect(
-        screen.getByRole('heading', { name: 'What would you like to explore?' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'What would you like to explore?' })).toBeInTheDocument();
     });
 
     it('changes from Good Morning to Good Afternoon after noon', () => {
       vi.setSystemTime(new Date(2026, 0, 1, 11, 59, 30));
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(
-        screen.getByRole('heading', { name: 'Good Morning, Student' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Good Morning, Student' })).toBeInTheDocument();
 
       vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 30));
       act(() => {
         vi.advanceTimersByTime(60_000);
       });
 
-      expect(
-        screen.getByRole('heading', { name: 'Good Afternoon, Student' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Good Afternoon, Student' })).toBeInTheDocument();
     });
 
     it('uses the weekday reminder on Monday', () => {
       vi.setSystemTime(new Date(2026, 0, 5, 10, 0));
       renderMessages([]);
 
-      expect(
-        screen.getByText('A fresh weekday — what will you focus on?'),
-      ).toBeInTheDocument();
+      expect(screen.getByText('A fresh weekday — what will you focus on?')).toBeInTheDocument();
     });
 
     it('uses the weekend reminder on Saturday', () => {
       vi.setSystemTime(new Date(2026, 0, 3, 10, 0));
       renderMessages([]);
 
-      expect(
-        screen.getByText('Happy weekend — take it easy.'),
-      ).toBeInTheDocument();
+      expect(screen.getByText('Happy weekend — take it easy.')).toBeInTheDocument();
     });
 
     it('shows the standard greeting when the weekend alternative is not selected', () => {
@@ -137,12 +125,8 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(
-        screen.getByRole('heading', { name: 'Good Morning, Student' }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText('Happy weekend — take it easy.'),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Good Morning, Student' })).toBeInTheDocument();
+      expect(screen.getByText('Happy weekend — take it easy.')).toBeInTheDocument();
     });
 
     it('shows the weekend alternative when selected', () => {
@@ -151,12 +135,8 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(
-        screen.getByRole('heading', { name: 'Happy weekend, Student' }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByText('Happy weekend — take it easy.'),
-      ).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Happy weekend, Student' })).toBeInTheDocument();
+      expect(screen.queryByText('Happy weekend — take it easy.')).not.toBeInTheDocument();
     });
 
     it('keeps the weekend alternative choice stable across rerenders', () => {
@@ -174,12 +154,11 @@ describe('MessageList', () => {
           userName="Student"
           onSuggestion={vi.fn()}
           onRegenerate={vi.fn()}
+          onToggleSaved={vi.fn()}
         />,
       );
 
-      expect(
-        screen.getByRole('heading', { name: 'Happy weekend, Student' }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Happy weekend, Student' })).toBeInTheDocument();
       expect(random).toHaveBeenCalledTimes(1);
     });
 
@@ -283,9 +262,7 @@ describe('MessageList', () => {
     renderMessages([userMessage('# Hello **world**')]);
 
     expect(screen.getByText('# Hello **world**')).toBeInTheDocument();
-    expect(
-      screen.queryByRole('heading', { name: 'Hello world' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Hello world' })).not.toBeInTheDocument();
   });
 
   it('renders fenced code with syntax highlighting', () => {
@@ -307,9 +284,7 @@ describe('MessageList', () => {
       value: { writeText },
     });
 
-    renderMessages([
-      assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
-    ]);
+    renderMessages([assistantMessage('Example:\n\n```js\nconst answer = 42;\n```')]);
 
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
 
@@ -326,9 +301,7 @@ describe('MessageList', () => {
       value: { writeText },
     });
 
-    renderMessages([
-      assistantMessage('```js\nconst answer = 42;\n```'),
-    ]);
+    renderMessages([assistantMessage('```js\nconst answer = 42;\n```')]);
 
     const copyButton = screen.getByRole('button', { name: 'Copy code' });
 
@@ -348,11 +321,7 @@ describe('MessageList', () => {
       value: { writeText },
     });
 
-    renderMessages([
-      assistantMessage(
-        '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
-      ),
-    ]);
+    renderMessages([assistantMessage('```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```')]);
 
     const copyButtons = screen.getAllByRole('button', {
       name: 'Copy code',
@@ -377,9 +346,31 @@ describe('MessageList', () => {
     renderMessages([assistantMessage('<img src=x onerror=alert(1)>')]);
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Copy code' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
+  });
+});
+
+describe('MessageList saved messages', () => {
+  it('shows an unsaved bookmark and saves the message', async () => {
+    const user = userEvent.setup();
+    const onToggleSaved = vi.fn();
+    renderMessages([userMessage('Hello')], vi.fn(), false, vi.fn(), undefined, onToggleSaved);
+
+    const button = screen.getByRole('button', { name: 'Save message' });
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect(button.querySelector('svg')).toHaveAttribute('fill', 'none');
+
+    await user.click(button);
+    expect(onToggleSaved).toHaveBeenCalledWith('507f1f77bcf86cd799439012', true);
+  });
+
+  it('shows a filled bookmark for an unsave action', () => {
+    const saved = { ...userMessage('Hello'), savedAt: '2026-12-31T12:00:00.000Z' };
+    renderMessages([saved]);
+
+    const button = screen.getByRole('button', { name: 'Unsave message' });
+    expect(button).toHaveAttribute('aria-pressed', 'true');
+    expect(button.querySelector('svg')).toHaveAttribute('fill', 'currentColor');
   });
 });
 
@@ -390,9 +381,7 @@ describe('MessageList branching', () => {
 
     renderMessages([userMessage('Hello')], onBranch);
 
-    await user.click(
-      screen.getByRole('button', { name: 'Branch from this message' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Branch from this message' }));
 
     expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439012');
   });
@@ -403,78 +392,43 @@ describe('MessageList branching', () => {
 
     renderMessages([assistantMessage('Hello')], onBranch);
 
-    await user.click(
-      screen.getByRole('button', { name: 'Branch from this message' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Branch from this message' }));
 
     expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
   });
 
   it('hides branch buttons while a response is generating', () => {
-    renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      true,
-    );
+    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), true);
 
-    expect(
-      screen.queryByRole('button', { name: 'Branch from this message' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Branch from this message' })).not.toBeInTheDocument();
   });
 });
 
 describe('MessageList regeneration', () => {
   it('shows regenerate for the latest assistant response', () => {
-    renderMessages([
-      userMessage('Hello'),
-      assistantMessage('Response'),
-    ]);
+    renderMessages([userMessage('Hello'), assistantMessage('Response')]);
 
-    expect(
-      screen.getByRole('button', { name: 'Regenerate answer' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument();
   });
 
   it('calls onRegenerate with the latest assistant message ID', async () => {
     const user = userEvent.setup();
     const onRegenerate = vi.fn();
 
-    renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      false,
-      onRegenerate,
-    );
+    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), false, onRegenerate);
 
-    await user.click(
-      screen.getByRole('button', { name: 'Regenerate answer' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Regenerate answer' }));
 
     expect(onRegenerate).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
   });
 
   it('does not show regenerate while a response is generating', () => {
-    renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      true,
-    );
+    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), true);
 
-    expect(
-      screen.queryByRole('button', { name: 'Regenerate answer' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
   });
 
-    it('renders source links below the assistant message', () => {
+  it('renders source links below the assistant message', () => {
     renderMessages([
       {
         ...assistantMessage('The weather is 25°C.'),
@@ -497,16 +451,11 @@ describe('MessageList regeneration', () => {
       name: 'Open-Meteo Forecast API',
     });
 
-    expect(forecastLink).toHaveAttribute(
-      'href',
-      'https://api.open-meteo.com/',
-    );
+    expect(forecastLink).toHaveAttribute('href', 'https://api.open-meteo.com/');
     expect(forecastLink).toHaveAttribute('target', '_blank');
     expect(forecastLink).toHaveAttribute('rel', 'noopener noreferrer');
 
-    expect(
-      screen.getByRole('link', { name: 'Open-Meteo Geocoding API' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open-Meteo Geocoding API' })).toBeInTheDocument();
   });
 
   it('does not render sources when the sources array is empty', () => {
@@ -521,9 +470,7 @@ describe('MessageList regeneration', () => {
   });
 
   it('does not render sources when they are missing', () => {
-    renderMessages([
-      assistantMessage('Hello there.'),
-    ]);
+    renderMessages([assistantMessage('Hello there.')]);
 
     expect(screen.queryByText('Sources:')).not.toBeInTheDocument();
   });
@@ -542,9 +489,7 @@ describe('MessageList regeneration', () => {
     ]);
 
     expect(screen.queryByText('Sources:')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('link', { name: 'Example Source' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Example Source' })).not.toBeInTheDocument();
   });
 });
 
@@ -574,7 +519,9 @@ describe('MessageList tool steps', () => {
     expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
     expect(screen.getByText('Get current weather')).toBeInTheDocument();
     expect(screen.getByText('place: Pune')).toBeInTheDocument();
-    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toHaveClass('tool-steps-panel');
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toHaveClass(
+      'tool-steps-panel',
+    );
   });
 
   it('toggles the tool steps panel with the keyboard', async () => {
@@ -607,6 +554,7 @@ describe('MessageList tool steps', () => {
         onSuggestion={vi.fn()}
         onBranch={vi.fn()}
         onRegenerate={vi.fn()}
+        onToggleSaved={vi.fn()}
       />,
     );
 
@@ -618,9 +566,7 @@ describe('MessageList tool steps', () => {
   });
 
   it('keeps rendering legacy messages that only have toolsUsed', () => {
-    renderMessages([
-      { ...assistantMessage('Old answer.'), toolsUsed: ['calculator'] },
-    ]);
+    renderMessages([{ ...assistantMessage('Old answer.'), toolsUsed: ['calculator'] }]);
 
     expect(screen.getByText('Calculator · done')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Used 1 tool' })).not.toBeInTheDocument();
@@ -654,4 +600,3 @@ describe('MessageList web search sources', () => {
     expect(links.every((link) => link.getAttribute('href') === 'https://example.com/one')).toBe(true);
   });
 });
-

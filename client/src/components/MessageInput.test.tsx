@@ -511,5 +511,3 @@ describe('MessageInput', () => {
     expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
   });
 });
-
-

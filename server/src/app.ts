@@ -29,6 +29,7 @@ import { createToolRouter } from './routes/tool.routes.js';
 import { createUsageRouter } from './routes/usage.routes.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
 import { tools } from './agent/toolRegistry.js';
+import { createSaveMessageRouter, createSavedMessageRouter } from './routes/savedMessage.routes.js';
 
 /** Builds a value on first use, so the server starts before any LLM is needed. */
 function lazy<T>(create: () => T): () => T {
@@ -37,16 +38,18 @@ function lazy<T>(create: () => T): () => T {
 }
 
 /** Builds the Express application without opening a database connection or listening. */
-export function createApp(deps: {
-  buildAgent?: typeof buildAgent;
-  buildTitleAgent?: typeof buildTitleAgent;
-  buildSummaryAgent?: typeof buildSummaryAgent;
-  buildFollowUpAgent?: typeof buildFollowUpAgent;
-  buildTranslationAgent?: typeof buildTranslationAgent;
-  authController?: AuthController;
-  rateLimitStore?: RateLimitStore;
-  trustedProxies?: false | number | string[];
-} = {}) {
+export function createApp(
+  deps: {
+    buildAgent?: typeof buildAgent;
+    buildTitleAgent?: typeof buildTitleAgent;
+    buildSummaryAgent?: typeof buildSummaryAgent;
+    buildFollowUpAgent?: typeof buildFollowUpAgent;
+    buildTranslationAgent?: typeof buildTranslationAgent;
+    authController?: AuthController;
+    rateLimitStore?: RateLimitStore;
+    trustedProxies?: false | number | string[];
+  } = {},
+) {
   const app = express();
   // Only the explicitly configured proxies are trusted; by default forwarding
   // headers are ignored, so clients cannot spoof their rate-limit identity.
@@ -77,14 +80,32 @@ export function createApp(deps: {
   // separate, tighter quotas in addition to the general API quota.
   if (deps.rateLimitStore) {
     const store = deps.rateLimitStore;
-    app.use('/api/conversation', createApiRateLimit({ store, limit: GENERATION_RATE_LIMIT, keyPrefix: 'generation', methods: ['POST'] }));
-    app.use('/api/auth', createApiRateLimit({ store, limit: AUTH_RATE_LIMIT, keyPrefix: 'auth', methods: ['POST'] }));
+    app.use(
+      '/api/conversation',
+      createApiRateLimit({ store, limit: GENERATION_RATE_LIMIT, keyPrefix: 'generation', methods: ['POST'] }),
+    );
+    app.use(
+      '/api/auth',
+      createApiRateLimit({ store, limit: AUTH_RATE_LIMIT, keyPrefix: 'auth', methods: ['POST'] }),
+    );
     app.use('/api', createApiRateLimit({ store }));
   }
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
-  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getSummaryAgent, undefined, undefined, undefined, getFollowUpAgent, getTranslationAgent)));
+  const chatController = new ChatController(
+    getAgent,
+    getTitleAgent,
+    getSummaryAgent,
+    undefined,
+    undefined,
+    undefined,
+    getFollowUpAgent,
+    getTranslationAgent,
+  );
+  app.use('/api/conversation', createChatRouter(chatController));
+  app.use('/api/conversation', createSaveMessageRouter(chatController));
+  app.use('/api/saved-messages', createSavedMessageRouter(chatController));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use('/api/usage', createUsageRouter(new UsageController()));
   app.use(notFoundMiddleware);

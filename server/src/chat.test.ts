@@ -74,6 +74,20 @@ function conversationIdFrom(stream: string) {
   return /event: conversation\ndata: \{"conversationId":"([a-f0-9]{24})"/.exec(stream)?.[1] ?? '';
 }
 
+function conversationEventFrom(stream: string): {
+  conversationId: string;
+  title: string;
+  userMessageId: string;
+} | undefined {
+  const match = /event: conversation\ndata: (.+)/.exec(stream);
+  if (!match) return undefined;
+  return JSON.parse(match[1]) as {
+    conversationId: string;
+    title: string;
+    userMessageId: string;
+  };
+}
+
 describe('conversation API', () => {
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
@@ -429,11 +443,15 @@ describe('conversation API', () => {
     const chatId = conversationIdFrom(response.text);
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
     const savedChat = await ChatModel.findById(chatId);
+    const conversationEvent = conversationEventFrom(response.text);
 
     expect(response.status).toBe(200);
-    expect(response.text).toMatch(
-      /^event: conversation\ndata: \{"conversationId":"[a-f0-9]{24}","title":"New chat"\}/,
-    );
+    expect(conversationEvent).toEqual({
+      conversationId: chatId,
+      title: 'New chat',
+      userMessageId: messages[0]._id.toString(),
+    });
+    expect(conversationEvent?.userMessageId).toMatch(/^[a-f0-9]{24}$/);
     expect(response.text).toContain('event: token');
     expect(response.text).toContain('event: done');
     expect(response.text).toContain(
@@ -675,11 +693,15 @@ describe('conversation API', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ content: 'Are you there?', conversationId: chatId });
     const messages = await MessageModel.find({ chatId }).sort({ createdAt: 1 });
+    const conversationEvent = conversationEventFrom(second.text);
 
     expect(second.status).toBe(200);
-    expect(second.text).toContain(
-      `event: conversation\ndata: {"conversationId":"${chatId}","title":"Friendly Greeting"}`,
-    );
+    expect(conversationEvent).toEqual({
+      conversationId: chatId,
+      title: 'Friendly Greeting',
+      userMessageId: messages[2]._id.toString(),
+    });
+    expect(conversationEvent?.userMessageId).toMatch(/^[a-f0-9]{24}$/);
     expect(second.text).not.toContain('event: title');
     expect(messages.map((message) => message.content)).toEqual([
       'Hello',
@@ -2579,6 +2601,7 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: (_model, disabledTools) => buildAgent(replyModel, disabledTools),
       buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Release')])),
+      buildFollowUpAgent: noFollowUps,
     });
     const token = await register(app, 'web-search-abort@example.com');
     const authorization = { Authorization: `Bearer ${token}` };

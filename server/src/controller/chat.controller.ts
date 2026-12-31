@@ -69,7 +69,17 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?, TranslationAgentGetter?, UserDAO?]
+    ...deps:
+      | [ChatDAO, MessageDAO]
+      | [
+          SummaryAgentGetter,
+          ChatDAO?,
+          MessageDAO?,
+          number?,
+          FollowUpAgentGetter?,
+          TranslationAgentGetter?,
+          UserDAO?,
+        ]
   ) {
     // Controllers created with only the two DAOs do not schedule model work.
     if (typeof deps[0] === 'function') {
@@ -377,11 +387,7 @@ export class ChatController {
       // Load up to PROMPT_MESSAGE_LIMIT newest unsummarized messages and enforce PROMPT_TOKEN_BUDGET.
       // If the backlog exceeds either bound, disclose the omitted count explicitly in the prompt.
       const checkpoint = checkpointOf(chat);
-      const recentMessages = await this.messages.findRecentForChat(
-        chatId,
-        PROMPT_MESSAGE_LIMIT,
-        checkpoint,
-      );
+      const recentMessages = await this.messages.findRecentForChat(chatId, PROMPT_MESSAGE_LIMIT, checkpoint);
       const omittedByLimit =
         recentMessages.length === PROMPT_MESSAGE_LIMIT
           ? Math.max(0, (await this.messages.countAfter(chatId, checkpoint)) - recentMessages.length)
@@ -400,14 +406,18 @@ export class ChatController {
 
       const stopPing = startSsePing(res);
 
-      writeSseEvent(res, { type: 'conversation', conversationId: chatId, title: chat.title });
+      writeSseEvent(res, {
+        type: 'conversation',
+        conversationId: chatId,
+        title: chat.title,
+        userMessageId: userMessage._id.toString(),
+      });
 
       // One basic search request, only when this message opted in. Provider
       // problems return a notice and ordinary chat continues without sources.
       const searchOutcome = webSearch ? await searchWeb(content, abortController.signal) : undefined;
       const sources: WebSource[] = searchOutcome?.sources ?? [];
-      const searchNotice =
-        searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
+      const searchNotice = searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
 
       // If the client left during the search, do not call the model.
       if (res.destroyed) abortController.abort();
@@ -485,17 +495,25 @@ export class ChatController {
               writeSseEvent(res, {
                 type: 'done',
                 messageId,
+                userMessageId: userMessage._id.toString(),
                 text: finalText,
                 toolsUsed: event.toolsUsed,
                 toolSteps: event.toolSteps,
                 ...(event.usage ? { usage: event.usage } : {}),
                 sources: sources.length ? sources : event.sources,
               });
-              suggestionsTask = this.suggestFollowUps(content, finalText, abortController.signal).then((suggestions) => {
-                if (suggestions && isOpen(res)) {
-                  writeSseEvent(res, { type: 'suggestions', conversationId: chatId, messageId, suggestions });
-                }
-              });
+              suggestionsTask = this.suggestFollowUps(content, finalText, abortController.signal).then(
+                (suggestions) => {
+                  if (suggestions && isOpen(res)) {
+                    writeSseEvent(res, {
+                      type: 'suggestions',
+                      conversationId: chatId,
+                      messageId,
+                      suggestions,
+                    });
+                  }
+                },
+              );
             }
             this.startSummaryUpdate(chatId, userId);
             break;
@@ -554,7 +572,11 @@ export class ChatController {
 
     try {
       // Read one snapshot while this request owns the generation guard.
-      const recentMessages = await this.messages.findRecentForChat(conversationId, HISTORY_WINDOW + 1, checkpointOf(chat));
+      const recentMessages = await this.messages.findRecentForChat(
+        conversationId,
+        HISTORY_WINDOW + 1,
+        checkpointOf(chat),
+      );
       const latestPair = recentMessages.slice(-2);
 
       if (latestPair.length !== 2 || latestPair[0].role !== 'user' || latestPair[1].role !== 'assistant') {
@@ -579,10 +601,11 @@ export class ChatController {
       // A web answer stays a web answer: search once more so sources do not
       // silently disappear. Failure keeps chat going with a clear notice.
       const shouldSearch = Boolean(userMessage.webSearch);
-      const searchOutcome = shouldSearch ? await searchWeb(userMessage.content, abortController.signal) : undefined;
+      const searchOutcome = shouldSearch
+        ? await searchWeb(userMessage.content, abortController.signal)
+        : undefined;
       const sources: WebSource[] = searchOutcome?.sources ?? [];
-      const searchNotice =
-        searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
+      const searchNotice = searchOutcome && searchOutcome.status !== 'ok' ? searchOutcome.message : undefined;
 
       if (res.destroyed) abortController.abort();
       if (abortController.signal.aborted) {
@@ -591,19 +614,22 @@ export class ChatController {
       }
 
       // Keep the latest user prompt in history, but exclude its old assistant answer.
-      const history = withSummaryContext(recentMessages.slice(0, -1).map((message) => {
-        if (message._id.toString() !== userMessage._id.toString()) {
-          return { role: message.role, content: message.content };
-        }
-        const parts = [message.content];
-        if (sources.length > 0) parts.push(webSearchContext(sources));
-        if (searchNotice) {
-          parts.push(
-            `[Web search was requested but unavailable: ${searchNotice} Answer normally and do not claim the answer was checked against the web.]`,
-          );
-        }
-        return { role: message.role, content: parts.join('\n\n') };
-      }), chat.summary);
+      const history = withSummaryContext(
+        recentMessages.slice(0, -1).map((message) => {
+          if (message._id.toString() !== userMessage._id.toString()) {
+            return { role: message.role, content: message.content };
+          }
+          const parts = [message.content];
+          if (sources.length > 0) parts.push(webSearchContext(sources));
+          if (searchNotice) {
+            parts.push(
+              `[Web search was requested but unavailable: ${searchNotice} Answer normally and do not claim the answer was checked against the web.]`,
+            );
+          }
+          return { role: message.role, content: parts.join('\n\n') };
+        }),
+        chat.summary,
+      );
 
       res.status(200).set({
         'Content-Type': 'text/event-stream',
@@ -752,7 +778,11 @@ export class ChatController {
   }
 
   /** Returns follow-up questions for a finished answer, or undefined on failure or timeout; never rejects. */
-  private async suggestFollowUps(question: string, answer: string, signal: AbortSignal): Promise<string[] | undefined> {
+  private async suggestFollowUps(
+    question: string,
+    answer: string,
+    signal: AbortSignal,
+  ): Promise<string[] | undefined> {
     try {
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(FOLLOW_UP_TIMEOUT_MS)]);
       return await generateFollowUps(this.getFollowUpAgent(), question, answer, timeout);
@@ -854,4 +884,72 @@ export class ChatController {
       return undefined;
     }
   }
+  updateSavedStatus: RequestHandler = async (req, res) => {
+    const { conversationId, messageId } = matchedData<{
+      conversationId: string;
+      messageId: string;
+    }>(req, { locations: ['params'] });
+
+    const { saved } = matchedData<{
+      saved: boolean;
+    }>(req, { locations: ['body'] });
+
+    const userId = req.userId!;
+
+    await this.findOwned(conversationId, userId);
+
+    const message = await this.messages.updateSavedStatus({
+      chatId: conversationId,
+      messageId,
+      userId,
+      saved,
+    });
+
+    if (!message) {
+      throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
+    }
+
+    return sendSuccess(
+      res,
+      200,
+      saved ? 'Message saved successfully' : 'Message unsaved successfully',
+      message,
+    );
+  };
+
+  listSavedMessages: RequestHandler = async (req, res) => {
+    const { beforeSavedAt, beforeId } = matchedData<{
+      beforeSavedAt?: string;
+      beforeId?: string;
+    }>(req, { locations: ['query'] });
+
+    const userId = req.userId!;
+
+    const before =
+      beforeSavedAt && beforeId
+        ? {
+            savedAt: new Date(beforeSavedAt),
+            id: beforeId,
+          }
+        : undefined;
+
+    const results = await this.messages.listSavedForUser(userId, 21, before);
+
+    const hasMore = results.length > 20;
+    const messages = results.slice(0, 20);
+    const lastMessage = messages[messages.length - 1];
+
+    const nextPage =
+      hasMore && lastMessage
+        ? {
+            beforeSavedAt: lastMessage.savedAt,
+            beforeId: lastMessage._id.toString(),
+          }
+        : null;
+
+    sendSuccess(res, 200, 'Saved messages retrieved', {
+      messages,
+      nextPage,
+    });
+  };
 }

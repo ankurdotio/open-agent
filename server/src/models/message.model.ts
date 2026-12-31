@@ -29,6 +29,7 @@ interface MessageFields {
   translations?: Map<TranslationLanguage, string>;
   createdAt: Date;
   updatedAt: Date;
+  savedAt?: Date;
   usage?: TokenUsage;
   sources?: WebSource[];
   webSearch?: boolean;
@@ -70,6 +71,7 @@ const messageSchema = new Schema<MessageFields>(
     toolSteps: { type: [toolStepSchema], default: [] },
     translations: { type: Map, of: String, required: false },
     usage: { type: tokenUsageSchema, required: false },
+    savedAt: { type: Date, required: false },
     sources: { type: [webSourceSchema], required: false },
     webSearch: { type: Boolean, required: false },
   },
@@ -89,7 +91,10 @@ const messageSchema = new Schema<MessageFields>(
 messageSchema.index({ userId: 1, content: 'text' });
 messageSchema.index({ chatId: 1, createdAt: 1, _id: 1 });
 messageSchema.index({ chatId: 1, userId: 1, createdAt: 1, _id: 1 });
-
+messageSchema.index(
+  { userId: 1, savedAt: -1, _id: -1 },
+  { partialFilterExpression: { savedAt: { $type: 'date' } } },
+);
 /** Mongoose model for persisted chat messages. */
 export const MessageModel = model('Message', messageSchema);
 export type MessageRecord = InferSchemaType<typeof messageSchema>;
