@@ -25,7 +25,7 @@ describe('readSseStream', () => {
     const stream = new Response(
       'event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n'
       + 'event: token\ndata: {"text":"4"}\n\n'
-      + 'event: done\ndata: {"messageId":"m1","text":"4","toolsUsed":["calculator"]}\n\n',
+      + 'event: done\ndata: {"messageId":"m1","text":"4","toolsUsed":["calculator"],"sources":[{"title":"npm Registry","url":"https://registry.npmjs.org/"}]}\n\n',
     ).body!;
 
     const events = [];
@@ -33,7 +33,7 @@ describe('readSseStream', () => {
     expect(events).toEqual([
       { type: 'tool', id: 'call-1', name: 'calculator', status: 'started' },
       { type: 'token', text: '4' },
-      { type: 'done', messageId: 'm1', text: '4', toolsUsed: ['calculator'] },
+      { type: 'done', messageId: 'm1', text: '4', toolsUsed: ['calculator'] , sources: [{ title: 'npm Registry', url: 'https://registry.npmjs.org/', },], },
     ]);
   });
   it('preserves sanitized tool steps on done events', async () => {

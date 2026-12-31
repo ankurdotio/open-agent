@@ -1,13 +1,28 @@
+
 import { AIMessage, AIMessageChunk, ToolMessage } from '@langchain/core/messages';
 import type { buildAgent } from './agent.js';
 import { MAX_TOOL_STEPS, summarizeToolInput } from './toolSteps.js';
 import type { TokenUsage, ToolStep } from '../models/message.model.js';
+import { normalizeSources } from '../tools/sources.js';
+import type { Source } from '../tools/sources.js';
 
 type Agent = ReturnType<typeof buildAgent>;
+
+const SOURCE_HOSTS_BY_TOOL: Record<string, readonly string[]> = {
+  get_current_weather: [
+    'geocoding-api.open-meteo.com',
+    'api.open-meteo.com',
+  ],
+  npm_package_info: ['registry.npmjs.org'],
+  public_holidays: ['calendarific.com'],
+};
+
+const ALL_SOURCE_HOSTS = Object.values(SOURCE_HOSTS_BY_TOOL).flat();
+
 export type AgentReplyEvent =
   | { type: 'token'; text: string }
   | { type: 'tool'; id: string; name: string; status: 'started' | 'finished'; input?: string }
-  | { type: 'done'; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; usage?: TokenUsage };
+  | { type: 'done'; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; sources: Source[]; usage?: TokenUsage };
 
 type ToolCallState = {
   id: string;
@@ -23,6 +38,7 @@ type ToolCallState = {
 export function extractText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
+
   return content
     .map((part) =>
       typeof part === 'object' && part !== null && 'text' in part && typeof part.text === 'string'
@@ -37,6 +53,34 @@ function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+/** Extracts valid sources from a tool artifact. */
+/** Extracts valid sources from a tool artifact. */
+function extractSources(artifact: unknown, toolName: string): Source[] {
+  const allowedHosts = SOURCE_HOSTS_BY_TOOL[toolName];
+
+  if (
+    !allowedHosts ||
+    typeof artifact !== 'object' ||
+    artifact === null ||
+    !('sources' in artifact) ||
+    !Array.isArray(artifact.sources)
+  ) {
+    return [];
+  }
+
+  const sources = artifact.sources.filter(
+    (source): source is Source =>
+      typeof source === 'object' &&
+      source !== null &&
+      'title' in source &&
+      typeof source.title === 'string' &&
+      'url' in source &&
+      typeof source.url === 'string',
+  );
+
+  return normalizeSources(sources, allowedHosts);
+}
+
 /** Streams answer tokens and tool lifecycle events from a LangChain agent. */
 export async function* streamAgentReply(
   agent: Agent,
@@ -44,10 +88,15 @@ export async function* streamAgentReply(
   signal?: AbortSignal,
   transientText?: string,
 ): AsyncGenerator<AgentReplyEvent> {
-  const options = signal ? { streamMode: 'messages' as const, signal } : { streamMode: 'messages' as const };
+  const options = signal
+    ? { streamMode: 'messages' as const, signal }
+    : { streamMode: 'messages' as const };
+
   const stream = await agent.stream({ messages: history }, options);
+
   const finalParts: string[] = [];
   const toolsUsed: string[] = [];
+  const sources: Source[] = [];
   const toolSteps: ToolStep[] = [];
   const calls = new Map<string, ToolCallState>();
   const activeCalls = new Map<string, ToolCallState>();
@@ -127,6 +176,7 @@ export async function* streamAgentReply(
         turnHasUsage = false;
       }
 
+      sources.push(...extractSources(message.artifact, message.name ?? ''));
       let call = findCallForToolMessage(message);
       const name = call?.name || message.name;
       if (!name) continue;
@@ -216,8 +266,10 @@ export async function* streamAgentReply(
         : (message.tool_calls ?? []);
       const hasToolCall = callsInMessage.some((call) => Boolean(call.name));
       const text = extractText(message.content);
+
       if (text) {
         if (!hasToolCall) finalParts.push(text);
+
         yield { type: 'token', text };
       }
     }
@@ -244,5 +296,12 @@ export async function* streamAgentReply(
     };
   }
 
-  yield { type: 'done', text, toolsUsed, toolSteps, ...(usage ? { usage } : {}) };
+  yield {
+    type: 'done',
+    text,
+    toolsUsed,
+    toolSteps,
+    ...(usage ? { usage } : {}),
+    sources: normalizeSources(sources, ALL_SOURCE_HOSTS),
+  };
 }
