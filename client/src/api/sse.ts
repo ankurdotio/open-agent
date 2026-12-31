@@ -1,15 +1,15 @@
-import type { TokenUsage } from './chats.ts';
+import type { TokenUsage, ToolStep } from './chats.ts';
 
 export type StreamEvent =
   | { type: 'conversation'; conversationId: string; title: string }
   | { type: 'token'; text: string }
-  | { type: 'tool'; name: string; status: 'started' | 'finished' }
+  | { type: 'tool'; id: string; name: string; status: 'started' | 'finished'; input?: string }
   | { type: 'memory-proposal'; content: string }
   | {
       type: 'done';
       messageId: string;
       text: string;
-      toolsUsed: string[];
+      toolsUsed: string[]; toolSteps?: ToolStep[];
       memoryProposal?: string;
       memoryUpdated?: boolean;
       usage?: TokenUsage;

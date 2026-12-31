@@ -252,8 +252,27 @@ html[data-theme='dark'] {
   transform-origin: center;
 }
 
+@keyframes tool-steps-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tool-steps-panel {
+  animation: tool-steps-open 250ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .listening-bar {
+    animation: none;
+  }
+
+  .tool-steps-panel {
     animation: none;
   }
 }
