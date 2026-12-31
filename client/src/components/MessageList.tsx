@@ -29,6 +29,8 @@ type Props = {
   onSuggestion: (text: string) => void;
   followUps?: FollowUps | null;
   onFollowUp?: (text: string) => void;
+  onConfirmMemory: (messageId: string, content: string) => void;
+  onCancelMemory: (messageId: string) => void;
   onBranch: (messageId: string) => void;
   onRegenerate: (messageId: string) => void;
 };
@@ -118,6 +120,8 @@ export function MessageList({
   busy,
   activeTools,
   onSuggestion,
+  onConfirmMemory,
+  onCancelMemory,
   onBranch,
   userName,
   onRegenerate,
@@ -230,6 +234,8 @@ export function MessageList({
             message={message}
             busy={busy}
             activeTools={activeTools}
+            onConfirmMemory={onConfirmMemory}
+            onCancelMemory={onCancelMemory}
             canRegenerate={canRegenerate}
             onRegenerate={() => onRegenerate(message.id)}
             onYes={offersYes && message.id === latest?.id ? () => onFollowUp?.('Yes') : undefined}
@@ -263,6 +269,8 @@ const AssistantMessage = memo(function AssistantMessage({
   message,
   busy,
   activeTools,
+  onConfirmMemory,
+  onCancelMemory,
   canRegenerate,
   onRegenerate,
   onYes,
@@ -272,6 +280,8 @@ const AssistantMessage = memo(function AssistantMessage({
   message: Message;
   busy: boolean;
   activeTools: ActiveTool[];
+  onConfirmMemory: Props['onConfirmMemory'];
+  onCancelMemory: Props['onCancelMemory'];
   canRegenerate: boolean;
   onRegenerate: () => void;
   onYes?: () => void;
@@ -357,6 +367,36 @@ const AssistantMessage = memo(function AssistantMessage({
             Yes
           </button>
         </div>
+      )}
+      {message.memoryUpdated && <p className="mt-1 text-xs text-muted">Memory updated</p>}
+      {message.memoryProposal && !message.memoryUpdated && (
+        <section className="mt-4 rounded-card bg-surface p-4" aria-label="Memory save confirmation">
+          <p className="text-sm font-medium">Save this memory?</p>
+          <p className="mt-2 break-words text-sm text-muted">{message.memoryProposal}</p>
+          {message.memoryProposalError && (
+            <p className="mt-2 text-sm text-danger" role="alert">
+              {message.memoryProposalError}
+            </p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              disabled={pending || message.memoryProposalSaving}
+              onClick={() => onConfirmMemory(message.id, message.memoryProposal!)}
+              className="rounded-full bg-accent px-4 py-2 text-sm text-accent-text disabled:opacity-50"
+            >
+              {message.memoryProposalSaving ? 'Saving…' : 'Confirm save'}
+            </button>
+            <button
+              type="button"
+              disabled={pending || message.memoryProposalSaving}
+              onClick={() => onCancelMemory(message.id)}
+              className="rounded-full px-4 py-2 text-sm text-muted hover:bg-hover disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
       )}
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3 print:hidden">

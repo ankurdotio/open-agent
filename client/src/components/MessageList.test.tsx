@@ -22,6 +22,8 @@ function renderMessages(
   busy = false,
   onRegenerate = vi.fn(),
   userName?: string,
+  onConfirmMemory = vi.fn(),
+  onCancelMemory = vi.fn(),
 ) {
   return render(
     <MessageList
@@ -30,6 +32,8 @@ function renderMessages(
       activeTools={[]}
       userName={userName}
       onSuggestion={vi.fn()}
+      onConfirmMemory={onConfirmMemory}
+      onCancelMemory={onCancelMemory}
       onBranch={onBranch}
       onRegenerate={onRegenerate}
     />,
@@ -166,7 +170,7 @@ describe('MessageList', () => {
 
       random.mockReturnValue(0.9);
       view.rerender(
-        <MessageList
+        <MessageList onConfirmMemory={vi.fn()} onCancelMemory={vi.fn()}
           messages={[]}
           busy={false}
           activeTools={[]}
@@ -546,6 +550,65 @@ describe('MessageList regeneration', () => {
       screen.queryByRole('link', { name: 'Example Source' }),
     ).not.toBeInTheDocument();
   });
+
+  it('asks for confirmation and does not show success before the server confirms a save', async () => {
+    const user = userEvent.setup();
+    const confirm = vi.fn();
+    renderMessages(
+      [{ ...assistantMessage('Okay.'), memoryProposal: 'I prefer tea.' }],
+      vi.fn(),
+      false,
+      vi.fn(),
+      undefined,
+      confirm,
+    );
+    expect(screen.getByText('Save this memory?')).toBeInTheDocument();
+    expect(screen.queryByText('Memory updated')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirm save' }));
+    expect(confirm).toHaveBeenCalledWith('507f1f77bcf86cd799439011', 'I prefer tea.');
+  });
+
+  it('allows cancelling a memory proposal without showing success', async () => {
+    const user = userEvent.setup();
+    const cancel = vi.fn();
+    renderMessages(
+      [{ ...assistantMessage('Okay.'), memoryProposal: 'I prefer tea.' }],
+      vi.fn(),
+      false,
+      vi.fn(),
+      undefined,
+      vi.fn(),
+      cancel,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(cancel).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
+    expect(screen.queryByText('Memory updated')).not.toBeInTheDocument();
+  });
+
+  it('shows a server error without the success note, then displays the note after confirmation', () => {
+    const { rerender } = renderMessages([
+      {
+        ...assistantMessage('Saved?'),
+        memoryProposal: 'I prefer tea.',
+        memoryProposalError: 'Memory is turned off.',
+      },
+    ]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Memory is turned off.');
+    expect(screen.queryByText('Memory updated')).not.toBeInTheDocument();
+    rerender(
+      <MessageList
+        messages={[{ ...assistantMessage('Saved.'), memoryUpdated: true }]}
+        busy={false}
+        activeTools={[]}
+        onSuggestion={vi.fn()}
+        onConfirmMemory={vi.fn()}
+        onCancelMemory={vi.fn()}
+        onBranch={vi.fn()}
+        onRegenerate={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('Memory updated')).toBeInTheDocument();
+  });
 });
 
 describe('MessageList tool steps', () => {
@@ -603,6 +666,8 @@ describe('MessageList tool steps', () => {
       <MessageList
         messages={[{ id: 'assistant-pending', role: 'assistant', content: '' }]}
         busy
+        onConfirmMemory={vi.fn()}
+        onCancelMemory={vi.fn()}
         activeTools={[{ id: 'call-1', name: 'get_current_weather', status: 'started' }]}
         onSuggestion={vi.fn()}
         onBranch={vi.fn()}

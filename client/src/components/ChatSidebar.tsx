@@ -300,6 +300,13 @@ export function ChatSidebar({
           </kbd>
         </button>
 
+        <Link
+          to="/memory"
+          onClick={onClose}
+          className="mt-2 flex h-11 items-center rounded-full px-4 text-sm text-muted hover:bg-hover hover:text-text"
+        >
+          Manage memory
+        </Link>
         <label className="relative mt-4 block">
           <span className="sr-only">Search chats</span>
           <Icon
@@ -377,11 +384,7 @@ export function ChatSidebar({
           >
             {initials(userName)}
           </span>
-
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {userName}
-          </span>
-
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{userName}</span>
           <IconButton label="Sign out" onClick={onSignOut}>
             <Icon name="log-out" />
           </IconButton>

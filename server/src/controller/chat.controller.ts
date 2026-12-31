@@ -2,13 +2,15 @@ import type { RequestHandler, Response } from 'express';
 import { matchedData } from 'express-validator';
 import { chatDAO } from '../DAO/chat.dao.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
+import { memoryDAO } from '../DAO/memory.dao.js';
+import type { MemoryDAO } from '../DAO/memory.dao.js';
 import { messageDAO } from '../DAO/message.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
 import { userDAO } from '../DAO/user.dao.js';
 import type { UserDAO } from '../DAO/user.dao.js';
 import { streamAgentReply } from '../agent/streamAgentReply.js';
 import { buildUserPreferencesPrompt } from '../agent/agent.js';
-import type { buildAgent } from '../agent/agent.js';
+import type { buildAgent, BuildAgentMemoryOptions } from '../agent/agent.js';
 import { generateFollowUps } from '../agent/followUpAgent.js';
 import type { FollowUpAgent } from '../agent/followUpAgent.js';
 import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from '../agent/responseStyles.js';
@@ -39,7 +41,11 @@ import { searchWeb, validateCitations, webSearchContext } from '../services/webS
 import type { WebSource } from '../models/message.model.js';
 
 type Agent = ReturnType<typeof buildAgent>;
-type AgentGetter = (disabledTools: readonly string[], style: ResponseStyle, extraPrompt?: string) => Agent;
+type AgentGetter = (
+  disabledTools: readonly string[],
+  style: ResponseStyle,
+  memoryOptions?: BuildAgentMemoryOptions,
+) => Agent;
 type TitleAgentGetter = () => TitleAgent;
 type SummaryAgentGetter = () => SummaryAgent;
 type FollowUpAgentGetter = () => FollowUpAgent;
@@ -69,7 +75,7 @@ export class ChatController {
   constructor(
     private readonly getAgent: AgentGetter,
     private readonly getTitleAgent: TitleAgentGetter,
-    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, number?, FollowUpAgentGetter?, TranslationAgentGetter?, UserDAO?]
+    ...deps: [ChatDAO, MessageDAO] | [SummaryAgentGetter, ChatDAO?, MessageDAO?, (number | MemoryDAO)?, FollowUpAgentGetter?, TranslationAgentGetter?, UserDAO?]
   ) {
     // Controllers created with only the two DAOs do not schedule model work.
     if (typeof deps[0] === 'function') {
@@ -79,7 +85,8 @@ export class ChatController {
       if (deps[6]) this.users = deps[6];
       this.chats = (deps[1] as ChatDAO | undefined) ?? chatDAO;
       this.messages = deps[2] ?? messageDAO;
-      this.maxConcurrentSummaries = deps[3] ?? MAX_CONCURRENT_SUMMARIES;
+      this.maxConcurrentSummaries = typeof deps[3] === 'number' ? deps[3] : MAX_CONCURRENT_SUMMARIES;
+      if (typeof deps[3] === 'object') this.memories = deps[3];
     } else {
       this.chats = deps[0];
       this.messages = deps[1] as MessageDAO;
@@ -89,6 +96,7 @@ export class ChatController {
 
   private readonly users: UserDAO = userDAO;
   /** Global count of summary jobs currently running on this server instance. */
+  private readonly memories: MemoryDAO = memoryDAO;
   private activeSummaries = 0;
   private readonly usage: DailyUsageDAO = dailyUsageDAO;
   private readonly dailyLimit = config.dailyMessageLimit;
@@ -329,8 +337,20 @@ export class ChatController {
     const style = existing?.style ?? initialStyle ?? DEFAULT_RESPONSE_STYLE;
     const instructions = await this.users.findInstructions(userId);
 
+    const memoryEnabled = (await this.memories.getSettings(userId))?.memoryEnabled ?? true;
+    const savedMemories = memoryEnabled
+      ? (await this.memories.listMemories(userId)).map((memory) => memory.content)
+      : [];
+
     // Build the agent before creating a chat so configuration errors leave no empty conversation.
-    const agent = this.getAgent(disabledTools, style, buildUserPreferencesPrompt(instructions));
+    const agent = this.getAgent(disabledTools, style, {
+      context: {
+        userId,
+        memoryEnabled,
+      },
+      savedMemories,
+      extraPrompt: buildUserPreferencesPrompt(instructions),
+    });
     // Reserve an existing chat before counting, so a send rejected with 409 never uses up the limit.
     const existingId = existing?._id.toString();
     if (existingId) this.reserveGeneration(existingId);
@@ -467,6 +487,7 @@ export class ChatController {
               content: finalText,
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
+              ...(event.memoryProposal ? { memoryProposal: event.memoryProposal } : {}),
               ...(event.usage ? { usage: event.usage } : {}),
               sources: sources.length ? sources : event.sources,
             });
@@ -488,6 +509,7 @@ export class ChatController {
                 text: finalText,
                 toolsUsed: event.toolsUsed,
                 toolSteps: event.toolSteps,
+                ...(event.memoryProposal ? { memoryProposal: event.memoryProposal } : {}),
                 ...(event.usage ? { usage: event.usage } : {}),
                 sources: sources.length ? sources : event.sources,
               });
@@ -567,7 +589,18 @@ export class ChatController {
 
       const [userMessage, assistantMessage] = latestPair;
       const instructions = await this.users.findInstructions(userId);
-      const agent = this.getAgent(chat.disabledTools, chat.style, buildUserPreferencesPrompt(instructions));
+      const memoryEnabled = (await this.memories.getSettings(userId))?.memoryEnabled ?? true;
+      const savedMemories = memoryEnabled
+        ? (await this.memories.listMemories(userId)).map((memory) => memory.content)
+        : [];
+      const agent = this.getAgent(chat.disabledTools, chat.style, {
+        context: {
+          userId,
+          memoryEnabled,
+        },
+        savedMemories,
+      extraPrompt: buildUserPreferencesPrompt(instructions),
+      });
 
       // Regenerating calls the model too, so it counts.
       await this.useDailyMessage(userId);

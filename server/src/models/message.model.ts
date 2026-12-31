@@ -32,6 +32,8 @@ interface MessageFields {
   usage?: TokenUsage;
   sources?: WebSource[];
   webSearch?: boolean;
+  memoryUpdated: boolean;
+  memoryProposalHash?: string;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -72,6 +74,8 @@ const messageSchema = new Schema<MessageFields>(
     usage: { type: tokenUsageSchema, required: false },
     sources: { type: [webSourceSchema], required: false },
     webSearch: { type: Boolean, required: false },
+    memoryUpdated: { type: Boolean, default: false },
+    memoryProposalHash: { type: String, select: false },
   },
   {
     timestamps: true,

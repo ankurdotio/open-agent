@@ -23,6 +23,7 @@ import {
   type ResponseStyle,
 } from '../api/chats.ts';
 import { getTodayUsage, type DailyUsage } from '../api/usage.ts';
+import { confirmMemorySave } from '../api/memories.ts';
 import { readSseStream, type StreamEvent } from '../api/sse.ts';
 import { useAuth } from '../auth/AuthContext.tsx';
 import { AppHeader } from '../components/AppHeader.tsx';
@@ -233,6 +234,7 @@ export function ChatPage({
   const savedStyleCount = useRef(0);
   const currentChatId = useRef(chatId);
   const streamControllerRef = useRef<AbortController | null>(null);
+  const memorySaveLock = useRef(new Set<string>());
   const regenerationId = useRef(0);
   const regenerationInProgress = useRef(false);
   const isNearBottomRef = useRef(true);
@@ -928,6 +930,57 @@ export function ChatPage({
     input.current?.focus();
   }
 
+  async function confirmMemory(messageId: string, content: string) {
+    if (messageId === 'assistant-pending' || memorySaveLock.current.has(messageId)) return;
+    memorySaveLock.current.add(messageId);
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === messageId
+          ? { ...message, memoryProposalSaving: true, memoryProposalError: undefined }
+          : message,
+      ),
+    );
+    try {
+      const result = await confirmMemorySave(content, messageId);
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === result.messageId
+            ? {
+                ...message,
+                memoryUpdated: result.memoryUpdated,
+                memoryProposal: undefined,
+                memoryProposalError: undefined,
+              }
+            : message,
+        ),
+      );
+    } catch (reason) {
+      const message =
+        reason instanceof ApiError ? reason.message : 'Unable to save this memory. Please try again.';
+      setMessages((current) =>
+        current.map((item) => (item.id === messageId ? { ...item, memoryProposalError: message } : item)),
+      );
+    } finally {
+      memorySaveLock.current.delete(messageId);
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === messageId ? { ...message, memoryProposalSaving: false } : message,
+        ),
+      );
+    }
+  }
+
+  function cancelMemory(messageId: string) {
+    if (memorySaveLock.current.has(messageId)) return;
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === messageId
+          ? { ...message, memoryProposal: undefined, memoryProposalError: undefined }
+          : message,
+      ),
+    );
+  }
+
   function refreshChat(chatId: string) {
     const countBefore = savedStyleCount.current;
     getChat(chatId)
@@ -1013,6 +1066,13 @@ export function ChatPage({
           ? current.map((tool) => (tool.id === event.id ? updated : tool))
           : [...current, updated];
       });
+    } else if (event.type === 'memory-proposal') {
+      if (!responseIsVisible) return;
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === 'assistant-pending' ? { ...message, memoryProposal: event.content } : message,
+        ),
+      );
     } else if (event.type === 'sources') {
       if (!responseIsVisible) return;
 
@@ -1034,6 +1094,8 @@ export function ChatPage({
           toolsUsed: event.toolsUsed,
           sources: event.sources,
           toolSteps: event.toolSteps ?? [],
+          ...(event.memoryProposal ? { memoryProposal: event.memoryProposal } : {}),
+          ...(event.memoryUpdated ? { memoryUpdated: true } : {}),
           ...(event.usage ? { usage: event.usage } : {}),
         };
 
@@ -1253,6 +1315,8 @@ export function ChatPage({
               followUps={online && remaining !== 0 && followUps?.conversationId === chatId ? followUps : null}
               onFollowUp={sendFollowUp}
                 conversationId={chatId}
+                onConfirmMemory={(messageId, content) => void confirmMemory(messageId, content)}
+              onCancelMemory={cancelMemory}
               messages={messages}
               loading={messagesLoading}
               busy={busy || Boolean(pendingStyle)}

@@ -5,6 +5,7 @@ import { MAX_TOOL_STEPS, summarizeToolInput } from './toolSteps.js';
 import type { TokenUsage, ToolStep } from '../models/message.model.js';
 import { normalizeSources } from '../tools/sources.js';
 import type { Source } from '../tools/sources.js';
+import { MEMORY_PROPOSAL_PREFIX } from '../tools/saveMemory.js';
 
 type Agent = ReturnType<typeof buildAgent>;
 
@@ -22,7 +23,8 @@ const ALL_SOURCE_HOSTS = Object.values(SOURCE_HOSTS_BY_TOOL).flat();
 export type AgentReplyEvent =
   | { type: 'token'; text: string }
   | { type: 'tool'; id: string; name: string; status: 'started' | 'finished'; input?: string }
-  | { type: 'done'; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; sources: Source[]; usage?: TokenUsage };
+  | { type: 'memory-proposal'; content: string }
+  | { type: 'done'; text: string; toolsUsed: string[]; toolSteps: ToolStep[]; sources: Source[]; memoryProposal?: string; usage?: TokenUsage };
 
 type ToolCallState = {
   id: string;
@@ -107,6 +109,7 @@ export async function* streamAgentReply(
   let turnHasActivity = false;
   let turnHasUsage = false;
   let allTurnsHaveUsage = true;
+  let memoryProposal: string | undefined;
 
   function createUniqueId(base: string): string {
     if (!calls.has(base)) return base;
@@ -175,6 +178,20 @@ export async function* streamAgentReply(
         turnHasActivity = false;
         turnHasUsage = false;
       }
+      if (message.name === 'save_memory') {
+        const toolResult = String(message.content);
+        if (toolResult.startsWith(MEMORY_PROPOSAL_PREFIX)) {
+          memoryProposal = toolResult.slice(MEMORY_PROPOSAL_PREFIX.length);
+          yield { type: 'memory-proposal', content: memoryProposal };
+        }
+        const internal = findCallForToolMessage(message);
+        if (internal) {
+          internal.finished = true;
+          if (internal.providerId) activeCalls.delete(internal.providerId);
+        }
+        callsByIndex.clear();
+        continue;
+      }
 
       sources.push(...extractSources(message.artifact, message.name ?? ''));
       let call = findCallForToolMessage(message);
@@ -238,7 +255,7 @@ export async function* streamAgentReply(
         for (const [position, part] of (message.tool_call_chunks ?? []).entries()) {
           const index = typeof part.index === 'number' ? part.index : position;
           const call = ensureCall(part, index, callsByIndex);
-          if (call.name && !call.started) {
+          if (call.name && call.name !== 'save_memory' && !call.started) {
             call.started = true;
             finalParts.length = 0;
             yield { type: 'tool', id: call.id, name: call.name, status: 'started' };
@@ -253,7 +270,7 @@ export async function* streamAgentReply(
         for (const [position, toolCall] of (message.tool_calls ?? []).entries()) {
           const call = ensureCall(toolCall, position, callsByIndex);
           if (toolCall.args !== undefined) call.args = toolCall.args;
-          if (call.name && !call.started) {
+          if (call.name && call.name !== 'save_memory' && !call.started) {
             call.started = true;
             finalParts.length = 0;
             yield { type: 'tool', id: call.id, name: call.name, status: 'started' };
@@ -301,6 +318,7 @@ export async function* streamAgentReply(
     text,
     toolsUsed,
     toolSteps,
+    ...(memoryProposal ? { memoryProposal } : {}),
     ...(usage ? { usage } : {}),
     sources: normalizeSources(sources, ALL_SOURCE_HOSTS),
   };

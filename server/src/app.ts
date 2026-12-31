@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { buildAgent } from './agent/agent.js';
 import { buildFollowUpAgent } from './agent/followUpAgent.js';
-import { DEFAULT_RESPONSE_STYLE, type ResponseStyle } from './agent/responseStyles.js';
+import { type ResponseStyle } from './agent/responseStyles.js';
 import { buildSummaryAgent } from './agent/summaryAgent.js';
 import { buildTitleAgent } from './agent/titleAgent.js';
 import { buildTranslationAgent } from './agent/translateAgent.js';
@@ -27,14 +27,11 @@ import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
 import { createToolRouter } from './routes/tool.routes.js';
 import { createUsageRouter } from './routes/usage.routes.js';
+import { createMemoryRouter } from './routes/memory.routes.js';
+import { MemoryController } from './controller/memory.controller.js';
+import type { BuildAgentMemoryOptions } from './agent/agent.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
 import { tools } from './agent/toolRegistry.js';
-
-/** Builds a value on first use, so the server starts before any LLM is needed. */
-function lazy<T>(create: () => T): () => T {
-  let value: T | undefined;
-  return () => (value ??= create());
-}
 
 /** Builds the Express application without opening a database connection or listening. */
 export function createApp(deps: {
@@ -52,17 +49,17 @@ export function createApp(deps: {
   // headers are ignored, so clients cannot spoof their rate-limit identity.
   app.set('trust proxy', deps.trustedProxies ?? config.trustedProxies);
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
-  const defaultAgent = lazy(() => buildReplyAgent());
-  // Chats with custom settings or users with saved preferences get an agent built for this request,
-  // so settings and prompts never leak across chats or users.
-  const getAgent = (disabledTools: readonly string[], style: ResponseStyle, extraPrompt = '') =>
-    disabledTools.length || style !== DEFAULT_RESPONSE_STYLE || extraPrompt
-      ? buildReplyAgent(undefined, disabledTools, style, extraPrompt)
-      : defaultAgent();
-  const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
-  const getSummaryAgent = lazy(() => (deps.buildSummaryAgent ?? buildSummaryAgent)());
-  const getFollowUpAgent = lazy(() => (deps.buildFollowUpAgent ?? buildFollowUpAgent)());
-  const getTranslationAgent = lazy(() => (deps.buildTranslationAgent ?? buildTranslationAgent)());
+  // Agents contain request-scoped user memories and style. Build them per message so no
+  // user-specific prompt or memory text is retained in an unbounded cache.
+  const getAgent = (
+    disabledTools: readonly string[],
+    style: ResponseStyle,
+    memoryOptions?: BuildAgentMemoryOptions,
+  ) => buildReplyAgent(undefined, disabledTools, style, memoryOptions);
+  const getTitleAgent = () => (deps.buildTitleAgent ?? buildTitleAgent)();
+  const getSummaryAgent = () => (deps.buildSummaryAgent ?? buildSummaryAgent)();
+  const getFollowUpAgent = (() => (deps.buildFollowUpAgent ?? buildFollowUpAgent)());
+  const getTranslationAgent = (() => (deps.buildTranslationAgent ?? buildTranslationAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
   // Registered before the rate limiter, so health checks are never limited.
@@ -87,6 +84,7 @@ export function createApp(deps: {
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getSummaryAgent, undefined, undefined, undefined, getFollowUpAgent, getTranslationAgent)));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use('/api/usage', createUsageRouter(new UsageController()));
+  app.use('/api/memories', createMemoryRouter(new MemoryController()));
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;

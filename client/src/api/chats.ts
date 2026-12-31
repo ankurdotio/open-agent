@@ -57,6 +57,10 @@ export type Message = {
   usage?: TokenUsage;
   stopped?: boolean;
   sources?: WebSource[];
+  memoryUpdated?: boolean;
+  memoryProposal?: string;
+  memoryProposalSaving?: boolean;
+  memoryProposalError?: string;
 };
 export type ChatAttachment = { name: string; text: string };
 

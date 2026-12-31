@@ -41,6 +41,7 @@ export { default as recentEarthquakes } from './recentEarthquakes.js';
 export { default as recipeSearch } from './recipeSearch.js';
 export { default as relatedWords } from './relatedWords.js';
 export { default as safeJoke } from './safeJoke.js';
+export { default as saveMemory } from './saveMemory.js';
 export { default as sipCalculator } from './sipCalculator.js';
 export { default as songSearch } from './songSearch.js';
 export { default as sunriseSunset } from './sunriseSunset.js';

@@ -2428,6 +2428,57 @@ vi.stubGlobal('matchMedia', () => ({
     expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
     expect(screen.getByText('Calculator')).toBeInTheDocument();
   });
+
+  it('shows save errors and marks memory updated only after the server confirms success', async () => {
+    let saveAttempt = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/tools') return Response.json({ success: true, data: { tools: [] } });
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n' +
+            'event: memory-proposal\ndata: {"content":"I prefer tea"}\n\n' +
+            'event: done\ndata: {"messageId":"reply-memory","text":"I can save that after your confirmation.","toolsUsed":[],"memoryProposal":"I prefer tea"}\n\n',
+        );
+      }
+      if (url === '/api/memories' && init?.method === 'POST') {
+        saveAttempt += 1;
+        expect(JSON.parse(String(init.body))).toEqual({ content: 'I prefer tea', messageId: 'reply-memory' });
+        if (saveAttempt === 1) {
+          return Response.json(
+            {
+              success: false,
+              message: 'Memory is turned off in settings',
+              error: { code: 'MEMORY_DISABLED', details: [] },
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json({
+          success: true,
+          message: 'Memory saved',
+          data: { messageId: 'reply-memory', memoryUpdated: true },
+        });
+      }
+      if (url === '/api/conversation')
+        return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1')
+        return Response.json({ success: true, data: { conversation: chats[0] } });
+      if (url === '/api/conversation/chat-1/messages')
+        return Response.json({ success: true, data: { messages: [] } });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Remember I prefer tea{Enter}');
+    expect(await screen.findByRole('button', { name: 'Confirm save' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirm save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Memory is turned off in settings');
+    expect(screen.queryByText('Memory updated')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirm save' }));
+    expect(await screen.findByText('Memory updated')).toBeInTheDocument();
+    expect(saveAttempt).toBe(2);
+  });
   function setScrollMetrics(
     element: HTMLElement,
     metrics: { scrollHeight: number; clientHeight: number; scrollTop: number },

@@ -7,6 +7,7 @@ import NotFoundPage from './pages/NotFoundPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import UpdatePrompt from './components/UpdatePrompt.tsx';
 import { useState } from 'react';
+import { MemoryPage } from './pages/MemoryPage.tsx';
 
 
 interface ProtectedChatProps {
@@ -44,9 +45,16 @@ export default function App() {
         <Route path="/chats" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/chats/:chatId" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/settings" element={<ProtectedSettings />} />
+        <Route path="/memory" element={<ProtectedMemory />} />
         <Route path="/" element={<Navigate to="/chats" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>
   );
+}
+
+function ProtectedMemory() {
+  const { user, loading } = useAuth();
+  if (loading) return <main className="grid min-h-screen place-items-center text-muted">Loading…</main>;
+  return user ? <MemoryPage /> : <Navigate to="/login" replace />;
 }

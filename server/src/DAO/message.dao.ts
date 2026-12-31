@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { MessageModel, type WebSource, type TokenUsage, type ToolStep } from '../models/message.model.js';
 import { Types } from 'mongoose';
 import type { TranslationLanguage } from '../agent/translateAgent.js';
@@ -22,6 +23,11 @@ export function messagesAfter(chatId: string, checkpoint?: MessageCheckpoint) {
       { createdAt: checkpoint.createdAt, _id: { $gt: checkpoint.id } },
     ],
   };
+  }
+
+// Check the exact proposal on confirmation without storing the unconfirmed fact in chat history.
+function proposalHash(content: string) {
+  return createHash('sha256').update(content).digest('hex');
 }
 
 /** Provides persistence for a chat's messages. */
@@ -37,8 +43,13 @@ export class MessageDAO {
     usage?: TokenUsage;
     sources?: WebSource[];
     webSearch?: boolean;
+    memoryProposal?: string;
   }) {
-    return MessageModel.create(input);
+    const { memoryProposal, ...message } = input;
+    return MessageModel.create({
+      ...message,
+      ...(memoryProposal ? { memoryProposalHash: proposalHash(memoryProposal) } : {}),
+    });
   }
 
   /** Lists all messages in chronological order. */
@@ -241,6 +252,25 @@ export class MessageDAO {
   /** Retrieves the earliest user message in a chat. */
   async findFirstUserMessage(chatId: string) {
     return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: 1, _id: 1 }).exec();
+  }
+
+  /** Only the owner can confirm the pending proposal for this reply. */
+  async hasMemoryProposal(userId: string, messageId: string, content: string) {
+    return MessageModel.exists({
+      _id: messageId,
+      userId,
+      role: 'assistant',
+      memoryProposalHash: proposalHash(content),
+    }).exec();
+  }
+
+  /** Marks the owner's assistant message after a memory save has succeeded. */
+  async markMemoryUpdated(userId: string, messageId: string) {
+    return MessageModel.findOneAndUpdate(
+      { _id: messageId, userId, role: 'assistant' },
+      { $set: { memoryUpdated: true }, $unset: { memoryProposalHash: 1 } },
+      { new: true },
+    ).exec();
   }
 
   /** Lists a bounded batch of a chat's messages for its owner, oldest first. */
