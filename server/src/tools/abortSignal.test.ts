@@ -1,3 +1,4 @@
+import type { ToolArtifact } from './sources.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import airQuality from './airQuality.js';
 import arxivSearch from './arxivSearch.js';
@@ -34,7 +35,7 @@ import youtubeTranscript from './youtubeTranscript.js';
 
 interface NetworkToolCase {
   name: string;
-  invoke: (signal: AbortSignal) => Promise<string>;
+  invoke: (signal: AbortSignal) => Promise<string | [string, ToolArtifact]>;
   env?: Record<string, string>;
 }
 

@@ -22,6 +22,10 @@ interface MessageFields {
   createdAt: Date;
   updatedAt: Date;
   usage?: TokenUsage;
+  sources: {
+    title: string;
+    url: string;
+  }[];
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -50,6 +54,16 @@ const messageSchema = new Schema<MessageFields>(
     toolsUsed: { type: [String], default: [] },
     toolSteps: { type: [toolStepSchema], default: [] },
     usage: { type: tokenUsageSchema, required: false },
+    sources: {
+      type: [
+        {
+          title: { type: String, required: true },
+          url: { type: String, required: true },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,
