@@ -16,12 +16,13 @@ function Path() {
 }
 
 function renderChat() {
+  const mockOnChatActivityChange = vi.fn();
   render(
     <MemoryRouter initialEntries={['/chats/chat-1']}>
       <ThemeProvider>
         <Routes>
-          <Route path="/chats" element={<ChatPage />} />
-          <Route path="/chats/:chatId" element={<ChatPage />} />
+          <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+          <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
         </Routes>
         <Path />
       </ThemeProvider>

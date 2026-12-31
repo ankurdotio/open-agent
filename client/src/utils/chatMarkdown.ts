@@ -8,6 +8,10 @@ export function chatToMarkdown(title: string, messages: readonly Message[]): str
     const heading = message.role === 'user' ? 'You' : 'Assistant';
     const lines = [``, `## ${heading}`, ``, message.content];
 
+    if (message.role === 'assistant' && message.sources && message.sources.length > 0) {
+      lines.push('', 'Sources:', ...message.sources.map((source, index) => `${index + 1}. [${source.title}](${source.url})`));
+    }
+
     if (message.role === 'assistant' && message.toolsUsed && message.toolsUsed.length > 0) {
       lines.push('', `_Tools used: ${message.toolsUsed.join(', ')}_`);
     }

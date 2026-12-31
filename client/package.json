@@ -16,7 +16,8 @@
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.9.4",
-    "rehype-highlight": "^7.0.2"
+    "rehype-highlight": "^7.0.2",
+    "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.16",

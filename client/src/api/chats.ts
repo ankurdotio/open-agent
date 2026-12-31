@@ -1,6 +1,20 @@
+
 import { request, requestStream } from './client.ts';
 
 export type ResponseStyle = 'default' | 'concise' | 'detailed' | 'friendly';
+
+export const translationLanguages = {
+  en: 'English',
+  hi: 'Hindi',
+  mr: 'Marathi',
+  bn: 'Bengali',
+  ta: 'Tamil',
+  te: 'Telugu',
+  gu: 'Gujarati',
+  ur: 'Urdu',
+} as const;
+
+export type TranslationLanguage = keyof typeof translationLanguages;
 
 export type Chat = {
   id: string;
@@ -26,14 +40,23 @@ export type ActiveTool = {
   status: 'started' | 'finished';
   input?: string;
 };
+
+export type WebSource = {
+  title: string;
+  url: string;
+  snippet?: string;
+};
+
 export type Message = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   toolsUsed?: string[];
   toolSteps?: ToolStep[];
+  translations?: Partial<Record<TranslationLanguage, string>>;
   usage?: TokenUsage;
   stopped?: boolean;
+  sources?: WebSource[];
   memoryUpdated?: boolean;
   memoryProposal?: string;
   memoryProposalSaving?: boolean;
@@ -110,6 +133,19 @@ export async function branchChat(chatId: string, messageId: string): Promise<Cha
   ).conversation;
 }
 
+export async function translateMessage(
+  chatId: string,
+  messageId: string,
+  language: TranslationLanguage,
+): Promise<string> {
+  return (
+    await request<{ translation: string }>(
+      `/conversation/${chatId}/messages/${messageId}/translate`,
+      { method: 'POST', body: JSON.stringify({ language }) },
+    )
+  ).translation;
+}
+
 /** Streams a reply, continuing `conversationId` when given or starting a new conversation otherwise. */
 export function streamMessage(
   content: string,
@@ -118,6 +154,7 @@ export function streamMessage(
   disabledTools?: string[],
   style?: ResponseStyle,
   signal?: AbortSignal,
+  webSearch?: boolean,
 ): Promise<Response> {
   return requestStream('/conversation', {
     method: 'POST',
@@ -127,6 +164,7 @@ export function streamMessage(
       ...(attachment ? { attachment } : {}),
       disabledTools: conversationId || !disabledTools?.length ? undefined : disabledTools,
       style: conversationId || style === 'default' ? undefined : style,
+      ...(webSearch ? { webSearch: true } : {}),
     }),
     signal,
   });

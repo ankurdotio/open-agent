@@ -114,6 +114,7 @@ export class ExportController {
               content: msg.content,
               toolsUsed: msg.toolsUsed,
               ...(msg.usage ? { usage: msg.usage } : {}),
+              ...(msg.sources?.length ? { sources: msg.sources } : {}),
             };
             if (!(await writeChunk(res, JSON.stringify(exportedMessage), isDisconnected))) return;
           }
