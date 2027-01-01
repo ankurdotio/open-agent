@@ -1,5 +1,28 @@
-import { MessageModel, type TokenUsage } from '../models/message.model.js';
+import { MessageModel, type WebSource, type TokenUsage, type ToolStep } from '../models/message.model.js';
 import { Types } from 'mongoose';
+import type { TranslationLanguage } from '../agent/translateAgent.js';
+
+/**
+ * The last message a summary covers. Messages are ordered by creation time, then `_id` as a
+ * deterministic tie-breaker for same-millisecond timestamps (note: ObjectId order is not a
+ * global insertion sequence across replicas).
+ */
+export interface MessageCheckpoint {
+  id: string;
+  createdAt: Date;
+}
+
+/** Matches a chat's messages that come after the checkpoint (or all of them without one). */
+export function messagesAfter(chatId: string, checkpoint?: MessageCheckpoint) {
+  if (!checkpoint) return { chatId };
+  return {
+    chatId,
+    $or: [
+      { createdAt: { $gt: checkpoint.createdAt } },
+      { createdAt: checkpoint.createdAt, _id: { $gt: checkpoint.id } },
+    ],
+  };
+}
 
 /** Provides persistence for a chat's messages. */
 export class MessageDAO {
@@ -10,19 +33,25 @@ export class MessageDAO {
     role: 'user' | 'assistant';
     content: string;
     toolsUsed?: string[];
+    toolSteps?: ToolStep[];
     usage?: TokenUsage;
+    sources?: WebSource[];
+    webSearch?: boolean;
   }) {
     return MessageModel.create(input);
   }
 
   /** Lists all messages in chronological order. */
   async listByChat(chatId: string) {
-    return MessageModel.find({ chatId }).sort({ createdAt: 1 }).exec();
+    return MessageModel.find({ chatId }).sort({ createdAt: 1, _id: 1 }).exec();
   }
 
-  /** Loads the newest history window and returns it in chronological order. */
-  async findRecentForChat(chatId: string, limit: number) {
-    const messages = await MessageModel.find({ chatId }).sort({ createdAt: -1, _id: -1 }).limit(limit).exec();
+  /** Loads the newest messages after the optional checkpoint, returned in chronological order. */
+  async findRecentForChat(chatId: string, limit: number, after?: MessageCheckpoint) {
+    const messages = await MessageModel.find(messagesAfter(chatId, after))
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(limit)
+      .exec();
     return messages.reverse();
   }
 
@@ -82,6 +111,16 @@ export class MessageDAO {
     ]).exec();
   }
 
+  /** Counts the messages after the optional checkpoint. */
+  async countAfter(chatId: string, after?: MessageCheckpoint) {
+    return MessageModel.countDocuments(messagesAfter(chatId, after)).exec();
+  }
+
+  /** Lists the oldest messages after the optional checkpoint, in chronological order. */
+  async listAfter(chatId: string, after: MessageCheckpoint | undefined, limit: number) {
+    return MessageModel.find(messagesAfter(chatId, after)).sort({ createdAt: 1, _id: 1 }).limit(limit).exec();
+  }
+
   /** Deletes all messages belonging to a chat. */
   async deleteByChat(chatId: string): Promise<void> {
     await MessageModel.deleteMany({ chatId }).exec();
@@ -90,6 +129,46 @@ export class MessageDAO {
   /** Finds a message inside a chat. */
   async findByIdForChat(messageId: string, chatId: string) {
     return MessageModel.findOne({ _id: messageId, chatId }).exec();
+  }
+
+  /** Finds an assistant message only when it belongs to this user and chat. */
+  async findAssistantForUserInChat(messageId: string, chatId: string, userId: string) {
+    return MessageModel.findOne({ _id: messageId, chatId, userId, role: 'assistant' }).exec();
+  }
+
+  /** Saves a translation once, without replacing a cached result or racing regenerated content. */
+  async saveTranslation(input: {
+    messageId: string;
+    chatId: string;
+    userId: string;
+    content: string;
+    language: TranslationLanguage;
+    translation: string;
+  }): Promise<string | null> {
+    const key = `translations.${input.language}`;
+    const updated = await MessageModel.findOneAndUpdate(
+      {
+        _id: input.messageId,
+        chatId: input.chatId,
+        userId: input.userId,
+        role: 'assistant',
+        content: input.content,
+        [key]: { $exists: false },
+      },
+      { $set: { [key]: input.translation } },
+      { new: true, runValidators: true },
+    ).exec();
+
+    if (updated) return updated.translations?.get(input.language) ?? null;
+
+    const current = await MessageModel.findOne({
+      _id: input.messageId,
+      chatId: input.chatId,
+      userId: input.userId,
+      role: 'assistant',
+      content: input.content,
+    }).exec();
+    return current?.translations?.get(input.language) ?? null;
   }
 
   /** Gets messages up to the selected message in order. */
@@ -128,7 +207,9 @@ export class MessageDAO {
     userId: string;
     content: string;
     toolsUsed: string[];
+    toolSteps: ToolStep[];
     usage?: TokenUsage;
+    sources?: WebSource[];
   }) {
     return MessageModel.findOneAndUpdate(
       {
@@ -141,9 +222,14 @@ export class MessageDAO {
         $set: {
           content: input.content,
           toolsUsed: input.toolsUsed,
+          toolSteps: input.toolSteps,
           ...(input.usage ? { usage: input.usage } : {}),
+          sources: input.sources,
         },
-        ...(!input.usage ? { $unset: { usage: 1 } } : {}),
+        $unset: {
+          translations: 1,
+          ...(!input.usage ? { usage: 1 } : {}),
+        },
       },
       { new: true, runValidators: true },
     ).exec();

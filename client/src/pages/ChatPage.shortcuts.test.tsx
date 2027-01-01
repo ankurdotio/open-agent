@@ -16,12 +16,13 @@ function Path() {
 }
 
 function renderChat() {
+  const mockOnChatActivityChange = vi.fn();
   render(
     <MemoryRouter initialEntries={['/chats/chat-1']}>
       <ThemeProvider>
         <Routes>
-          <Route path="/chats" element={<ChatPage />} />
-          <Route path="/chats/:chatId" element={<ChatPage />} />
+          <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+          <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
         </Routes>
         <Path />
       </ThemeProvider>
@@ -35,7 +36,11 @@ const path = () => screen.getByTestId('path').textContent;
 
 describe('keyboard shortcuts', () => {
   beforeEach(() => {
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    vi.stubGlobal('matchMedia', () => ({
+  matches: false,
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
 
     // Fake server: no real network calls
     const chat = { id: 'chat-1', title: 'Old chat', updatedAt: new Date().toISOString(), disabledTools: [] };
@@ -105,7 +110,9 @@ describe('keyboard shortcuts', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
     const user = renderChat();
     await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
-    expect(screen.getAllByText(key)).toHaveLength(2);
+    expect(screen.getAllByText(key)).toHaveLength(3);
+    const switcher = screen.getByText('Quick switcher', { selector: 'dt' });
+    expect(switcher.parentElement).toHaveTextContent(`Quick switcher${key}K`);
     vi.restoreAllMocks();
   });
 

@@ -4,6 +4,8 @@ import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { describe, expect, it, vi } from 'vitest';
 import type { buildAgent } from '../agent/agent.js';
+import type { SummaryAgent } from '../agent/summaryAgent.js';
+import type { FollowUpAgent } from '../agent/followUpAgent.js';
 import type { TitleAgent } from '../agent/titleAgent.js';
 import type { ChatDAO } from '../DAO/chat.dao.js';
 import type { MessageDAO } from '../DAO/message.dao.js';
@@ -70,7 +72,7 @@ async function makeRequest(content: string, userId: string) {
 }
 
 describe('ChatController sendMessage abort handling', () => {
-  it('aborts the signal and does not save an assistant message when a client disconnects mid-stream and the agent stops quietly', async () => {
+  it('aborts the signal, saves no assistant message, and starts no title or suggestions when a client disconnects mid-stream and the agent stops quietly', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
     const chatId = new mongoose.Types.ObjectId();
     const createMessage = vi.fn().mockImplementation(async (input: { role: 'user' | 'assistant'; content: string }) => ({
@@ -88,7 +90,7 @@ describe('ChatController sendMessage abort handling', () => {
 
     const messages = {
       create: createMessage,
-      findRecentForChat: vi.fn().mockResolvedValue([{ role: 'user', content: 'Hello' }]),
+      findRecentForChat: vi.fn().mockResolvedValue([{ _id: new mongoose.Types.ObjectId(), role: 'user', content: 'Hello' }]),
       findFirstUserMessage: vi.fn().mockResolvedValue({ content: 'Hello' }),
     } as unknown as MessageDAO;
 
@@ -110,12 +112,16 @@ describe('ChatController sendMessage abort handling', () => {
       }),
     } as unknown as Agent;
 
-    const titleAgent = {} as TitleAgent;
+    const getTitleAgent = vi.fn(() => ({}) as TitleAgent);
+    const getFollowUpAgent = vi.fn(() => ({}) as FollowUpAgent);
     const controller = new ChatController(
       () => fakeAgent,
-      () => titleAgent,
+      getTitleAgent,
+      () => ({ invoke: vi.fn() }) as unknown as SummaryAgent,
       chats,
       messages,
+      undefined,
+      getFollowUpAgent,
     );
 
     let disconnected = false;
@@ -133,6 +139,8 @@ describe('ChatController sendMessage abort handling', () => {
     expect(createMessage).toHaveBeenCalledTimes(1);
     expect(createMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', content: 'Hello' }));
     expect(res.chunks.join('')).not.toContain('event: done');
+    expect(getTitleAgent).not.toHaveBeenCalled();
+    expect(getFollowUpAgent).not.toHaveBeenCalled();
   });
 
   it('does not complete or save generation when a client disconnects before the close listener is registered', async () => {
@@ -158,7 +166,7 @@ describe('ChatController sendMessage abort handling', () => {
       findRecentForChat: vi.fn().mockImplementation(async () => {
         // Client disconnects during the DB calls, before res.on('close', onClose) is registered.
         res.disconnect();
-        return [{ role: 'user', content: 'Hello' }];
+        return [{ _id: new mongoose.Types.ObjectId(), role: 'user', content: 'Hello' }];
       }),
       findFirstUserMessage: vi.fn().mockResolvedValue({ content: 'Hello' }),
     } as unknown as MessageDAO;
@@ -169,13 +177,17 @@ describe('ChatController sendMessage abort handling', () => {
       })();
     });
     const fakeAgent = { stream: streamSpy } as unknown as Agent;
-    const titleAgent = {} as TitleAgent;
+    const getTitleAgent = vi.fn(() => ({}) as TitleAgent);
+    const getFollowUpAgent = vi.fn(() => ({}) as FollowUpAgent);
 
     const controller = new ChatController(
       () => fakeAgent,
-      () => titleAgent,
+      getTitleAgent,
+      () => ({ invoke: vi.fn() }) as unknown as SummaryAgent,
       chats,
       messages,
+      undefined,
+      getFollowUpAgent,
     );
 
     const req = await makeRequest('Hello', userId);
@@ -185,9 +197,11 @@ describe('ChatController sendMessage abort handling', () => {
     expect(createMessage).toHaveBeenCalledTimes(1);
     expect(createMessage).toHaveBeenCalledWith(expect.objectContaining({ role: 'user', content: 'Hello' }));
     expect(res.chunks.join('')).not.toContain('event: done');
+    expect(getTitleAgent).not.toHaveBeenCalled();
+    expect(getFollowUpAgent).not.toHaveBeenCalled();
   });
 
-  it('does not start title generation if the client disconnects while saving the completed assistant message', async () => {
+  it('does not start title or suggestion generation if the client disconnects while saving the completed assistant message', async () => {
     const userId = new mongoose.Types.ObjectId().toString();
     const chatId = new mongoose.Types.ObjectId();
     const res = new FakeResponse();
@@ -215,7 +229,7 @@ describe('ChatController sendMessage abort handling', () => {
     const findFirstUserMessage = vi.fn().mockResolvedValue({ content: 'Hello' });
     const messages = {
       create: createMessage,
-      findRecentForChat: vi.fn().mockResolvedValue([{ role: 'user', content: 'Hello' }]),
+      findRecentForChat: vi.fn().mockResolvedValue([{ _id: new mongoose.Types.ObjectId(), role: 'user', content: 'Hello' }]),
       findFirstUserMessage,
     } as unknown as MessageDAO;
 
@@ -228,13 +242,17 @@ describe('ChatController sendMessage abort handling', () => {
     } as unknown as Agent;
 
     const titleInvoke = vi.fn();
-    const titleAgent = { invoke: titleInvoke } as unknown as TitleAgent;
+    const getTitleAgent = vi.fn(() => ({ invoke: titleInvoke }) as unknown as TitleAgent);
+    const getFollowUpAgent = vi.fn(() => ({}) as FollowUpAgent);
 
     const controller = new ChatController(
       () => fakeAgent,
-      () => titleAgent,
+      getTitleAgent,
+      () => ({ invoke: vi.fn() }) as unknown as SummaryAgent,
       chats,
       messages,
+      undefined,
+      getFollowUpAgent,
     );
 
     const req = await makeRequest('Hello', userId);
@@ -244,5 +262,6 @@ describe('ChatController sendMessage abort handling', () => {
     expect(findFirstUserMessage).not.toHaveBeenCalled();
     expect(titleInvoke).not.toHaveBeenCalled();
     expect(updateTitleIfCurrent).not.toHaveBeenCalled();
+    expect(getFollowUpAgent).not.toHaveBeenCalled();
   });
 });

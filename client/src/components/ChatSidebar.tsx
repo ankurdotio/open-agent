@@ -1,20 +1,20 @@
-
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import type { Chat } from '../api/chats.ts';
 import { groupChatsByDate } from '../utils/groupChatsByDate.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { Skeleton } from './Skeleton.tsx';
-
 type Props = {
   chats: Chat[];
   status?: 'loading' | 'loaded' | 'failed';
   chatId?: string;
   userName?: string;
   open: boolean;
+  drawerRef?: RefObject<HTMLElement | null>;
   collapsed: boolean;
   onNewChat: () => void;
+  onOpenSwitcher: () => void;
   onRenameChat: (chatId: string, title: string) => Promise<void>;
   onPinChat: (chatId: string, pinned: boolean) => Promise<void>;
   onSignOut: () => void;
@@ -57,8 +57,10 @@ export function ChatSidebar({
   chatId,
   userName,
   open,
+  drawerRef,
   collapsed,
   onNewChat,
+  onOpenSwitcher,
   onRenameChat,
   onPinChat,
   onSignOut,
@@ -257,29 +259,25 @@ export function ChatSidebar({
         <button
           aria-label="Close menu"
           onClick={onClose}
-          className="fixed inset-0 z-10 bg-overlay md:hidden"
+          className="fixed inset-0 z-10 bg-overlay md:hidden print:hidden"
         />
       )}
-
       <aside
-        className={`${open ? 'translate-x-0' : '-translate-x-full max-md:invisible'} ${
-          collapsed ? 'md:hidden' : ''
-        } fixed inset-y-0 left-0 z-20 flex w-72 flex-col bg-sidebar px-4 py-5 transition-[translate,visibility] md:static md:translate-x-0`}
+        role={window.matchMedia('(max-width: 767px)').matches && open ? 'dialog' : undefined}
+        aria-modal={window.matchMedia('(max-width: 767px)').matches && open ? true : undefined}
+        aria-label={window.matchMedia('(max-width: 767px)').matches && open ? 'Chat sidebar' : undefined}
+        tabIndex={-1}
+        ref={drawerRef}
+        className={`${open ? 'translate-x-0' : '-translate-x-full max-md:invisible'} ${collapsed ? 'md:hidden' : ''} fixed inset-y-0 left-0 z-20 flex w-72 flex-col bg-sidebar px-4 py-5 transition-[translate,visibility] md:static md:translate-x-0 print:hidden`}
       >
         <div className="mb-6 flex items-center justify-between pl-2">
-          <Link
-            to="/chats"
-            onClick={onClose}
-            className="font-display text-2xl tracking-tight"
-          >
+          <Link to="/chats" onClick={onClose} className="font-display text-2xl tracking-tight">
             QuietChat
           </Link>
-
           <IconButton label="Close sidebar" onClick={onCollapse}>
             <Icon name="panel" />
           </IconButton>
         </div>
-
         <button
           onClick={onNewChat}
           className="flex h-12 items-center justify-center gap-2 rounded-full bg-accent font-medium text-accent-text transition-colors hover:bg-accent-hover"
@@ -288,14 +286,26 @@ export function ChatSidebar({
           New chat
         </button>
 
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+k Meta+k"
+          onClick={onOpenSwitcher}
+          className="mt-3 flex min-h-10 items-center gap-2 rounded-full px-4 text-sm hover:bg-hover"
+        >
+          <Icon name="search" className="size-4" />
+          Quick switcher
+          <kbd aria-hidden="true" className="ml-auto rounded-md bg-surface px-2 py-1 font-sans text-xs text-muted">
+            {/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}
+          </kbd>
+        </button>
+
         <label className="relative mt-4 block">
           <span className="sr-only">Search chats</span>
-
           <Icon
             name="search"
             className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted"
           />
-
           <input
             type="search"
             value={query}
