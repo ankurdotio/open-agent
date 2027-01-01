@@ -9,6 +9,8 @@ QuietChat is a small AI chat app. Students add tools and features through GitHub
 3. Fork the repository, clone your fork, and add this repository as `upstream`. This keeps your work separate from the class repository.
 4. Create a branch such as `issue-12-word-count`. Branches keep separate tasks easy to review.
 5. Run the app and read the files named in the issue. Change only what the issue asks for.
+   For local demo chats, run `npm run seed` from `server/`; it prints the demo login credentials.
+   The command replaces only that demo account's data and refuses production or remote databases unless `--force-remote` is passed.
 6. Run typecheck, lint, and tests in every changed package. Tests must not call a real API, LLM, or database.
 7. Commit your changes, push your branch to your fork, and open a PR with `Closes #<issue-number>` in its description. This links your work to the claimed issue.
 8. Reply to review comments and push fixes. A maintainer merges the PR after CI and review pass.
@@ -36,33 +38,37 @@ QuietChat is a small AI chat app. Students add tools and features through GitHub
 
 When a claim is refused, the bot replies with one of these messages:
 
-| Situation | Bot reply |
-| --- | --- |
-| The issue is closed | This issue is closed, so it can't be claimed. |
-| The issue is already claimed | This issue is already claimed by @login. If it's released, it gets `status: available` again. |
-| A claimed or in-review label is present but there's no assignee | This issue is already claimed. |
-| The wave hasn't opened | Claiming for this issue hasn't opened yet. Check Discord for the time. |
+| Situation                                                                | Bot reply                                                                                                                                                   |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The issue is closed                                                      | This issue is closed, so it can't be claimed.                                                                                                               |
+| The issue is already claimed                                             | This issue is already claimed by @login. If it's released, it gets `status: available` again.                                                               |
+| A claimed or in-review label is present but there's no assignee          | This issue is already claimed.                                                                                                                              |
+| The wave hasn't opened                                                   | Claiming for this issue hasn't opened yet. Check Discord for the time.                                                                                      |
 | Claim notes are on and the note is missing or shorter than 30 characters | Please say what you will build, in at least 30 characters after `/claim` in the same comment. Post a new comment like this: (followed by the example above) |
-| You already hold an issue | You already have an active claim: #N. Please finish or release it first. |
-| You released this issue recently | You can claim this issue again after (date and time in IST). |
-| A `good first issue` when you already have a merged PR | Good first issues are for students who haven't had a PR merged yet. You have N merged, so try a `level: medium` issue. |
-| You need more merged PRs for this level | This issue needs N merged pull requests; you have M. Try an issue labelled (the hardest level you can claim, e.g. `good first issue`). |
+| You already hold an issue                                                | You already have an active claim: #N. Please finish or release it first.                                                                                    |
+| You released this issue recently                                         | You can claim this issue again after (date and time in IST).                                                                                                |
+| A `good first issue` when you already have a merged PR                   | Good first issues are for students who haven't had a PR merged yet. You have N merged, so try a `level: medium` issue.                                      |
+| You need more merged PRs for this level                                  | This issue needs N merged pull requests; you have M. Try an issue labelled (the hardest level you can claim, e.g. `good first issue`).                      |
 
 ## Adding a tool
 
 A tool is a small, focused function the agent can call. Follow the "Adding a tool" rules in [`AGENTS.md`](AGENTS.md#adding-a-tool). For example, a keyless word counter can be implemented in one file:
 
 ```ts
-import { tool } from 'langchain';
-import { z } from 'zod';
+import { tool } from "langchain";
+import { z } from "zod";
 
 export default tool(
-  async ({ text }) => `Word count: ${text.trim().split(/\s+/).filter(Boolean).length}`,
+  async ({ text }) =>
+    `Word count: ${text.trim().split(/\s+/).filter(Boolean).length}`,
   {
-    name: 'word_count',
-    description: 'Count the words in text when the user asks how many words it contains.',
+    name: "word_count",
+    description:
+      "Count the words in text when the user asks how many words it contains.",
     schema: z.object({
-      text: z.string().describe('Text to count. Example: "QuietChat helps students learn."'),
+      text: z
+        .string()
+        .describe('Text to count. Example: "QuietChat helps students learn."'),
     }),
   },
 );
