@@ -132,6 +132,98 @@ vi.stubGlobal('matchMedia', () => ({
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
   });
 
+  describe('quote selection', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    function selectQuote(element: HTMLElement, text: string) {
+      const range = {
+        getBoundingClientRect: () => ({ bottom: 40, left: 20 } as DOMRect),
+      } as Range;
+      const selection = Object.create(Selection.prototype) as Selection;
+      Object.defineProperties(selection, {
+        anchorNode: { configurable: true, value: element },
+        focusNode: { configurable: true, value: element },
+        isCollapsed: { configurable: true, value: false },
+        rangeCount: { configurable: true, value: 1 },
+        toString: { configurable: true, value: () => text },
+        getRangeAt: { configurable: true, value: () => range },
+      });
+      const getSelection = vi.spyOn(window, 'getSelection').mockReturnValue(selection);
+      fireEvent(document, new Event('selectionchange'));
+      return getSelection;
+    }
+
+    it('sends the selected quote as Markdown and clears the preview after sending', async () => {
+      const requestBodies: Array<Record<string, unknown>> = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (url === '/api/conversation' && init?.method === 'POST') {
+            requestBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+            return new Response(
+              'event: done\ndata: {"messageId":"reply-2","text":"Here is the explanation.","toolsUsed":[]}\n\n',
+            );
+          }
+          if (url === '/api/conversation') {
+            return Response.json({ success: true, data: { conversations: chats } });
+          }
+          if (url === '/api/conversation/chat-1/messages') {
+            return Response.json({
+              success: true,
+              data: {
+                messages: [{
+                  id: 'message-1',
+                  role: 'assistant',
+                  content: 'Kyoto is mild this weekend.',
+                }],
+              },
+            });
+          }
+          if (url === '/api/conversation/chat-2/messages') {
+            return Response.json({ success: true, data: { messages: [] } });
+          }
+          throw new Error(`Unexpected request: ${url}`);
+        }),
+      );
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      const answer = await screen.findByText('Kyoto is mild this weekend.');
+      const getSelection = selectQuote(answer, 'mild this weekend');
+
+      await user.click(screen.getByRole('button', { name: 'Quote' }));
+      expect(screen.getByRole('button', { name: 'Remove quote' })).toBeInTheDocument();
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Explain this{Enter}');
+      await waitFor(() => expect(requestBodies).toHaveLength(1));
+
+      expect(requestBodies[0]).toMatchObject({
+        content: '> mild this weekend\n\nExplain this',
+        conversationId: 'chat-1',
+      });
+      expect(screen.queryByRole('button', { name: 'Remove quote' })).not.toBeInTheDocument();
+      getSelection.mockRestore();
+    });
+
+    it('clears the selected quote when opening another chat', async () => {
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      const answer = await screen.findByText('Kyoto is mild this weekend.');
+      const getSelection = selectQuote(answer, 'mild this weekend');
+
+      await user.click(screen.getByRole('button', { name: 'Quote' }));
+      expect(screen.getByRole('button', { name: 'Remove quote' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Remove quote' })).not.toBeInTheDocument();
+      });
+      getSelection.mockRestore();
+    });
+  });
+
   describe('quick switcher', () => {
     beforeEach(() => {
       // jsdom does not implement native modal dialogs.

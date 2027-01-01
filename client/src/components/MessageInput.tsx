@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, 
 import type { ChatAttachment } from '../api/chats.ts';
 import type { SpeechRecognitionStatus } from '../hooks/useSpeechRecognition.ts';
 import { Icon } from './Icon.tsx';
+import { buildQuotedMessage, MAX_MESSAGE_LENGTH } from '../utils/quoteMessage.ts';
 
 type VoiceControl = {
   supported: boolean;
@@ -11,6 +12,8 @@ type VoiceControl = {
   abortedByCallerRef?: { readonly current: boolean };
 };
 
+
+
 type Props = {
   value: string;
   busy: boolean;
@@ -18,15 +21,16 @@ type Props = {
   sendBlocked?: boolean;
   attachment?: ChatAttachment;
   attachmentResetKey?: string;
+  quote?: string | null;
   inputRef?: Ref<HTMLTextAreaElement>;
   voice?: VoiceControl;
   onChange: (value: string) => void;
   onAttachmentChange?: (attachment: ChatAttachment | undefined) => void;
+  onRemoveQuote?: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onStop?: () => void;
 };
 
-const MESSAGE_LIMIT = 4_000;
 
 const LISTENING_BARS = [
   { height: 'h-3', delay: '0ms' },
@@ -45,18 +49,25 @@ export function MessageInput({
   sendBlocked,
   attachment,
   attachmentResetKey,
+  quote,
   inputRef,
   voice,
   onChange,
   onAttachmentChange,
+  onRemoveQuote,
   onSubmit,
   onStop,
 }: Props) {
   const counterId = useId();
-  const length = Array.from(value.trim()).length;
+  const trimmedValue = value.trim();
+  const hasText = trimmedValue.length > 0;
+  const length = Array.from(buildQuotedMessage(quote ?? '', trimmedValue)).length;
   const showCounter = length >= 3_500;
-  const excess = length - MESSAGE_LIMIT;
+  const excess = length - MAX_MESSAGE_LENGTH;
   const overLimit = excess > 0;
+  const overLimitMessage = quote
+    ? 'Quote and message exceed the character limit.'
+    : 'Message exceeds the character limit.';
   const announcement = useRef<HTMLSpanElement>(null);
   const wasOverLimit = useRef(overLimit);
 
@@ -65,9 +76,9 @@ export function MessageInput({
     if (wasOverLimit.current === overLimit || !announcement.current) return;
     wasOverLimit.current = overLimit;
     announcement.current.textContent = overLimit
-      ? 'Message exceeds the character limit.'
+      ? overLimitMessage
       : 'Message is back within the character limit.';
-  }, [overLimit]);
+  }, [overLimit, overLimitMessage]);
   const voiceStatus = voice?.status ?? 'idle';
   const isListening = voiceStatus === 'listening';
   const isProcessing = voiceStatus === 'processing';
@@ -78,6 +89,10 @@ export function MessageInput({
   const [attachmentError, setAttachmentError] = useState('');
   const attachmentReadId = useRef(0);
   const prevStatusRef = useRef<SpeechRecognitionStatus>(voiceStatus);
+
+  useEffect(() => {
+    if (quote) textareaRef.current?.focus();
+  }, [quote]);
 
   useLayoutEffect(() => () => {
     attachmentReadId.current += 1;
@@ -212,6 +227,21 @@ export function MessageInput({
 
   return (
     <>
+      {quote && (
+        <div className="mx-auto mb-2 flex max-w-3xl items-start gap-2 rounded-lg bg-field p-3">
+          <p className="line-clamp-2 min-w-0 flex-1 overflow-hidden whitespace-pre-wrap text-sm text-muted">
+            {quote}
+          </p>
+          <button
+            type="button"
+            aria-label="Remove quote"
+            onClick={onRemoveQuote}
+            className="shrink-0 rounded-lg px-2 py-1 text-sm text-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            Remove
+          </button>
+        </div>
+      )}
       {attachment && (
         <div className="mx-auto mb-2 max-w-3xl px-2">
           <div className="flex items-center gap-2">
@@ -237,8 +267,10 @@ export function MessageInput({
       <span ref={announcement} className="sr-only" aria-live="polite" />
       {showCounter && (
         <p id={counterId} className={`mx-auto mb-2 max-w-3xl px-2 text-right text-sm ${overLimit ? 'text-danger' : 'text-muted'}`}>
-          {length.toLocaleString('en-US')} / {MESSAGE_LIMIT.toLocaleString('en-US')}
-          {overLimit && ` · Remove ${excess.toLocaleString('en-US')} ${excess === 1 ? 'character' : 'characters'}.`}
+          {length.toLocaleString('en-US')} / {MAX_MESSAGE_LENGTH.toLocaleString('en-US')}
+          {overLimit && (quote
+            ? ' · Quote and message exceed the 4,000 character limit. Shorten the message or remove the quote.'
+            : ` · Remove ${excess.toLocaleString('en-US')} ${excess === 1 ? 'character' : 'characters'}.`)}
         </p>
       )}
       <form onSubmit={overLimit ? (event) => event.preventDefault() : onSubmit}
@@ -305,7 +337,7 @@ export function MessageInput({
               key="send"
               type="submit"
               aria-label="Send message"
-              disabled={busy || sendBlocked || isVoiceActive || !length || overLimit}
+              disabled={busy || sendBlocked || isVoiceActive || !hasText || overLimit}
               className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40"
             >
               <Icon name="arrow-up" />

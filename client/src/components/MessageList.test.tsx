@@ -22,6 +22,7 @@ function renderMessages(
   busy = false,
   onRegenerate = vi.fn(),
   userName?: string,
+  onQuote?: (quote: string) => void,
 ) {
   return render(
     <MessageList
@@ -32,8 +33,35 @@ function renderMessages(
       onSuggestion={vi.fn()}
       onBranch={onBranch}
       onRegenerate={onRegenerate}
+      onQuote={onQuote}
     />,
   );
+}
+
+function makeSelection(
+  anchorNode: Node,
+  focusNode: Node,
+  text: string,
+  isCollapsed = false,
+): Selection {
+  const range = {
+    getBoundingClientRect: () => ({ bottom: 40, left: 20 } as DOMRect),
+  } as Range;
+  const selection = Object.create(Selection.prototype) as Selection;
+  Object.defineProperties(selection, {
+    anchorNode: { configurable: true, value: anchorNode },
+    focusNode: { configurable: true, value: focusNode },
+    isCollapsed: { configurable: true, value: isCollapsed },
+    rangeCount: { configurable: true, value: isCollapsed ? 0 : 1 },
+    toString: { configurable: true, value: () => text },
+    getRangeAt: { configurable: true, value: () => range },
+  });
+  return selection;
+}
+
+function dispatchSelectionChange(selection: Selection) {
+  vi.spyOn(window, 'getSelection').mockReturnValue(selection);
+  fireEvent(document, new Event('selectionchange'));
 }
 
 describe('MessageList', () => {
@@ -652,6 +680,103 @@ describe('MessageList web search sources', () => {
     ]);
     const links = screen.getAllByRole('link');
     expect(links.every((link) => link.getAttribute('href') === 'https://example.com/one')).toBe(true);
+  });
+});
+
+describe('MessageList quote selection', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows the button for a selection in one finished assistant answer and passes the quote on click', async () => {
+    const onQuote = vi.fn();
+    renderMessages(
+      [assistantMessage('Quote this answer')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      onQuote,
+    );
+    const answer = screen.getByText('Quote this answer');
+
+    dispatchSelectionChange(makeSelection(answer, answer, 'Quote this answer'));
+
+    const button = screen.getByRole('button', { name: 'Quote' });
+    expect(button).toHaveStyle({ top: '48px', left: '20px' });
+
+    await userEvent.setup().click(button);
+
+    expect(onQuote).toHaveBeenCalledWith('Quote this answer');
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button for a user message selection', () => {
+    renderMessages(
+      [userMessage('User message')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      vi.fn(),
+    );
+    const message = screen.getByText('User message');
+
+    dispatchSelectionChange(makeSelection(message, message, 'User message'));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button when the selection crosses assistant answers', () => {
+    const first = { ...assistantMessage('First answer'), id: 'assistant-one' };
+    const second = { ...assistantMessage('Second answer'), id: 'assistant-two' };
+    renderMessages([first, second], undefined, false, undefined, undefined, vi.fn());
+
+    dispatchSelectionChange(makeSelection(
+      screen.getByText('First answer'),
+      screen.getByText('Second answer'),
+      'First answer Second answer',
+    ));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button for a pending assistant message', () => {
+    const pending = { ...assistantMessage('Still generating'), id: 'assistant-pending' };
+    renderMessages([pending], undefined, true, undefined, undefined, vi.fn());
+    const answer = screen.getByText('Still generating');
+
+    dispatchSelectionChange(makeSelection(answer, answer, 'Still generating'));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('hides the button when the selection is cleared or the chat scrolls', () => {
+    renderMessages(
+      [assistantMessage('Quote this answer')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      vi.fn(),
+    );
+    const answer = screen.getByText('Quote this answer');
+    const selected = makeSelection(answer, answer, 'Quote this answer');
+    const getSelection = vi.spyOn(window, 'getSelection').mockReturnValue(selected);
+
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.getByRole('button', { name: 'Quote' })).toBeInTheDocument();
+
+    getSelection.mockReturnValue(makeSelection(answer, answer, '', true));
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+
+    getSelection.mockReturnValue(selected);
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.getByRole('button', { name: 'Quote' })).toBeInTheDocument();
+
+    fireEvent.scroll(document);
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
   });
 });
 
