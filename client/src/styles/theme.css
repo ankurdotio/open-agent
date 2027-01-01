@@ -235,6 +235,17 @@ html[data-theme='dark'] {
     margin: 1.5rem 0;
     border-color: var(--hover);
   }
+
+  .markdown-content .katex-display {
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0.5rem 0;
+  }
+
+  .markdown-content .katex {
+    font-size: 1.05em;
+  }
 }
 
 @keyframes listening-bar {

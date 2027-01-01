@@ -8,6 +8,10 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import { Skeleton } from './Skeleton.tsx';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
+import { normalizeMath } from '../utils/normalizeMath.ts';
 
 type ActiveTool = { name: string; status: 'started' | 'finished' };
 
@@ -147,13 +151,14 @@ function AssistantMessage({
       {message.content && (
         <div className="markdown-content leading-8">
           <ReactMarkdown
-            rehypePlugins={[rehypeHighlight]}
+            remarkPlugins={[remarkMath]}
+            rehypePlugins={[rehypeKatex, rehypeHighlight]}
             components={{
               pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
               img: () => null,
             }}
           >
-            {message.content}
+            {normalizeMath(message.content)}
           </ReactMarkdown>
         </div>
       )}

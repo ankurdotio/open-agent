@@ -16,12 +16,7 @@ const userMessage = (content: string): Message => ({
   content,
 });
 
-function renderMessages(
-  messages: Message[],
-  onBranch = vi.fn(),
-  busy = false,
-  onRegenerate = vi.fn(),
-) {
+function renderMessages(messages: Message[], onBranch = vi.fn(), busy = false, onRegenerate = vi.fn()) {
   return render(
     <MessageList
       messages={messages}
@@ -130,13 +125,51 @@ describe('MessageList Markdown rendering', () => {
     expect(screen.getByText('important').tagName).toBe('STRONG');
   });
 
+  it('renders inline mathematical expressions', () => {
+    const { container } = renderMessages([assistantMessage('The formula is \\(x^2 + y^2 = z^2\\).')]);
+
+    expect(container.querySelector('.katex')).toBeInTheDocument();
+    expect(container.querySelector('.katex-display')).not.toBeInTheDocument();
+  });
+
+  it('renders block mathematical expressions', () => {
+    const { container } = renderMessages([assistantMessage('Formula:\n\n\\[x^2 + y^2 = z^2\\]')]);
+
+    expect(container.querySelector('.katex-display')).toBeInTheDocument();
+  });
+
+  it('does not crash when rendering malformed mathematical expressions', () => {
+    expect(() => renderMessages([assistantMessage('Invalid formula: \\[\\frac{1}{\\]')])).not.toThrow();
+  });
+
+  it('handles incomplete mathematical expressions during streaming', () => {
+    expect(() => renderMessages([assistantMessage('The formula is \\(x^2 +')])).not.toThrow();
+  });
+
+  it('renders mathematical expressions after streaming completes', () => {
+    const { rerender, container } = renderMessages([assistantMessage('The formula is \\(x^2 +')]);
+
+    expect(container.querySelector('.katex')).not.toBeInTheDocument();
+
+    rerender(
+      <MessageList
+        messages={[assistantMessage('The formula is \\(x^2 + y^2\\).')]}
+        busy={false}
+        activeTools={[]}
+        onSuggestion={vi.fn()}
+        onBranch={vi.fn()}
+        onRegenerate={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector('.katex')).toBeInTheDocument();
+  });
+
   it('keeps user messages as plain text', () => {
     renderMessages([userMessage('# Hello **world**')]);
 
     expect(screen.getByText('# Hello **world**')).toBeInTheDocument();
-    expect(
-      screen.queryByRole('heading', { name: 'Hello world' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Hello world' })).not.toBeInTheDocument();
   });
 
   it('renders fenced code with syntax highlighting', () => {
@@ -158,9 +191,7 @@ describe('MessageList Markdown rendering', () => {
       value: { writeText },
     });
 
-    renderMessages([
-      assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
-    ]);
+    renderMessages([assistantMessage('Example:\n\n```js\nconst answer = 42;\n```')]);
 
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
 
@@ -177,9 +208,7 @@ describe('MessageList Markdown rendering', () => {
       value: { writeText },
     });
 
-    renderMessages([
-      assistantMessage('```js\nconst answer = 42;\n```'),
-    ]);
+    renderMessages([assistantMessage('```js\nconst answer = 42;\n```')]);
 
     const copyButton = screen.getByRole('button', { name: 'Copy code' });
 
@@ -199,11 +228,7 @@ describe('MessageList Markdown rendering', () => {
       value: { writeText },
     });
 
-    renderMessages([
-      assistantMessage(
-        '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
-      ),
-    ]);
+    renderMessages([assistantMessage('```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```')]);
 
     const copyButtons = screen.getAllByRole('button', {
       name: 'Copy code',
@@ -228,9 +253,7 @@ describe('MessageList Markdown rendering', () => {
     renderMessages([assistantMessage('<img src=x onerror=alert(1)>')]);
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: 'Copy code' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
   });
 });
 
@@ -241,9 +264,7 @@ describe('MessageList branching', () => {
 
     renderMessages([userMessage('Hello')], onBranch);
 
-    await user.click(
-      screen.getByRole('button', { name: 'Branch from this message' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Branch from this message' }));
 
     expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439012');
   });
@@ -254,74 +275,39 @@ describe('MessageList branching', () => {
 
     renderMessages([assistantMessage('Hello')], onBranch);
 
-    await user.click(
-      screen.getByRole('button', { name: 'Branch from this message' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Branch from this message' }));
 
     expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
   });
 
   it('hides branch buttons while a response is generating', () => {
-    renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      true,
-    );
+    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), true);
 
-    expect(
-      screen.queryByRole('button', { name: 'Branch from this message' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Branch from this message' })).not.toBeInTheDocument();
   });
 });
 
 describe('MessageList regeneration', () => {
   it('shows regenerate for the latest assistant response', () => {
-    renderMessages([
-      userMessage('Hello'),
-      assistantMessage('Response'),
-    ]);
+    renderMessages([userMessage('Hello'), assistantMessage('Response')]);
 
-    expect(
-      screen.getByRole('button', { name: 'Regenerate answer' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument();
   });
 
   it('calls onRegenerate with the latest assistant message ID', async () => {
     const user = userEvent.setup();
     const onRegenerate = vi.fn();
 
-    renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      false,
-      onRegenerate,
-    );
+    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), false, onRegenerate);
 
-    await user.click(
-      screen.getByRole('button', { name: 'Regenerate answer' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Regenerate answer' }));
 
     expect(onRegenerate).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
   });
 
   it('does not show regenerate while a response is generating', () => {
-    renderMessages(
-      [
-        userMessage('Hello'),
-        assistantMessage('Response'),
-      ],
-      vi.fn(),
-      true,
-    );
+    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), true);
 
-    expect(
-      screen.queryByRole('button', { name: 'Regenerate answer' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
   });
 });

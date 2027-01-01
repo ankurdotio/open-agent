@@ -7,7 +7,7 @@ describe('normalizeMath', () => {
   });
 
   it('converts block LaTeX delimiters', () => {
-    expect(normalizeMath('\\[x + y = z\\]')).toBe('$$x + y = z$$');
+    expect(normalizeMath('\\[x + y = z\\]')).toBe('\n$$\nx + y = z\n$$\n');
   });
 
   it('preserves money values', () => {
@@ -16,6 +16,10 @@ describe('normalizeMath', () => {
 
   it('preserves inline code', () => {
     expect(normalizeMath('Use `\\(x + y\\)` here.')).toBe('Use `\\(x + y\\)` here.');
+  });
+
+  it('preserves delimiters inside multi-backtick inline code', () => {
+    expect(normalizeMath('Use ``\\(x + y\\)`` here.')).toBe('Use ``\\(x + y\\)`` here.');
   });
 
   it('preserves fenced code blocks', () => {
