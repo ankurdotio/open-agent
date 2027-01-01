@@ -9,15 +9,11 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import { Skeleton } from './Skeleton.tsx';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
-<<<<<<< HEAD
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { normalizeMath } from '../utils/normalizeMath.ts';
-=======
 import { TranslateMenu } from './TranslateMenu.tsx';
->>>>>>> origin/issue-214-latex-math
-
 
 type Greeting = {
   fromHour: number;
