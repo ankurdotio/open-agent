@@ -1,0 +1,27 @@
+{
+  "name": "open-agent",
+  "version": "1.0.0",
+  "description": "An open-source AI chat assistant whose abilities come from tools (plugins), starting with a calculator and current time. Users can sign up, log in, create chats, and send messages; a LangChain agent chooses tools when useful and streams its replies to the browser. Students contribute tools and features through claimed GitHub issues and pull requests.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+     "client": "npm run dev --prefix client",
+  "server": "npm run dev --prefix server",
+  "dev": "concurrently \"npm run server\" \"npm run client\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ankurdotio/open-agent.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/ankurdotio/open-agent/issues"
+  },
+  "homepage": "https://github.com/ankurdotio/open-agent#readme",
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
