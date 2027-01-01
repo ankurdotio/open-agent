@@ -7,6 +7,7 @@ import NotFoundPage from './pages/NotFoundPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import UpdatePrompt from './components/UpdatePrompt.tsx';
 import { useState } from 'react';
+import { UsagePage } from './pages/UsagePage.tsx';
 
 
 interface ProtectedChatProps {
@@ -33,6 +34,16 @@ function AppUpdates({ isChatActive }: { isChatActive: boolean }) {
   return <UpdatePrompt isChatActive={isChatActive} hasOfflineBanner={Boolean(chat && user && !loading)} />;
 }
 
+function ProtectedUsage() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <main className="grid min-h-screen place-items-center text-muted">Loading...</main>;
+  }
+
+  return user ? <UsagePage /> : <Navigate to="/login" replace />;
+}
+
 export default function App() {
   const [isChatActive, setIsChatActive] = useState(false);
   return (
@@ -44,6 +55,7 @@ export default function App() {
         <Route path="/chats" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/chats/:chatId" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/settings" element={<ProtectedSettings />} />
+        <Route path="/usage" element={<ProtectedUsage />} />
         <Route path="/" element={<Navigate to="/chats" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
