@@ -196,6 +196,12 @@ export function AppHeader({
         </IconButton>
       )}
 
+      <Link
+        to="/prompts"
+        className="rounded-full bg-field px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-hover"
+      >
+        Saved prompts
+      </Link>
       <ThemeToggle />
       <Link
         to="/settings"
