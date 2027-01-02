@@ -367,7 +367,10 @@ const AssistantMessage = memo(function AssistantMessage({
   onYes?: () => void;
   onBranch: (messageId: string) => void;
 }) {
-  const pending = message.id === 'assistant-pending' || message.id === 'assistant-regenerating';
+  const pending = message.id === 'assistant-pending'
+    || message.id.startsWith('assistant-pending-')
+    || message.id === 'assistant-regenerating';
+  const interrupted = message.interrupted === true;
   const liveSteps: DisplayStep[] = pending
     ? activeTools.map((tool) => ({
       key: tool.id,
@@ -397,6 +400,7 @@ const AssistantMessage = memo(function AssistantMessage({
           ))}
         </div>
       )}
+      {interrupted && <StatusChip>Interrupted</StatusChip>}
       {thinking && (
         <div className="mb-4 flex flex-wrap gap-2">
           <StatusChip active>Thinking…</StatusChip>

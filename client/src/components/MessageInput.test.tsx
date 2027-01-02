@@ -158,6 +158,37 @@ describe('MessageInput', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it('shows and removes an attached text file', async () => {
+    const user = userEvent.setup();
+    function ControlledInput() {
+      const [attachment, setAttachment] = useState<ChatAttachment>();
+      return (
+        <MessageInput value="Hello" busy={false} attachment={attachment}
+          onChange={() => undefined} onAttachmentChange={setAttachment}
+          onSubmit={(event) => event.preventDefault()} />
+      );
+    }
+    render(<ControlledInput />);
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('notes') });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.getByText(/This file is only sent with this message and isn’t saved/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove attachment' }));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+  });
+
+  it('rejects files that are not plain text', async () => {
+    renderInput();
+    const file = new File(['image'], 'photo.png', { type: 'image/png' });
+
+    fireEvent.change(screen.getByLabelText('Choose text file'), { target: { files: [file] } });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Only plain text (.txt) files are supported');
+  });
+
   it('hides the mic button when voice input is unsupported', () => {
     render(
       <MessageInput
