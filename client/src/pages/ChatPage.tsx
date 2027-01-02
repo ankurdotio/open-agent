@@ -6,6 +6,7 @@ import { ApiError } from '../api/client.ts';
 import { FindBar } from '../components/FindBar.tsx';
 import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
 import {
+  archiveChat,
   branchChat,
   getChat,
   listChats,
@@ -191,9 +192,14 @@ export function ChatPage({
   const { chatId } = useParams();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+
   const [chats, setChats] = useState<Chat[]>([]);
+  const [archivedChats, setArchivedChats] = useState<Chat[]>([]);
+  const [archivedLoaded, setArchivedLoaded] = useState(false);
+  const [viewedChat, setViewedChat] = useState<Chat | null>(null);
   const [chatsStatus, setChatsStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [settledChatId, setSettledChatId] = useState<string>();
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = chatId ?? 'new';
@@ -234,6 +240,8 @@ export function ChatPage({
   const titleVersion = useRef(0);
   const currentChatId = useRef(chatId);
   const streamControllerRef = useRef<AbortController | null>(null);
+  const archivedChatsRef = useRef(archivedChats);
+  const viewedChatRef = useRef(viewedChat);
   const regenerationId = useRef(0);
   const regenerationInProgress = useRef(false);
   const isNearBottomRef = useRef(true);
@@ -242,7 +250,10 @@ export function ChatPage({
   // Counts sent messages so a finished older stream cannot change the state of a newer one.
   const latestStreamId = useRef(0);
   const manualNavigationRef = useRef(false);
-  const currentChat = chats.find((chat) => chat.id === chatId);
+  const currentChat = chats.find((chat) => chat.id === chatId)
+    ?? archivedChats.find((chat) => chat.id === chatId)
+    ?? (viewedChat?.id === chatId ? viewedChat : undefined);
+
   const activeTitle = currentChat?.title;
   const title = activeTitle || 'New chat';
   const messagesLoading = chatId !== undefined && settledChatId !== chatId;
@@ -429,6 +440,14 @@ export function ChatPage({
   }, [chatId]);
 
   useEffect(() => {
+    archivedChatsRef.current = archivedChats;
+  }, [archivedChats]);
+
+  useEffect(() => {
+    viewedChatRef.current = viewedChat;
+  }, [viewedChat]);
+
+  useEffect(() => {
     listChats()
       .then((loadedChats) => {
         setChats(loadedChats);
@@ -440,12 +459,21 @@ export function ChatPage({
       });
   }, []);
 
-  // The list only holds recent chats, so an older chat opened by its link is loaded here with its style.
+  // The list only holds recent or active chats, so an older or archived chat opened by link is loaded here.
   useEffect(() => {
     if (!chatId || chatsStatus === 'loading' || !chatIsMissing) return;
+
+    let ignore = false;
+
     getChat(chatId)
-      .then((chat) => setChats((current) => (current.some((item) => item.id === chat.id) ? current : [...current, chat])))
+      .then((loadedChat) => {
+        if (!ignore) setViewedChat(loadedChat);
+      })
       .catch(() => {}); // Loading this chat's messages already reports the error.
+
+    return () => {
+      ignore = true;
+    };
   }, [chatId, chatIsMissing, chatsStatus]);
 
   useEffect(() => {
@@ -479,25 +507,34 @@ export function ChatPage({
       resetAutoScroll();
       setSettledChatId(undefined);
       setMessages([]);
+
       listMessages(chatId)
         .then((loadedMessages) => {
           if (!ignore) {
             resetAutoScroll();
             setSettledChatId(chatId);
+
             setMessages((current) => {
               const streamedAssistantById = new Map(
                 current
                   .filter((message) => message.role === 'assistant' && message.id !== 'assistant-pending')
                   .map((message) => [message.id, message]),
               );
+
               const loadedIds = new Set(loadedMessages.map((message) => message.id));
+
               const latestLoadedMessages = loadedMessages.map(
                 (message) => streamedAssistantById.get(message.id) ?? message,
               );
+
               const streamedAssistantMessages = [...streamedAssistantById.values()].filter(
                 (message) => !loadedIds.has(message.id),
               );
-              const pendingMessages = current.filter((message) => message.id === 'assistant-pending');
+
+              const pendingMessages = current.filter(
+                (message) => message.id === 'assistant-pending',
+              );
+
               return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
             });
           }
@@ -522,6 +559,7 @@ export function ChatPage({
   // when the title changes and when this page unmounts, for example after sign-out.
   useEffect(() => {
     document.title = activeTitle ? `${activeTitle} · QuietChat` : 'QuietChat';
+
     return () => {
       document.title = 'QuietChat';
     };
@@ -564,8 +602,11 @@ export function ChatPage({
   function storeChatTools(chat: Chat) {
     setChats((current) => {
       const existing = current.find((item) => item.id === chat.id);
+
       return existing
-        ? current.map((item) => (item.id === chat.id ? { ...item, disabledTools: chat.disabledTools } : item))
+        ? current.map((item) =>
+            item.id === chat.id ? { ...item, disabledTools: chat.disabledTools } : item,
+          )
         : [chat, ...current];
     });
   }
@@ -579,7 +620,9 @@ export function ChatPage({
       setNewChatDisabledTools(next);
       return;
     }
+
     setSavingTools(true);
+
     try {
       storeChatTools(await updateChatTools(chatId, next));
     } finally {
@@ -598,8 +641,11 @@ export function ChatPage({
       const updatedChat = await updateChatStyle(chatId, next);
       savedStyleCount.current += 1;
       setChats((current) =>
-        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)),
-      );
+        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)));
+      setArchivedChats((current) =>
+        current.map((chat) => (chat.id === chatId ? { ...chat, style: updatedChat.style } : chat)));
+      setViewedChat((current) =>
+        current?.id === chatId ? { ...current, style: updatedChat.style } : current);
     } catch (reason) {
       if (currentChatId.current === chatId) {
         setError(reason instanceof ApiError ? reason.message : 'Unable to save the response style.');
@@ -612,7 +658,42 @@ export function ChatPage({
   async function handleRenameChat(id: string, newTitle: string) {
     const updatedChat = await renameChat(id, newTitle);
     // A rename never changes the style, so keep the one shown here: it may be newer than this response.
-    setChats((current) => current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)));
+    setChats((current) =>
+      current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)),
+    );
+
+    setArchivedChats((current) =>
+      current.map((chat) => (chat.id === id ? { ...updatedChat, style: chat.style } : chat)),
+    );
+
+    setViewedChat((current) =>
+      current?.id === id ? { ...updatedChat, style: current.style } : current,
+    );
+  }
+
+  async function handleLoadArchivedChats() {
+    if (archivedLoaded) return;
+
+    try {
+      const loaded = await listChats(true);
+
+      setArchivedChats((current) => {
+        const loadedIds = new Set(loaded.map((chat) => chat.id));
+
+        return [
+          ...current.filter((chat) => !loadedIds.has(chat.id)),
+          ...loaded,
+        ];
+      });
+
+      setArchivedLoaded(true);
+    } catch (reason) {
+      setError(
+        reason instanceof ApiError
+          ? reason.message
+          : 'Unable to load archived chats.',
+      );
+    }
   }
 
   async function handleBranch(messageId: string) {
@@ -666,8 +747,39 @@ export function ChatPage({
     }
   }
 
+  async function handleArchiveChat(id: string, archived: boolean) {
+    try {
+      const updatedChat = await archiveChat(id, archived);
+
+      if (archived) {
+        setChats((current) => current.filter((chat) => chat.id !== id));
+
+        setArchivedChats((current) => [
+          updatedChat,
+          ...current.filter((chat) => chat.id !== id),
+        ]);
+      } else {
+        setArchivedChats((current) => current.filter((chat) => chat.id !== id));
+
+        setChats((current) => [
+          updatedChat,
+          ...current.filter((chat) => chat.id !== id),
+        ]);
+      }
+
+      setViewedChat((current) => (current?.id === id ? updatedChat : current));
+    } catch (reason) {
+      setError(
+        reason instanceof ApiError
+          ? reason.message
+          : `Unable to ${archived ? 'archive' : 'unarchive'} chat.`,
+      );
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
     const content = prompt.trim();
     if (!online || !content || busy || savingTools || pendingStyle) return;
     // With no messages left, keep the typed text. After the reset time, let the server decide.
@@ -711,6 +823,7 @@ export function ChatPage({
       { id: sentMessageId, role: 'user', content },
       { id: 'assistant-pending', role: 'assistant', content: '' },
     ]);
+
     try {
       const response = await streamMessage(
         content,
@@ -767,9 +880,14 @@ export function ChatPage({
       if (responseIsVisible) {
         setAnnouncement('');
         setError(
-          reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.',
+          reason instanceof ApiError
+            ? reason.message
+            : 'The assistant could not reply. Please try again.',
         );
-        setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+
+        setMessages((current) =>
+          current.filter((message) => message.id !== 'assistant-pending'),
+        );
       }
     } finally {
       if (streamControllerRef.current === controller) {
@@ -799,6 +917,7 @@ export function ChatPage({
 
     const temporaryId = 'assistant-regenerating';
     const requestId = ++regenerationId.current;
+
     regenerationInProgress.current = true;
     // The old answer's suggestions no longer apply, including any still on their way.
     latestStreamId.current += 1;
@@ -823,10 +942,13 @@ export function ChatPage({
 
       for await (const event of readSseStream(response.body)) {
         if (requestId !== regenerationId.current) break;
+
         if (event.type === 'token') {
           setMessages((current) =>
             current.map((message) =>
-              message.id === temporaryId ? { ...message, content: message.content + event.text } : message,
+              message.id === temporaryId
+                ? { ...message, content: message.content + event.text }
+                : message,
             ),
           );
         } else if (event.type === 'tool') {
@@ -867,6 +989,8 @@ export function ChatPage({
                       toolSteps: event.toolSteps ?? [],
                       usage: event.usage,
                       sources: event.sources,
+                      // The server clears the old rating because it was about the old answer.
+                      rating: null,
                     }
                   : message,
               ),
@@ -878,7 +1002,11 @@ export function ChatPage({
           completed = true;
           setAnnouncement('');
           setError(event.message);
-          setMessages((current) => current.filter((message) => message.id !== temporaryId));
+
+          setMessages((current) =>
+            current.filter((message) => message.id !== temporaryId),
+          );
+
           setActiveTools([]);
           break;
         }
@@ -899,7 +1027,9 @@ export function ChatPage({
           );
         }
 
-        setMessages((current) => current.filter((message) => message.id !== temporaryId));
+        setMessages((current) =>
+          current.filter((message) => message.id !== temporaryId),
+        );
 
         setActiveTools([]);
       }
@@ -936,18 +1066,15 @@ export function ChatPage({
       .then((updatedChat) => {
         // A style saved while this request was loading is newer than the one in its response.
         const keepStyle = savedStyleCount.current !== countBefore;
-        // The generated title can arrive while this request was loading and be newer too.
         const keepTitle = titleVersion.current !== titleVersionBefore;
-        setChats((current) =>
-          current.map((chat) => {
-            if (chat.id !== chatId) return chat;
-            return {
-              ...updatedChat,
-              ...(keepStyle ? { style: chat.style } : {}),
-              ...(keepTitle ? { title: chat.title } : {}),
-            };
-          }),
-        );
+        const mergeChat = (chat: Chat) => ({
+          ...updatedChat,
+          ...(keepStyle ? { style: chat.style } : {}),
+          ...(keepTitle ? { title: chat.title } : {}),
+        });
+        setChats((current) => current.map((chat) => (chat.id === chatId ? mergeChat(chat) : chat)));
+        setArchivedChats((current) => current.map((chat) => (chat.id === chatId ? mergeChat(chat) : chat)));
+        setViewedChat((current) => (current?.id === chatId ? mergeChat(current) : current));
       })
       .catch(() => {});
   }
@@ -967,19 +1094,49 @@ export function ChatPage({
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
+        // Move the existing chat to the top after its message is saved.
         const sentChatId = event.conversationId;
+
+        const archivedChat = archivedChatsRef.current.find(
+          (chat) => chat.id === sentChatId,
+        ) ?? (
+          viewedChatRef.current?.id === sentChatId
+            ? viewedChatRef.current
+            : undefined
+        );
+
+        if (archivedChat?.archivedAt) {
+          setArchivedChats((current) =>
+            current.filter((chat) => chat.id !== sentChatId),
+          );
+
+          setViewedChat((current) =>
+            current?.id === sentChatId
+              ? { ...current, archivedAt: null }
+              : current,
+          );
+        }
+
         setChats((current) => {
-          const sentChat = current.find((chat) => chat.id === sentChatId);
+          const sentChat =
+            current.find((chat) => chat.id === sentChatId) ?? archivedChat;
+
           return sentChat
             ? [
-              { ...sentChat, updatedAt: new Date().toISOString() },
-              ...current.filter((chat) => chat.id !== sentChatId),
-            ]
+                {
+                  ...sentChat,
+                  archivedAt: null,
+                  updatedAt: new Date().toISOString(),
+                },
+                ...current.filter((chat) => chat.id !== sentChatId),
+              ]
             : current;
         });
+
         refreshChat(sentChatId);
         return;
       }
+
       setChats((current) => [
         {
           id: event.conversationId,
@@ -990,11 +1147,15 @@ export function ChatPage({
         },
         ...current.filter((chat) => chat.id !== event.conversationId),
       ]);
+
       refreshChat(event.conversationId);
+
       if (!responseIsVisible) return;
 
+      // A new conversation already shows its first message and streaming reply.
       startedChatId.current = event.conversationId;
       setSettledChatId(event.conversationId);
+
       navigate(`/chats/${event.conversationId}`, { replace: true });
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
@@ -1032,6 +1193,7 @@ export function ChatPage({
     } else if (event.type === 'done') {
       if (controller && streamControllerRef.current === controller) setStreaming(false);
       markResponseDone();
+
       if (!responseIsVisible) return;
       setAnnouncement('Reply ready');
       setMessages((current) => {
@@ -1048,11 +1210,13 @@ export function ChatPage({
         if (current.some((message) => message.id === event.messageId)) {
           return current
             .filter((message) => message.id !== 'assistant-pending')
-            .map((message) => (message.id === event.messageId ? reply : message));
+            .map((message) => message.id === event.messageId ? reply : message);
         }
 
         if (current.some((message) => message.id === 'assistant-pending')) {
-          return current.map((message) => (message.id === 'assistant-pending' ? reply : message));
+          return current.map((message) =>
+            message.id === 'assistant-pending' ? reply : message,
+          );
         }
 
         return [...current, reply];
@@ -1060,7 +1224,11 @@ export function ChatPage({
     } else if (event.type === 'title') {
       titleVersion.current += 1;
       setChats((current) =>
-        current.map((chat) => (chat.id === event.conversationId ? { ...chat, title: event.title } : chat)),
+        current.map((chat) =>
+          chat.id === event.conversationId
+            ? { ...chat, title: event.title }
+            : chat,
+        ),
       );
     } else if (event.type === 'suggestions') {
       // Late suggestions are dropped once the user switches chats or sends another message.
@@ -1071,7 +1239,11 @@ export function ChatPage({
       if (!responseIsVisible) return;
       setAnnouncement('');
       setError(event.message);
-      setMessages((current) => current.filter((message) => message.id !== 'assistant-pending'));
+
+      setMessages((current) =>
+        current.filter((message) => message.id !== 'assistant-pending'),
+      );
+
       setActiveTools([]);
     }
   }
@@ -1157,6 +1329,7 @@ export function ChatPage({
       <ChatSidebar
         drawerRef={drawerRef}
         chats={chats}
+        archivedChats={archivedChats}
         status={chatsStatus}
         chatId={chatId}
         userName={user?.name}
@@ -1165,6 +1338,8 @@ export function ChatPage({
         onNewChat={newChat}
         onOpenSwitcher={() => openDialog('switcher')}
         onRenameChat={handleRenameChat}
+        onArchiveChat={handleArchiveChat}
+        onLoadArchivedChats={handleLoadArchivedChats}
         onPinChat={handlePinChat}
         onSignOut={() => void logout()}
         onClose={() => setSidebarOpen(false)}
@@ -1211,6 +1386,22 @@ export function ChatPage({
                 onClose={() => closeFind(true)}
               />
             </div>
+          </div>
+        )}
+        {currentChat?.archivedAt && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 border-b border-border/60 bg-surface px-5 py-2.5 text-sm sm:px-10"
+          >
+            <span className="text-muted">This conversation is archived.</span>
+
+            <button
+              type="button"
+              onClick={() => void handleArchiveChat(currentChat.id, false)}
+              className="rounded-full bg-accent px-3.5 py-1 text-xs font-medium text-accent-text transition-colors hover:bg-accent-hover"
+            >
+              Unarchive
+            </button>
           </div>
         )}
 
@@ -1333,6 +1524,7 @@ export function ChatPage({
             onSubmit={submit}
             onStop={stopGeneration}
           />
+
           <p className="mt-3 text-center text-xs text-muted">
             AI can make mistakes. Check important information.
           </p>
