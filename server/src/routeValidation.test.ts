@@ -55,6 +55,7 @@ function chatApp() {
     rename: spyHandler(),
     pin: spyHandler(),
     updateTools: spyHandler(),
+    archive: spyHandler(),
     updateStyle: spyHandler(),
     listMessages: spyHandler(),
     translateMessage: spyHandler(),

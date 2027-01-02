@@ -24,6 +24,11 @@ export function messagesAfter(chatId: string, checkpoint?: MessageCheckpoint) {
   };
 }
 
+export type ImportedMessageInput = {
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: Date | null;
+};
 // describes one day's statistics.
 export interface DailyUsageSummary {
   date: string;
@@ -65,6 +70,20 @@ export class MessageDAO {
     webSearch?: boolean;
   }) {
     return MessageModel.create(input);
+  }
+
+  /** Inserts imported messages in their original chronological traversal order. */
+  async createImported(chatId: string, userId: string, messages: ImportedMessageInput[]) {
+    return MessageModel.insertMany(
+      messages.map(({ role, content, createdAt }) => ({
+        chatId,
+        userId,
+        role,
+        content,
+        ...(createdAt ? { createdAt, updatedAt: createdAt } : {}),
+      })),
+      { ordered: true },
+    );
   }
 
   /** Lists all messages in chronological order. */
