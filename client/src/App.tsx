@@ -8,6 +8,7 @@ import { PromptsPage } from './pages/PromptsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import UpdatePrompt from './components/UpdatePrompt.tsx';
 import { useState } from 'react';
+import { ImportPage } from './pages/ImportPage.tsx';
 import { UsagePage } from './pages/UsagePage.tsx';
 
 
@@ -41,6 +42,12 @@ function AppUpdates({ isChatActive }: { isChatActive: boolean }) {
   return <UpdatePrompt isChatActive={isChatActive} hasOfflineBanner={Boolean(chat && user && !loading)} />;
 }
 
+function ProtectedImport() {
+  const { user, loading } = useAuth();
+  if (loading) return <main className="grid min-h-screen place-items-center text-muted">Loading…</main>;
+  return user ? <ImportPage /> : <Navigate to="/login" replace />;
+}
+
 function ProtectedUsage() {
   const { user, loading } = useAuth();
 
@@ -62,6 +69,7 @@ export default function App() {
         <Route path="/chats" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/chats/:chatId" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/settings" element={<ProtectedSettings />} />
+        <Route path="/import" element={<ProtectedImport />} />
         <Route path="/usage" element={<ProtectedUsage />} />
         <Route path="/prompts" element={<ProtectedPrompts />} />
         <Route path="/" element={<Navigate to="/chats" replace />} />

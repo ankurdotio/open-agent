@@ -55,6 +55,7 @@ function chatApp() {
     rename: spyHandler(),
     pin: spyHandler(),
     updateTools: spyHandler(),
+    archive: spyHandler(),
     updateStyle: spyHandler(),
     listMessages: spyHandler(),
     translateMessage: spyHandler(),
@@ -196,6 +197,11 @@ describe('chat route validation', () => {
     ['conversationId is invalid', { content: 'hello', conversationId: 'not-an-id' }],
     ['conversationId is an array', { content: 'hello', conversationId: [OBJECT_ID] }],
     ['conversationId is null', { content: 'hello', conversationId: null }],
+    ['attachment has a non-text filename', { content: 'hello', attachment: { name: 'photo.png', text: 'data' } }],
+    ['attachment contains an unexpected field', {
+      content: 'hello',
+      attachment: { name: 'notes.txt', text: 'data', path: 'C:\\notes.txt' },
+    }],
   ])('sending a message rejects when %s before the controller runs', async (_label, body) => {
     const { app, controller } = chatApp();
 
@@ -316,11 +322,18 @@ describe('chat route validation', () => {
     await request(app)
       .post('/api/conversation')
       .set('Authorization', bearer)
-      .send({ content: '  hello  ', userId: 'someone-else' })
+      .send({
+        content: '  hello  ',
+        userId: 'someone-else',
+        attachment: { name: 'notes.txt', text: 'data' },
+      })
       .expect(200);
 
     expect(controller.rename.received).toEqual([{ conversationId: OBJECT_ID, title: 'New name' }]);
-    expect(controller.sendMessage.received).toEqual([{ content: 'hello' }]);
+    expect(controller.sendMessage.received).toEqual([{
+      content: 'hello',
+      attachment: { name: 'notes.txt', text: 'data' },
+    }]);
   });
 
   it('requires authentication before any validation or controller work', async () => {

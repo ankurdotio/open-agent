@@ -9,6 +9,8 @@ QuietChat is a small AI chat app. Students add tools and features through GitHub
 3. Fork the repository, clone your fork, and add this repository as `upstream`. This keeps your work separate from the class repository.
 4. Create a branch such as `issue-12-word-count`. Branches keep separate tasks easy to review.
 5. Run the app and read the files named in the issue. Change only what the issue asks for.
+   For local demo chats, run `npm run seed` from `server/`; it prints the demo login credentials.
+   The command replaces only that demo account's data and refuses production or remote databases unless `--force-remote` is passed.
 6. Run typecheck, lint, and tests in every changed package. Tests must not call a real API, LLM, or database.
 7. Commit your changes, push your branch to your fork, and open a PR with `Closes #<issue-number>` in its description. This links your work to the claimed issue.
 8. Reply to review comments and push fixes. A maintainer merges the PR after CI and review pass.
@@ -36,33 +38,37 @@ QuietChat is a small AI chat app. Students add tools and features through GitHub
 
 When a claim is refused, the bot replies with one of these messages:
 
-| Situation | Bot reply |
-| --- | --- |
-| The issue is closed | This issue is closed, so it can't be claimed. |
-| The issue is already claimed | This issue is already claimed by @login. If it's released, it gets `status: available` again. |
-| A claimed or in-review label is present but there's no assignee | This issue is already claimed. |
-| The wave hasn't opened | Claiming for this issue hasn't opened yet. Check Discord for the time. |
+| Situation                                                                | Bot reply                                                                                                                                                   |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The issue is closed                                                      | This issue is closed, so it can't be claimed.                                                                                                               |
+| The issue is already claimed                                             | This issue is already claimed by @login. If it's released, it gets `status: available` again.                                                               |
+| A claimed or in-review label is present but there's no assignee          | This issue is already claimed.                                                                                                                              |
+| The wave hasn't opened                                                   | Claiming for this issue hasn't opened yet. Check Discord for the time.                                                                                      |
 | Claim notes are on and the note is missing or shorter than 30 characters | Please say what you will build, in at least 30 characters after `/claim` in the same comment. Post a new comment like this: (followed by the example above) |
-| You already hold an issue | You already have an active claim: #N. Please finish or release it first. |
-| You released this issue recently | You can claim this issue again after (date and time in IST). |
-| A `good first issue` when you already have a merged PR | Good first issues are for students who haven't had a PR merged yet. You have N merged, so try a `level: medium` issue. |
-| You need more merged PRs for this level | This issue needs N merged pull requests; you have M. Try an issue labelled (the hardest level you can claim, e.g. `good first issue`). |
+| You already hold an issue                                                | You already have an active claim: #N. Please finish or release it first.                                                                                    |
+| You released this issue recently                                         | You can claim this issue again after (date and time in IST).                                                                                                |
+| A `good first issue` when you already have a merged PR                   | Good first issues are for students who haven't had a PR merged yet. You have N merged, so try a `level: medium` issue.                                      |
+| You need more merged PRs for this level                                  | This issue needs N merged pull requests; you have M. Try an issue labelled (the hardest level you can claim, e.g. `good first issue`).                      |
 
 ## Adding a tool
 
 A tool is a small, focused function the agent can call. Follow the "Adding a tool" rules in [`AGENTS.md`](AGENTS.md#adding-a-tool). For example, a keyless word counter can be implemented in one file:
 
 ```ts
-import { tool } from 'langchain';
-import { z } from 'zod';
+import { tool } from "langchain";
+import { z } from "zod";
 
 export default tool(
-  async ({ text }) => `Word count: ${text.trim().split(/\s+/).filter(Boolean).length}`,
+  async ({ text }) =>
+    `Word count: ${text.trim().split(/\s+/).filter(Boolean).length}`,
   {
-    name: 'word_count',
-    description: 'Count the words in text when the user asks how many words it contains.',
+    name: "word_count",
+    description:
+      "Count the words in text when the user asks how many words it contains.",
     schema: z.object({
-      text: z.string().describe('Text to count. Example: "QuietChat helps students learn."'),
+      text: z
+        .string()
+        .describe('Text to count. Example: "QuietChat helps students learn."'),
     }),
   },
 );
@@ -76,6 +82,38 @@ Add a test next to the tool and one alphabetized export line in `server/src/tool
 - Add an empty entry with a short comment to [`server/.env.example`](server/.env.example). Never commit a real key or put it in client configuration.
 - Update the [optional tool API keys section](README.md#optional-tool-api-keys) in the same PR. Name the tool, link to where users can obtain a key, and show the exact variable name in the `server/.env` example using a placeholder.
 - Mock `fetch` for tests and cover the missing-key error without using a real key.
+
+## End-to-end tests
+
+End-to-end tests run the real server and client in a Chromium browser. The test server uses an in-memory MongoDB and a fake model, so no API key or external network is needed.
+
+Install the dependencies once (use the Node version from `.nvmrc`):
+
+```sh
+cd server && npm ci
+cd ../client && npm ci
+cd ../e2e && npm ci && npx playwright install chromium
+```
+
+Run all end-to-end tests with one command from `e2e/`:
+
+```sh
+cd e2e
+npm test
+```
+
+`npm test` starts the test server on `http://127.0.0.1:3100` and the Vite client on `http://127.0.0.1:5174`, then runs the tests. Stop any dev servers using those ports first. The tests use Playwright roles and labels, give each test its own fresh user and browser context, and do not use fixed waits.
+
+Useful debug commands from `e2e/`:
+
+- `npm run test:headed` runs the tests in a visible browser.
+- `npm run test:ui` opens Playwright's interactive UI mode.
+- `npx playwright test --debug tests/chat.spec.ts` opens the inspector for one test file.
+- `npm run report` opens the HTML report.
+
+On failure, Playwright keeps screenshots, videos, and traces in `e2e/test-results/` and writes the HTML report to `e2e/playwright-report/`. The CI `e2e` job uploads both as an artifact when the tests fail.
+
+The fake model lives only in `server/src/test/e2eServer.ts`, which is excluded from the production build and refuses to start when `NODE_ENV=production`. A normal prompt streams a short reply; include `[e2e-tool]` to trigger the calculator tool, or `[e2e-fail]` to test a failed reply. Add new browser scenarios under `e2e/tests/` and keep them independent of each other.
 
 ## Keep your fork current
 

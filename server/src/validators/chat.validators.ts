@@ -142,6 +142,20 @@ export const searchConversationValidators = [
     .withMessage('Search query must be 2–100 characters'),
 ];
 
+/** Validates the conversation id and boolean archive flag. */
+export const archiveConversationValidators = [
+  param('conversationId').isMongoId().withMessage('Invalid conversation id'),
+  body('archived')
+    .custom((value) => typeof value === 'boolean')
+    .withMessage('archived must be a boolean'),
+];
+
+/** Validates the optional archived filter for conversation listing. */
+export const listConversationsValidators = [
+  query('archived').optional().isIn(['true', 'false'])
+    .withMessage('archived must be "true" or "false"'),
+];
+
 /** Validates a rating ('up', 'down', or null to clear it) and an optional reason for an assistant message. */
 export const messageFeedbackValidators = [
   param('conversationId').isMongoId().withMessage('Invalid conversation id'),
