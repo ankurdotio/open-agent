@@ -12,6 +12,7 @@ import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
 import { ChatController } from './controller/chat.controller.js';
 import type { AuthController } from './controller/auth.controller.js';
+import { PromptController } from './controller/prompt.controller.js';
 import { ToolController } from './controller/tool.controller.js';
 import { UsageController } from './controller/usage.controller.js';
 import {
@@ -25,6 +26,7 @@ import { notFoundMiddleware } from './middleware/notFound.middleware.js';
 import { createRequestId } from './middleware/requestId.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
+import { createPromptRouter } from './routes/prompt.routes.js';
 import { createToolRouter } from './routes/tool.routes.js';
 import { createUsageRouter } from './routes/usage.routes.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
@@ -85,6 +87,7 @@ export function createApp(deps: {
   app.use(cookieParser());
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getSummaryAgent, undefined, undefined, undefined, getFollowUpAgent, getTranslationAgent)));
+  app.use('/api/prompts', createPromptRouter(new PromptController()));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use('/api/usage', createUsageRouter(new UsageController()));
   app.use(notFoundMiddleware);
