@@ -28,6 +28,7 @@ import type { TitleAgent } from '../agent/titleAgent.js';
 import { translateAnswer, TRANSLATION_TIMEOUT_MS } from '../agent/translateAgent.js';
 import type { TranslationAgent, TranslationLanguage } from '../agent/translateAgent.js';
 import { DEFAULT_CHAT_TITLE } from '../models/chat.model.js';
+import type { MessageRating } from '../models/message.model.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 import { startSsePing, writeSseEvent } from '../utils/sse.js';
@@ -296,6 +297,20 @@ export class ChatController {
     });
 
     sendSuccess(res, 200, 'Messages search completed', { results });
+  };
+
+  /** Saves or clears the owner's thumbs up or down on an assistant message. */
+  rateMessage: RequestHandler = async (req, res) => {
+    const { conversationId, messageId, rating, reason } = matchedData<{
+      conversationId: string;
+      messageId: string;
+      rating: MessageRating;
+      reason?: string;
+    }>(req);
+    await this.findOwned(conversationId, req.userId!);
+    const message = await this.messages.updateRating(conversationId, messageId, rating, reason);
+    if (!message) throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found');
+    sendSuccess(res, 200, 'Feedback saved', { message });
   };
 
   /** Continues the given conversation, or starts one when no id is sent, and streams the reply as SSE. */

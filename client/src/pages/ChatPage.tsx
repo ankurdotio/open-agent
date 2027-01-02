@@ -867,6 +867,8 @@ export function ChatPage({
                       toolSteps: event.toolSteps ?? [],
                       usage: event.usage,
                       sources: event.sources,
+                      // The server clears the old rating because it was about the old answer.
+                      rating: null,
                     }
                   : message,
               ),
