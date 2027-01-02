@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 
@@ -655,3 +656,62 @@ describe('MessageList web search sources', () => {
   });
 });
 
+
+describe('MessageList feedback', () => {
+  it('shows feedback buttons only under saved, finished answers', () => {
+    render(
+      <MemoryRouter initialEntries={['/chats/chat-1']}>
+        <Routes>
+          <Route
+            path="/chats/:chatId"
+            element={
+              <MessageList
+                messages={[
+                  userMessage('Hi'),
+                  { ...assistantMessage('Hello!'), id: '507f1f77bcf86cd799439011' },
+                  { id: '507f1f77bcf86cd799439012', role: 'assistant', content: 'Stopped', stopped: true },
+                  { id: 'temporary-id', role: 'assistant', content: 'Not saved' },
+                  { id: 'assistant-pending', role: 'assistant', content: 'Still wri' },
+                ]}
+                busy
+                activeTools={[]}
+                onSuggestion={vi.fn()}
+                onBranch={vi.fn()}
+                onRegenerate={vi.fn()}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByRole('button', { name: 'Good answer' })).toHaveLength(1);
+  });
+
+  it('shows the branch button next to the feedback buttons', () => {
+    const answer = { ...assistantMessage('Hello!'), id: '507f1f77bcf86cd799439011' };
+    render(
+      <MemoryRouter initialEntries={['/chats/chat-1']}>
+        <Routes>
+          <Route
+            path="/chats/:chatId"
+            element={
+              <MessageList
+                messages={[answer]}
+                busy={false}
+                activeTools={[]}
+                onSuggestion={vi.fn()}
+                onBranch={vi.fn()}
+                onRegenerate={vi.fn()}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Good answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Branch from this message' })).toBeInTheDocument();
+  });
+});

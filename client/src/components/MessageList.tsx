@@ -5,6 +5,7 @@ import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge, toolLabel } from './ToolBadge.tsx';
 import { AvailableTools } from './AvailableTools.tsx';
 import { endsWithYesNoQuestion } from '../utils/endsWithYesNoQuestion.ts';
+import { MessageFeedback } from './MessageFeedback.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import { Skeleton } from './Skeleton.tsx';
@@ -369,6 +370,8 @@ const AssistantMessage = memo(function AssistantMessage({
               translations={message.translations}
             />
           )}
+          {/* Only a saved, complete answer can be rated; a stopped one was never stored. */}
+          {!message.stopped && isPersistedMessageId(message.id) && <MessageFeedback message={message} />}
           {!busy && !message.stopped && isPersistedMessageId(message.id) && (
             <IconButton
               label="Branch from this message"
