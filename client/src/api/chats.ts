@@ -25,7 +25,7 @@ export type Chat = {
   archivedAt?: string | null;
   style?: ResponseStyle;
 };
-
+export type ChatAttachment = { name: string; text: string };
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
@@ -61,10 +61,10 @@ export type Message = {
   createdAt?: string;
   stopped?: boolean;
   sources?: WebSource[];
+  interrupted?: boolean;
   rating?: MessageRating;
   ratingReason?: string;
 };
-export type ChatAttachment = { name: string; text: string };
 
 export type MessageSearchResult = {
   chatId: string;

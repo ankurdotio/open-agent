@@ -5,6 +5,7 @@ import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import type { WebSource } from '../api/chats.ts';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
+import { AnswerCodeBlock } from './MermaidDiagram.tsx';
 
 function markdownText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -27,7 +28,7 @@ function StreamingCodeBlock({ children }: { children?: ReactNode }) {
 
 function FinishedCodeBlock({ children }: { children?: ReactNode }) {
   const json = chartJson(children);
-  return json === null ? <MarkdownCodeBlock>{children}</MarkdownCodeBlock> : <ChartBlock json={json} streaming={false} />;
+  return json === null ? <AnswerCodeBlock>{children}</AnswerCodeBlock> : <ChartBlock json={json} streaming={false} />;
 }
 
 type Props = { content: string; sources?: WebSource[]; streaming?: boolean };

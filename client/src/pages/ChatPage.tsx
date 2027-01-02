@@ -82,6 +82,37 @@ export function isNearBottom(
   return element.scrollHeight - element.scrollTop - element.clientHeight <= threshold;
 }
 
+function mergeReconciledMessages(currentMessages: Message[], savedMessages: Message[]): Message[] {
+  const mergedMessages: Message[] = [];
+  let savedIndex = 0;
+
+  for (const currentMessage of currentMessages) {
+    if (
+      currentMessage.id === 'assistant-pending' ||
+      currentMessage.id.startsWith('assistant-pending-') ||
+      currentMessage.id === 'assistant-regenerating'
+    ) {
+      continue;
+    }
+
+    const matchIndex = savedMessages.findIndex((savedMessage, index) =>
+      index >= savedIndex &&
+      (savedMessage.id === currentMessage.id ||
+        (currentMessage.role === 'user' &&
+          savedMessage.role === 'user' &&
+          savedMessage.content === currentMessage.content)));
+
+    if (matchIndex >= 0) {
+      mergedMessages.push(...savedMessages.slice(savedIndex, matchIndex + 1));
+      savedIndex = matchIndex + 1;
+    } else if (currentMessage.role === 'assistant') {
+      mergedMessages.push(currentMessage);
+    }
+  }
+
+  return [...mergedMessages, ...savedMessages.slice(savedIndex)];
+}
+
 type HighlightRegistry = {
   clear: () => void;
   set: (name: string, highlight: unknown) => void;
@@ -210,6 +241,8 @@ export function ChatPage({
   const [quote, setQuote] = useState<string | null>(null);
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
+  const promptRef = useRef('');
+  const promptRevisionRef = useRef(0);
   const [attachment, setAttachment] = useState<ChatAttachment>();
   const [webSearch, setWebSearch] = useState(false);
   const [attachmentResetKey, setAttachmentResetKey] = useState(0);
@@ -318,6 +351,12 @@ export function ChatPage({
     setDrafts((current) => ({ ...current, [draftKey]: value }));
   }
 
+  function updatePrompt(value: string) {
+    promptRef.current = value;
+    promptRevisionRef.current += 1;
+    setPrompt(value);
+  }
+
   function closeFind(restoreFocus = false) {
     setFindOpen(false);
     setFindQuery('');
@@ -333,7 +372,7 @@ export function ChatPage({
     }
   }
 
-  const voice = useSpeechRecognition({ value: prompt, onChange: setPrompt, onError: setError });
+  const voice = useSpeechRecognition({ value: prompt, onChange: updatePrompt, onError: setError });
   const abortVoice = voice.abort;
 
   function resetAutoScroll() {
@@ -524,24 +563,23 @@ export function ChatPage({
             setMessages((current) => {
               const streamedAssistantById = new Map(
                 current
-                  .filter((message) => message.role === 'assistant' && message.id !== 'assistant-pending')
+                  .filter((message) =>
+                    message.role === 'assistant' &&
+                    message.id !== 'assistant-pending' &&
+                    !message.id.startsWith('assistant-pending-') &&
+                    message.id !== 'assistant-regenerating')
                   .map((message) => [message.id, message]),
               );
 
               const loadedIds = new Set(loadedMessages.map((message) => message.id));
-
-              const latestLoadedMessages = loadedMessages.map(
-                (message) => streamedAssistantById.get(message.id) ?? message,
-              );
-
-              const streamedAssistantMessages = [...streamedAssistantById.values()].filter(
-                (message) => !loadedIds.has(message.id),
-              );
-
-              const pendingMessages = current.filter(
-                (message) => message.id === 'assistant-pending',
-              );
-
+              const latestLoadedMessages = loadedMessages.map((message) =>
+                streamedAssistantById.get(message.id) ?? message);
+              const streamedAssistantMessages = [...streamedAssistantById.values()]
+                .filter((message) => !loadedIds.has(message.id));
+              const pendingMessages = current.filter((message) =>
+                message.id === 'assistant-pending' ||
+                message.id.startsWith('assistant-pending-') ||
+                message.id === 'assistant-regenerating');
               return [...latestLoadedMessages, ...streamedAssistantMessages, ...pendingMessages];
             });
           }
@@ -745,7 +783,7 @@ export function ChatPage({
       || (responseChatId !== undefined && startedChatId.current === responseChatId);
     if (responseIsVisible) {
       setMessages((current) => current.flatMap((message) => {
-        if (message.id !== 'assistant-pending') return [message];
+        if (message.id !== 'assistant-pending' && !message.id.startsWith('assistant-pending-')) return [message];
         return message.content ? [{ ...message, id: crypto.randomUUID(), stopped: true }] : [];
       }));
     }
@@ -795,7 +833,7 @@ export function ChatPage({
       setError('Quote and message exceed the 4,000 character limit. Shorten your message or remove the quote.');
       return;
     }
-    setPrompt('');
+    updatePrompt('');
     setQuote(null);
     setAttachment(undefined);
     setAttachmentResetKey((current) => current + 1);
@@ -816,7 +854,7 @@ export function ChatPage({
     const isLatest = () => latestStreamId.current === streamId;
     let responseChatId = chatId;
     let receivedConversation = false;
-    let answered = false;
+
     const controller = new AbortController();
     streamControllerRef.current = controller;
     abortVoice();
@@ -829,11 +867,18 @@ export function ChatPage({
     setStreaming(true);
     setAnnouncement('QuietChat is replying');
     resetAutoScroll();
-    const sentMessageId = crypto.randomUUID();
-    setMessages((current) => [
-      ...current,
-      { id: sentMessageId, role: 'user', content, createdAt: new Date().toISOString() },
-      { id: 'assistant-pending', role: 'assistant', content: '' },
+    const userMessageId = crypto.randomUUID();
+    const pendingMessageId = `assistant-pending-${crypto.randomUUID()}`;
+    let promptWasSaved = false;
+    let responseReceived = false;
+    let terminalEventReceived = false;
+    let replyCompleted = false;
+    let streamErrorMessage: string | undefined;
+    let streamedText = '';
+    const clearedPromptRevision = promptRevisionRef.current;
+    setMessages((current) => [...current,
+      { id: userMessageId, role: 'user', content, createdAt: new Date().toISOString() },
+      { id: pendingMessageId, role: 'assistant', content: '' },
     ]);
 
     try {
@@ -846,6 +891,7 @@ export function ChatPage({
         controller.signal,
         submittedWebSearch,
       );
+      responseReceived = true;
       if (!response.body) throw new Error('The server did not start a response stream.');
       for await (const streamEvent of readSseStream(response.body)) {
         if (controller.signal.aborted) break;
@@ -855,33 +901,44 @@ export function ChatPage({
           submittedChatId,
           responseChatId,
           submittedDisabledTools,
+          pendingMessageId,
           submittedStyle,
           controller,
           isLatest(),
         );
-        if (streamEvent.type === 'conversation') responseChatId = streamEvent.conversationId;
-        // The answer is saved, so free the composer while the title and suggestions arrive.
-        if (streamEvent.type === 'done') {
-          answered = true;
+        if (streamEvent.type === 'conversation') {
+          responseChatId = streamEvent.conversationId;
+          promptWasSaved = true;
+        } else if (streamEvent.type === 'token') {
+          streamedText += streamEvent.text;
+        } else if (streamEvent.type === 'done') {
+          terminalEventReceived = true;
+          replyCompleted = true;
           if (isLatest()) setBusy(false);
+        } else if (streamEvent.type === 'error') {
+          terminalEventReceived = true;
+          streamErrorMessage = streamEvent.message;
         }
       }
       if (controller.signal.aborted) {
         finishAbortedResponse(submittedChatId, responseChatId, receivedConversation);
+        return;
       }
+      if (streamErrorMessage) throw new Error(streamErrorMessage);
+      if (!terminalEventReceived) throw new Error('The response stream ended before the assistant finished.');
     } catch (reason) {
       if (controller.signal.aborted) {
         finishAbortedResponse(submittedChatId, responseChatId, receivedConversation);
         return;
       }
       // A failure after the answer arrived, or from an older stream, must not touch the newer state.
-      if (answered || !isLatest()) return;
+      if (replyCompleted || !isLatest()) return;
       if (applyDailyLimit(reason)) {
         // Nothing was saved, so put the text and file back and remove the unsent message.
         setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || content }));
         if (currentChatId.current === submittedChatId) setAttachment((current) => current ?? submittedAttachment);
         setMessages((current) =>
-          current.filter((message) => message.id !== sentMessageId && message.id !== 'assistant-pending'),
+          current.filter((message) => message.id !== userMessageId && message.id !== pendingMessageId),
         );
         return;
       }
@@ -891,15 +948,54 @@ export function ChatPage({
         (responseChatId !== undefined && startedChatId.current === responseChatId);
       if (responseIsVisible) {
         setAnnouncement('');
-        setError(
-          reason instanceof ApiError
-            ? reason.message
-            : 'The assistant could not reply. Please try again.',
-        );
+        const wasCancelled = reason instanceof DOMException && reason.name === 'AbortError';
+        const failureMessage = streamErrorMessage
+          ?? (reason instanceof ApiError ? reason.message : 'The assistant could not reply. Please try again.');
+        const interruptedMessage: Message | undefined = streamedText && !replyCompleted
+          ? {
+            id: pendingMessageId.replace('assistant-pending-', 'assistant-interrupted-'),
+            role: 'assistant',
+            content: streamedText,
+            interrupted: true,
+          }
+          : undefined;
+        if (!wasCancelled) setError(failureMessage);
+        setActiveTools([]);
 
-        setMessages((current) =>
-          current.filter((message) => message.id !== 'assistant-pending'),
-        );
+        if (responseReceived || promptWasSaved) {
+          setMessages((current) => [
+            ...current.filter((message) => message.id !== pendingMessageId),
+            ...(interruptedMessage ? [interruptedMessage] : []),
+          ]);
+          const savedChatId = responseChatId ?? submittedChatId;
+          if (savedChatId) {
+            try {
+              const savedMessages = await listMessages(savedChatId);
+              const stillVisible = currentChatId.current === savedChatId
+                || startedChatId.current === savedChatId;
+              if (stillVisible) {
+                setMessages((current) => mergeReconciledMessages(current, savedMessages));
+              }
+            } catch (reconcileReason: unknown) {
+              const stillVisible = currentChatId.current === savedChatId
+                || startedChatId.current === savedChatId;
+              if (!wasCancelled && stillVisible) {
+                const reconcileMessage = reconcileReason instanceof ApiError
+                  ? reconcileReason.message
+                  : 'The saved message could not be refreshed.';
+                setError(`${failureMessage} ${reconcileMessage}`);
+              }
+            }
+          }
+        } else {
+          setMessages((current) => current.filter((message) =>
+            message.id !== pendingMessageId && message.id !== userMessageId));
+          if (!wasCancelled && promptRevisionRef.current === clearedPromptRevision && promptRef.current === '') {
+            updatePrompt(content);
+            setAttachment(submittedAttachment);
+            input.current?.focus();
+          }
+        }
       }
     } finally {
       if (streamControllerRef.current === controller) {
@@ -998,6 +1094,7 @@ export function ChatPage({
                       id: event.messageId,
                       createdAt: event.createdAt,
                       content: event.text,
+                      interrupted: false,
                       toolsUsed: event.toolsUsed,
                       toolSteps: event.toolSteps ?? [],
                       usage: event.usage,
@@ -1068,7 +1165,7 @@ export function ChatPage({
   }
 
   function applySuggestion(text: string) {
-    setPrompt(text);
+    updatePrompt(text);
     input.current?.focus();
   }
 
@@ -1097,13 +1194,13 @@ export function ChatPage({
     submittedChatId?: string,
     responseChatId?: string,
     initialTools: string[] = [],
+    pendingMessageId = 'assistant-pending',
     initialStyle: ResponseStyle = 'default',
     controller?: AbortController,
     isLatestStream = true,
   ) {
-    const responseIsVisible =
-      currentChatId.current === (responseChatId ?? submittedChatId) ||
-      (responseChatId !== undefined && startedChatId.current === responseChatId);
+    const responseIsVisible = currentChatId.current === (responseChatId ?? submittedChatId)
+      || (responseChatId !== undefined && startedChatId.current === responseChatId);
 
     if (event.type === 'conversation') {
       if (event.conversationId === submittedChatId) {
@@ -1172,13 +1269,8 @@ export function ChatPage({
       navigate(`/chats/${event.conversationId}`, { replace: true });
     } else if (event.type === 'token') {
       if (!responseIsVisible) return;
-      setMessages((current) =>
-        current.map((message) =>
-          message.id === 'assistant-pending'
-            ? { ...message, content: message.content + event.text }
-            : message,
-        ),
-      );
+      setMessages((current) => current.map((message) =>
+        message.id === pendingMessageId ? { ...message, content: message.content + event.text } : message));
     } else if (event.type === 'tool') {
       if (!responseIsVisible) return;
       if (event.status === 'started') setAnnouncement(`Using ${event.name.replace(/[_-]+/g, ' ')}`);
@@ -1223,14 +1315,11 @@ export function ChatPage({
 
         if (current.some((message) => message.id === event.messageId)) {
           return current
-            .filter((message) => message.id !== 'assistant-pending')
-            .map((message) => message.id === event.messageId ? reply : message);
+            .filter((message) => message.id !== pendingMessageId)
+            .map((message) => (message.id === event.messageId ? reply : message));
         }
-
-        if (current.some((message) => message.id === 'assistant-pending')) {
-          return current.map((message) =>
-            message.id === 'assistant-pending' ? reply : message,
-          );
+        if (current.some((message) => message.id === pendingMessageId)) {
+          return current.map((message) => (message.id === pendingMessageId ? reply : message));
         }
 
         return [...current, reply];
@@ -1253,11 +1342,7 @@ export function ChatPage({
       if (!responseIsVisible) return;
       setAnnouncement('');
       setError(event.message);
-
-      setMessages((current) =>
-        current.filter((message) => message.id !== 'assistant-pending'),
-      );
-
+      setMessages((current) => current.filter((message) => message.id !== pendingMessageId));
       setActiveTools([]);
     }
   }
@@ -1537,7 +1622,7 @@ export function ChatPage({
             voice={voice}
             quote={quote}
             onRemoveQuote={() => setQuote(null)}
-            onChange={setPrompt}
+            onChange={updatePrompt}
             onAttachmentChange={setAttachment}
             onSubmit={submit}
             onStop={stopGeneration}

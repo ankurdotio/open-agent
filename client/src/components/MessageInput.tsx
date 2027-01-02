@@ -1,4 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type Ref,
+} from 'react';
 import type { ChatAttachment } from '../api/chats.ts';
 import { listPrompts, type SavedPrompt } from '../api/prompts.ts';
 import type { SpeechRecognitionStatus } from '../hooks/useSpeechRecognition.ts';
@@ -36,6 +46,7 @@ type Props = {
   savedPrompts?: readonly SavedPrompt[];
 };
 
+const MAX_ATTACHMENT_JSON_BYTES = 64 * 1024;
 
 const LISTENING_BARS = [
   { height: 'h-3', delay: '0ms' },
@@ -44,8 +55,6 @@ const LISTENING_BARS = [
   { height: 'h-5', delay: '450ms' },
   { height: 'h-2.5', delay: '600ms' },
 ] as const;
-
-const MAX_ATTACHMENT_JSON_BYTES = 64 * 1024;
 
 export function MessageInput({
   value,
@@ -76,6 +85,9 @@ export function MessageInput({
     : 'Message exceeds the character limit.';
   const announcement = useRef<HTMLSpanElement>(null);
   const wasOverLimit = useRef(overLimit);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [attachmentError, setAttachmentError] = useState('');
+  const attachmentReadId = useRef(0);
 
   // Keep the live region quiet while the visible count changes within the same range.
   useEffect(() => {
@@ -85,14 +97,6 @@ export function MessageInput({
       ? overLimitMessage
       : 'Message is back within the character limit.';
   }, [overLimit, overLimitMessage]);
-  const voiceStatus = voice?.status ?? 'idle';
-  const isListening = voiceStatus === 'listening';
-  const isProcessing = voiceStatus === 'processing';
-  const isVoiceActive = voiceStatus !== 'idle';
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const micButtonRef = useRef<HTMLButtonElement | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [attachmentError, setAttachmentError] = useState('');
   const promptMenuId = useId();
   const [loadedPrompts, setLoadedPrompts] = useState<readonly SavedPrompt[] | null>(null);
   const [promptsLoading, setPromptsLoading] = useState(false);
@@ -102,8 +106,6 @@ export function MessageInput({
   const [blankPrompt, setBlankPrompt] = useState<SavedPrompt | null>(null);
   const [blankValues, setBlankValues] = useState<Record<string, string>>({});
   const firstBlankRef = useRef<HTMLInputElement | null>(null);
-  const attachmentReadId = useRef(0);
-  const prevStatusRef = useRef<SpeechRecognitionStatus>(voiceStatus);
 
   useEffect(() => {
     if (quote) textareaRef.current?.focus();
@@ -118,6 +120,18 @@ export function MessageInput({
     setAttachmentError('');
     if (fileInput.current) fileInput.current.value = '';
   }, [attachmentResetKey]);
+
+  useEffect(() => {
+    if (!attachment && fileInput.current) fileInput.current.value = '';
+  }, [attachment]);
+
+  const voiceStatus = voice?.status ?? 'idle';
+  const isListening = voiceStatus === 'listening';
+  const isProcessing = voiceStatus === 'processing';
+  const isVoiceActive = voiceStatus !== 'idle';
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const micButtonRef = useRef<HTMLButtonElement | null>(null);
+  const prevStatusRef = useRef<SpeechRecognitionStatus>(voiceStatus);
 
   function setTextareaRef(node: HTMLTextAreaElement | null) {
     textareaRef.current = node;
