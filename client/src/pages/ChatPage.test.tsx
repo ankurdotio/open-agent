@@ -11,6 +11,11 @@ import {
 import { ThemeProvider } from '../theme/ThemeProvider.tsx';
 import { ChatPage, isNearBottom } from './ChatPage.tsx';
 
+// Usage has its own request. Keeping it out of fetch leaves the call counts in these tests unchanged.
+vi.mock('../api/usage.ts', () => ({
+  getTodayUsage: async () => ({ limit: null, used: 0, resetAt: '2030-01-01T00:00:00.000Z' }),
+}));
+
 vi.mock('../auth/AuthContext.tsx', () => ({
   useAuth: () => ({ user: { name: 'Student' }, logout: vi.fn() }),
 }));
@@ -21,7 +26,12 @@ afterEach(() => {
 });
 
 it('scrolls to loaded messages without treating the scroll promise as effect cleanup', async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const mockOnChatActivityChange = vi.fn();
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -45,7 +55,7 @@ it('scrolls to loaded messages without treating the scroll promise as effect cle
         <MemoryRouter initialEntries={['/chats/chat-1']}>
           <ThemeProvider>
             <Routes>
-              <Route path="/chats/:chatId" element={<ChatPage />} />
+              <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
             </Routes>
           </ThemeProvider>
         </MemoryRouter>
@@ -75,12 +85,13 @@ describe('chat workspace', () => {
   ];
 
   function renderChat(path: string) {
+     const mockOnChatActivityChange = vi.fn();
     return render(
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
-            <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+            <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -88,8 +99,13 @@ describe('chat workspace', () => {
   }
 
   beforeEach(() => {
-    window.localStorage.clear();
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+window.localStorage.clear();
+
+vi.stubGlobal('matchMedia', () => ({
+  matches: false,
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
@@ -276,8 +292,10 @@ describe('chat workspace', () => {
 
   it('keeps the sidebar collapsed after remount', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: query === '(min-width: 768px)',
-    }));
+  matches: query === '(min-width: 768px)',
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
     const user = userEvent.setup();
     const firstRender = renderChat('/chats');
 
@@ -296,6 +314,8 @@ describe('chat workspace', () => {
     window.localStorage.setItem('quietchat:sidebar-collapsed', 'true');
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(min-width: 768px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
     }));
     const user = userEvent.setup();
     const firstRender = renderChat('/chats');
@@ -312,6 +332,12 @@ describe('chat workspace', () => {
   });
 
   it('does not save mobile drawer open or close actions', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+  matches: false,
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+}));
+
     const user = userEvent.setup();
     renderChat('/chats');
 
@@ -326,6 +352,8 @@ describe('chat workspace', () => {
   it('still collapses when sidebar storage throws', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(min-width: 768px)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
     }));
     const originalGetItem = window.localStorage.getItem;
     const originalSetItem = window.localStorage.setItem;
@@ -1198,6 +1226,23 @@ describe('chat workspace', () => {
     ]);
     expect(sent).toEqual([{ content: 'Hello' }]);
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
+    expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
+  });
+
+  it('sends web search for one message and then turns it off', async () => {
+    const { sent } = stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+      + 'event: done\ndata: {"messageId":"reply-1","text":"Done.","toolsUsed":[]}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await user.click(screen.getByRole('button', { name: 'Web search' }));
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Latest news{Enter}');
+
+    expect(await screen.findByText('Done.')).toBeInTheDocument();
+    expect(sent).toEqual([{ content: 'Latest news', webSearch: true }]);
+    expect(screen.getByRole('button', { name: 'Web search' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('attaches a valid text file and sends it with the message', async () => {
@@ -1640,7 +1685,9 @@ describe('chat workspace', () => {
         if (url === '/api/conversation/chat-1/regenerate' && init?.method === 'POST') {
           return new Response(
             'event: token\ndata: {"text":"Regenerated answer."}\n\n' +
-              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":[],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
+              'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"started"}\n\n' +
+              'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n' +
+              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":["calculator"],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
@@ -1660,6 +1707,11 @@ describe('chat workspace', () => {
     expect(screen.queryByText('Original answer.')).not.toBeInTheDocument();
     expect(await screen.findByText(/20 in.*8 out/)).toBeInTheDocument();
     expect(screen.queryByText(/12 in.*5 out/)).not.toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('Calculator')).toBeInTheDocument();
 
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(requests).toContainEqual({
@@ -2342,7 +2394,7 @@ describe('chat workspace', () => {
   it('shows token usage received from the done SSE event', async () => {
     stubConversation(
       'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n' +
-        'event: done\ndata: {"messageId":"reply-3","text":"Streamed reply","toolsUsed":[],"usage":{"inputTokens":12,"outputTokens":6,"isEstimated":true}}\n\n',
+      'event: done\ndata: {"messageId":"reply-3","text":"Streamed reply","toolsUsed":[],"usage":{"inputTokens":12,"outputTokens":6,"isEstimated":true}}\n\n',
     );
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
@@ -2351,6 +2403,30 @@ describe('chat workspace', () => {
 
     expect(await screen.findByText('Streamed reply')).toBeInTheDocument();
     expect(await screen.findByText(/12 in.*6 out/)).toBeInTheDocument();
+  });
+
+  it('shows expandable tool steps from the done SSE event', async () => {
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+      + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n'
+      + 'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n'
+      + 'event: done\ndata: {"messageId":"reply-1","text":"The answer is 4.","toolsUsed":["calculator"],'
+      + '"sources":[{"title":"npm reference","url":"https://www.npmjs.com/package/express"}],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}]}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What is 2 + 2?{Enter}');
+
+    expect(await screen.findByText('The answer is 4.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'npm reference' })).toHaveAttribute('href', 'https://www.npmjs.com/package/express');
+    const toggle = screen.getByRole('button', { name: 'Used 1 tool' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('expression: 2 + 2')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('Calculator')).toBeInTheDocument();
   });
   function setScrollMetrics(
     element: HTMLElement,
@@ -2405,6 +2481,393 @@ describe('chat workspace', () => {
     );
     return controlled;
   }
+
+  it('correlates live tool steps by id and shows a spinner until each step finishes', async () => {
+    const controlled = stubControlledConversation();
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByText('Kyoto is mild this weekend.');
+
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Check two things{Enter}');
+
+    await act(async () => {
+      controlled.push('event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n');
+    });
+    const firstToggle = await screen.findByRole('button', { name: 'Using 1 tool' });
+    await user.click(firstToggle);
+    expect(screen.getByRole('status', { name: 'Calculator running' })).toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push(
+        'event: tool\ndata: {"id":"call-1","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n',
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Used 1 tool' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push('event: tool\ndata: {"id":"call-2","name":"calculator","status":"started"}\n\n');
+    });
+    expect(await screen.findByRole('button', { name: 'Using 2 tools' })).toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push(
+        'event: tool\ndata: {"id":"call-2","name":"calculator","status":"finished","input":"expression: 3 + 3"}\n\n',
+      );
+      controlled.push(
+        'event: done\ndata: {"messageId":"reply-1","text":"Both are even.","toolsUsed":["calculator"],'
+        + '"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"},'
+        + '{"name":"calculator","input":"expression: 3 + 3"}]}\n\n',
+      );
+      controlled.close();
+    });
+
+    expect(await screen.findByText('Both are even.')).toBeInTheDocument();
+    const doneToggle = screen.getByRole('button', { name: 'Used 2 tools' });
+    expect(doneToggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(doneToggle);
+    expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
+    expect(screen.getByText('expression: 3 + 3')).toBeInTheDocument();
+  });
+
+  /** Answers each POST with its own controllable stream, in order. */
+  function stubQueuedConversations(count: number) {
+    const streams = Array.from({ length: count }, () => createControlledStream());
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        sent.push(JSON.parse(String(init.body)));
+        const next = streams[sent.length - 1];
+        if (!next) throw new Error('No stream left');
+        return new Response(next.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+        });
+      }
+      if (url === '/api/conversation/chat-2/messages') {
+        return Response.json({ success: true, data: { messages: [] } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    return { streams, sent };
+  }
+
+  const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+
+  describe('follow-up suggestions', () => {
+    it('frees the composer on done, shows chips, and sends a clicked chip as the next message', async () => {
+      const { streams, sent } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'What should I pack?{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Pack layers.', toolsUsed: [] }));
+      });
+
+      expect(await screen.findByText('Pack layers.')).toBeInTheDocument();
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'x');
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
+      await user.clear(screen.getByRole('textbox', { name: 'Message' }));
+
+      act(() => streams[0].push(event('suggestions', {
+        conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['What shoes?', 'Is it rainy?'],
+      })));
+      const chips = await screen.findByRole('group', { name: 'Suggested replies' });
+      await user.click(within(chips).getByRole('button', { name: 'Is it rainy?' }));
+
+      expect(sent.at(-1)).toEqual({ content: 'Is it rainy?', conversationId: 'chat-1' });
+      expect(screen.queryByRole('group', { name: 'Suggested replies' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('article').map((message) => message.textContent)).toContain('Is it rainy?');
+    });
+
+    it.each([
+      ['scrolls the chips into view when the user is at the bottom', 500, true],
+      ['does not scroll to the chips when the user has scrolled up', 100, false],
+    ])('%s', async (_name, scrollTop, shouldScroll) => {
+      const { streams } = stubQueuedConversations(1);
+      const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      const firstMessage = await screen.findByText('Kyoto is mild this weekend.');
+      const scrollContainer = firstMessage.closest('section')!;
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'A long answer.', toolsUsed: [] }));
+      });
+      expect(await screen.findByText('A long answer.')).toBeInTheDocument();
+
+      setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop: 500 });
+      fireEvent.scroll(scrollContainer);
+      setScrollMetrics(scrollContainer, { scrollHeight: 1000, clientHeight: 500, scrollTop });
+      fireEvent.scroll(scrollContainer);
+      scrollIntoView.mockClear();
+
+      act(() => streams[0].push(event('suggestions', {
+        conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['What shoes?'],
+      })));
+      expect(await screen.findByRole('button', { name: 'What shoes?' })).toBeInTheDocument();
+      if (shouldScroll) expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
+      else expect(scrollIntoView).not.toHaveBeenCalled();
+      await act(async () => streams[0].close());
+    });
+
+    it('ignores late suggestions and a late close from an older stream after another message is sent', async () => {
+      const { streams } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'First answer.', toolsUsed: [] }));
+      });
+      await screen.findByText('First answer.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Second{Enter}');
+      act(() => streams[1].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' })));
+
+      act(() => {
+        streams[0].push(event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['Old?'] }));
+        streams[0].close();
+      });
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Third');
+
+      // The newer reply is still streaming, so its Stop button must stay.
+      expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Old?' })).not.toBeInTheDocument();
+    });
+
+    it('offers a Yes reply when the answer ends with a yes/no question and sends it when clicked', async () => {
+      const { streams, sent } = stubQueuedConversations(2);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Make a login page{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', {
+          messageId: 'reply-1', text: 'Here it is.\n\nWould you like me to add more features?', toolsUsed: [],
+        }));
+      });
+
+      await user.click(await screen.findByRole('button', { name: 'Yes' }));
+
+      expect(sent.at(-1)).toEqual({ content: 'Yes', conversationId: 'chat-1' });
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+    });
+
+    it('clears old suggestions and ignores late ones when the answer is regenerated', async () => {
+      const { streams } = stubQueuedConversations(1);
+      const regenerated = createControlledStream();
+      const queuedFetch = fetch;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+        url === '/api/conversation/chat-1/regenerate'
+          ? new Response(regenerated.stream, { headers: { 'Content-Type': 'text/event-stream' } })
+          : queuedFetch(url, init)));
+      const suggestions = (text: string) =>
+        event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: [text] });
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Shall I continue?', toolsUsed: [] }));
+        streams[0].push(suggestions('Old?'));
+      });
+      await screen.findByRole('button', { name: 'Old?' });
+
+      await user.click(screen.getByRole('button', { name: /regenerate/i }));
+      act(() => regenerated.push(event('token', { text: 'Would you like more?' })));
+      await screen.findByText('Would you like more?');
+      expect(screen.queryByRole('button', { name: 'Yes' })).not.toBeInTheDocument();
+      act(() => {
+        streams[0].push(suggestions('Late?'));
+        regenerated.push(event('done', { messageId: 'reply-1', text: 'New answer.', toolsUsed: [] }));
+      });
+
+      await screen.findByText('New answer.');
+      expect(screen.queryByRole('button', { name: 'Old?' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Late?' })).not.toBeInTheDocument();
+    });
+
+    it('drops suggestions that arrive after the user switches chats', async () => {
+      const { streams } = stubQueuedConversations(1);
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
+      act(() => {
+        streams[0].push(event('conversation', { conversationId: 'chat-1', title: 'Trip to Kyoto' }));
+        streams[0].push(event('done', { messageId: 'reply-1', text: 'Hi there.', toolsUsed: [] }));
+      });
+      await screen.findByText('Hi there.');
+      await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+      act(() => streams[0].push(event('suggestions', { conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['Late?'] })));
+      await user.click(screen.getByRole('link', { name: 'Trip to Kyoto' }));
+
+      await screen.findByText('Kyoto is mild this weekend.');
+      expect(screen.queryByRole('button', { name: 'Late?' })).not.toBeInTheDocument();
+  });
+});
+
+  it('navigates from the real Questions panel to the matching MessageList element', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              { id: 'question-1', role: 'user', content: 'First integration question?' },
+              { id: 'answer-1', role: 'assistant', content: 'First answer.' },
+              { id: 'question-2', role: 'user', content: 'Second integration question?' },
+              { id: 'answer-2', role: 'assistant', content: 'Second answer.' },
+              { id: 'question-3', role: 'user', content: 'Third integration question?' },
+              { id: 'answer-3', role: 'assistant', content: 'Third answer.' },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    await screen.findByText('First integration question?');
+    const chatScrollContainer = document.querySelector<HTMLElement>('[data-chat-scroll-container="true"]');
+    expect(chatScrollContainer).toBeInTheDocument();
+
+    const questionButton = screen.getByRole('button', { name: 'Questions' });
+    await user.click(questionButton);
+    const panel = screen.getByRole('dialog', { name: 'Questions' });
+    expect(within(panel).getAllByRole('button', { name: /integration question/ })).toHaveLength(3);
+
+    const target = chatScrollContainer?.querySelector<HTMLElement>(
+      '[data-user-message="true"][data-message-id="question-1"]',
+    );
+    expect(target).toBeInTheDocument();
+    expect(target).toHaveAttribute('data-message-id', 'question-1');
+
+    scrollIntoView.mockClear();
+    vi.useFakeTimers();
+    fireEvent.click(within(panel).getByRole('button', { name: 'First integration question?' }));
+
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    expect(document.activeElement).toBe(target);
+    expect(target).toHaveClass('question-highlight');
+    act(() => vi.advanceTimersByTime(1800));
+    expect(target).not.toHaveClass('question-highlight');
+  });
+
+  it('navigates on mobile and returns focus to the Questions trigger when the panel closes', async () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query.includes('max-width'),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              { id: 'mobile-q1', role: 'user', content: 'Mobile question one?' },
+              { id: 'mobile-a1', role: 'assistant', content: 'Answer one.' },
+              { id: 'mobile-q2', role: 'user', content: 'Mobile question two?' },
+              { id: 'mobile-a2', role: 'assistant', content: 'Answer two.' },
+              { id: 'mobile-q3', role: 'user', content: 'Mobile question three?' },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    await screen.findByText('Mobile question one?');
+    const trigger = screen.getByRole('button', { name: 'Questions' });
+    await user.click(trigger);
+    const panel = screen.getByRole('dialog', { name: 'Questions' });
+    const target = document.querySelector<HTMLElement>('[data-message-id="mobile-q2"]');
+    expect(target).toBeInTheDocument();
+
+    scrollIntoView.mockClear();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Mobile question two?' }));
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    expect(target).toHaveClass('question-highlight');
+    expect(screen.queryByRole('dialog', { name: 'Questions' })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('does not undo question navigation when a streaming chunk arrives', async () => {
+    const controlled = createControlledStream();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        return new Response(controlled.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+      if (url === '/api/conversation/chat-1/messages') {
+        return Response.json({
+          success: true,
+          data: {
+            messages: [
+              { id: 'q1', role: 'user', content: 'First question?' },
+              { id: 'a1', role: 'assistant', content: 'First answer.' },
+              { id: 'q2', role: 'user', content: 'Second question?' },
+              { id: 'a2', role: 'assistant', content: 'Second answer.' },
+              { id: 'q3', role: 'user', content: 'Third question?' },
+              { id: 'a3', role: 'assistant', content: 'Third answer.' },
+            ],
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    const user = userEvent.setup();
+
+    renderChat('/chats/chat-1');
+    await screen.findByText('First question?');
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Continue please{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Questions' }));
+    await user.click(screen.getByRole('button', { name: 'First question?' }));
+    scrollIntoView.mockClear();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"text":"Streaming remains here."}\n\n');
+    });
+    expect(await screen.findByText('Streaming remains here.')).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"messageId":"reply-navigation","text":"Streaming remains here.","toolsUsed":[]}\n\n');
+      controlled.close();
+    });
+  });
 
   it('auto-scrolls when a streaming chunk arrives while near the bottom', async () => {
     const controlled = stubControlledConversation();
@@ -2738,6 +3201,22 @@ describe('chat workspace', () => {
     }
   });
 
+  it('keeps the text and blocks sending while offline', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats');
+    const input = await screen.findByRole('textbox', { name: 'Message' });
+
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    await user.type(input, 'Hello{Enter}');
+    expect(screen.getByText(/You're offline/)).toBeInTheDocument();
+    expect(input).toHaveValue('Hello');
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+    act(() => { window.dispatchEvent(new Event('online')); });
+    expect(screen.queryByText(/You're offline/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  });
+
   describe('voice input', () => {
     afterEach(() => {
       removeSpeechRecognition();
@@ -2893,7 +3372,7 @@ describe('chat workspace', () => {
       // Next Enter submits the message.
       await user.keyboard('{Enter}');
       expect(await screen.findByText('Got it.')).toBeInTheDocument();
-      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1' }]);
+      expect(sent).toEqual([{ content: 'Hello by voice', conversationId: 'chat-1'}]);
     });
 
     it('does not pull focus back from the sidebar when a chat switch aborts dictation', async () => {
@@ -3107,6 +3586,7 @@ describe('chat workspace', () => {
       await act(async () => {
         stream.push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
       });
+      await user.click(await screen.findByRole('button', { name: /Using 1 tool/i }));
       expect(await screen.findAllByText(/calculator/i)).toHaveLength(2);
 
       await user.click(screen.getByRole('button', { name: 'Stop generating' }));
@@ -3188,6 +3668,51 @@ describe('chat workspace', () => {
       expect(await screen.findByText('Complete second answer')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
+
+    it('keeps the running tool visible after a new chat navigates to its conversation and clears it on Stop', async () => {
+      let streamSignal: AbortSignal | undefined;
+      let stream!: ReturnType<typeof createAbortableStream>;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          streamSignal = init.signal ?? undefined;
+          stream = createAbortableStream(streamSignal);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-new') {
+          return Response.json({
+            success: true,
+            data: { conversation: { id: 'chat-new', title: 'New chat', updatedAt: new Date().toISOString() } },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats');
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      await user.type(input, 'Check something{Enter}');
+      await waitFor(() => expect(stream).toBeDefined());
+
+      await act(async () => {
+        stream.push('event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n');
+        stream.push('event: tool\ndata: {"id":"call-1","name":"calculator","status":"started"}\n\n');
+        stream.push('event: token\ndata: {"text":"Partial answer"}\n\n');
+      });
+
+      expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Using 1 tool' }));
+      expect(screen.getByRole('status', { name: 'Calculator running' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+      await waitFor(() => expect(streamSignal?.aborted).toBe(true));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Using 1 tool/i })).not.toBeInTheDocument();
+      expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Partial answer')).toBeInTheDocument();
+      expect(input).toHaveFocus();
+    });
   });
 });
 
@@ -3212,6 +3737,287 @@ describe('isNearBottom', () => {
   });
 });
 
+describe('ChatPage mobile sidebar', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+  });
+
+  it('opens the mobile sidebar when menu button is clicked', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const menuButton = screen.getByRole('button', { name: /open sidebar/i });
+
+    await user.click(menuButton);
+
+    expect(screen.getByRole('dialog', { name: 'Chat sidebar' })).toBeInTheDocument();
+  });
+
+  it('closes the mobile sidebar when backdrop is clicked', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const backdrop = screen.getByRole('button', { name: 'Close menu' });
+
+    await user.click(backdrop);
+
+    expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+  });
+
+  it('closes the mobile sidebar when Escape is pressed', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+  });
+
+  it('closes the mobile sidebar when New Chat is clicked', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+    await user.click(screen.getByRole('button', { name: /new chat/i }));
+
+    expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+  });
+
+  it('moves focus into the mobile sidebar when opened', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    expect(screen.getByRole('dialog', { name: 'Chat sidebar' })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
+  it('returns focus to the menu button when the mobile sidebar closes', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    const menuButton = screen.getByRole('button', { name: /open sidebar/i });
+
+    await user.click(menuButton);
+    await user.keyboard('{Escape}');
+
+    expect(menuButton).toHaveFocus();
+  });
+
+  it('wraps focus from the last element to the first on Tab', async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      {} as DOMRect,
+    ] as unknown as DOMRectList);
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const sidebar = await screen.findByRole('dialog', {
+      name: 'Chat sidebar',
+    });
+
+    const focusable = Array.from(
+      sidebar.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    last.focus();
+    expect(last).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab' });
+
+    expect(first).toHaveFocus();
+  });
+
+  it('wraps focus from the first element to the last on Shift+Tab', async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      {} as DOMRect,
+    ] as unknown as DOMRectList);
+
+    render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const sidebar = await screen.findByRole('dialog', {
+      name: 'Chat sidebar',
+    });
+
+    const focusable = Array.from(
+      sidebar.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    first.focus();
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+
+    expect(last).toHaveFocus();
+  });
+
+  it('closes the mobile drawer and removes the focus trap when resized to desktop', async () => {
+    const user = userEvent.setup();
+
+    let isMobile = true;
+    const mediaQuery = new EventTarget() as MediaQueryList;
+
+    Object.defineProperties(mediaQuery, {
+      matches: { get: () => isMobile },
+      media: { value: '(max-width: 767px)' },
+      onchange: { value: null, writable: true },
+    });
+
+    vi.spyOn(window, 'matchMedia').mockReturnValue(mediaQuery);
+
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      {} as DOMRect,
+    ] as unknown as DOMRectList);
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/chats']}>
+        <ThemeProvider>
+          <Routes>
+            <Route path="/chats" element={<ChatPage onChatActivityChange={vi.fn()} />} />
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('button', { name: /open sidebar/i }));
+
+    const sidebar = await screen.findByRole('dialog', {
+      name: 'Chat sidebar',
+    });
+
+    const focusable = Array.from(
+      sidebar.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const main = container.querySelector('main');
+
+    expect(main).toHaveAttribute('inert');
+
+    isMobile = false;
+
+    const resizeEvent = new Event('change');
+    Object.defineProperty(resizeEvent, 'matches', { value: false });
+    mediaQuery.dispatchEvent(resizeEvent);
+
+    await waitFor(() => {
+      expect(main).not.toHaveAttribute('inert');
+      expect(screen.queryByRole('dialog', { name: 'Chat sidebar' })).not.toBeInTheDocument();
+    });
+
+    last.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(last).toHaveFocus();
+
+    first.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(first).toHaveFocus();
+  });
+});
+
 describe('chat loading placeholders', () => {
   const chats = [
     { id: 'chat-1', title: 'First', updatedAt: new Date().toISOString() },
@@ -3223,21 +4029,31 @@ describe('chat loading placeholders', () => {
       success: true,
       data: { messages: [{ id: content, role: 'assistant', content }] },
     });
+
   const never = () => new Promise<Response>(() => {});
 
   function renderPage(path: string, respond: (url: string) => Response | Promise<Response>) {
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    const mockOnChatActivityChange = vi.fn();
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => respond(url)),
     );
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+
     render(
       <MemoryRouter initialEntries={[path]}>
         <ThemeProvider>
           <Routes>
-            <Route path="/chats" element={<ChatPage />} />
-            <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/chats" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
+            <Route path="/chats/:chatId" element={<ChatPage onChatActivityChange={mockOnChatActivityChange} />} />
           </Routes>
         </ThemeProvider>
       </MemoryRouter>,
@@ -3253,13 +4069,13 @@ describe('chat loading placeholders', () => {
 
     expect(screen.getByTestId('message-placeholders')).toBeInTheDocument();
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(screen.queryByText('What would you like to explore?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: /, Student$/ })).not.toBeInTheDocument();
   });
 
   it('shows the welcome screen at once for a new chat', () => {
     renderPage('/chats', never);
 
-    expect(screen.getByText('What would you like to explore?')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /, Student$/ })).toBeInTheDocument();
     expect(screen.queryByTestId('message-placeholders')).not.toBeInTheDocument();
   });
 

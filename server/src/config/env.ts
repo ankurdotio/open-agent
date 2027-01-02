@@ -42,6 +42,7 @@ function readConfig() {
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined;
   const googleCallbackUrl = process.env.GOOGLE_CALLBACK_URL?.trim() ||
     'http://localhost:5173/api/auth/google/callback';
+  const dailyLimitRaw = process.env.DAILY_MESSAGE_LIMIT?.trim();
 
   if (!['development', 'test', 'production'].includes(nodeEnv)) {
     missing.push('NODE_ENV must be development, test, or production');
@@ -83,6 +84,13 @@ function readConfig() {
     }
   }
 
+  if (
+    dailyLimitRaw &&
+    (!/^[1-9]\d*$/.test(dailyLimitRaw) || !Number.isSafeInteger(Number(dailyLimitRaw)))
+  ) {
+    missing.push('DAILY_MESSAGE_LIMIT must be a positive whole number');
+  }
+
   if (missing.length > 0) {
     throw new Error(`Invalid server configuration:\n- ${missing.join('\n- ')}`);
   }
@@ -96,6 +104,7 @@ function readConfig() {
     jwtAccessSecret: accessSecret!,
     jwtRefreshSecret: refreshSecret!,
     cohereApiKey,
+    dailyMessageLimit: dailyLimitRaw ? Number(dailyLimitRaw) : undefined,
     googleOAuth: googleClientId && googleClientSecret
       ? Object.freeze({ clientID: googleClientId, clientSecret: googleClientSecret, callbackURL: googleCallbackUrl })
       : undefined,
