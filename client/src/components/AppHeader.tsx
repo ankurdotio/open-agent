@@ -12,6 +12,7 @@ import TextSizeControl from './TextSizeControl.tsx';
 import type { TextSize } from '../hooks/useTextSize';
 import { ApiError, exportUserData } from '../api/client.ts';
 import { QuestionOutline } from './QuestionOutline.tsx';
+import { ShareChatButton } from './ShareChatButton.tsx';
 
 type Props = {
   title: string;
@@ -143,6 +144,10 @@ export function AppHeader({
         showLabel
         className="!inline-flex !h-10 !w-auto shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-text"
       />
+
+      {chatId && (
+        <ShareChatButton chatId={chatId} disabled={messages.length === 0 || loading || busy} />
+      )}
 
       {exportError && (
         <p role="alert" className="text-xs text-danger">

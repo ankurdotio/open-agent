@@ -10,6 +10,7 @@ import UpdatePrompt from './components/UpdatePrompt.tsx';
 import { useState } from 'react';
 import { ImportPage } from './pages/ImportPage.tsx';
 import { UsagePage } from './pages/UsagePage.tsx';
+import { SharedChatPage } from './pages/SharedChatPage.tsx';
 
 
 interface ProtectedChatProps {
@@ -72,6 +73,7 @@ export default function App() {
         <Route path="/import" element={<ProtectedImport />} />
         <Route path="/usage" element={<ProtectedUsage />} />
         <Route path="/prompts" element={<ProtectedPrompts />} />
+        <Route path="/share/:shareId" element={<SharedChatPage />} />
         <Route path="/" element={<Navigate to="/chats" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
