@@ -1,5 +1,5 @@
+import { lazy, Suspense, memo, useEffect, useId, useRef, useState } from 'react';
 import { useSpeech } from '../hooks/useSpeech.ts';
-import { memo, useEffect, useId, useRef, useState } from 'react';
 import type { ActiveTool, Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
@@ -11,6 +11,17 @@ import { Skeleton } from './Skeleton.tsx';
 import { MarkdownContent } from './MarkdownContent.tsx';
 import { TranslateMenu } from './TranslateMenu.tsx';
 import { QuoteButton } from './QuoteButton.tsx';
+import { ApiError } from '../api/client.ts';
+import {
+  createFlashcards,
+  generateFlashcardDrafts,
+} from '../api/flashcards.ts';
+import type { FlashcardDraft } from '../api/flashcards.ts';
+import { AsyncLoadBoundary } from './AsyncLoadBoundary.tsx';
+
+const FlashcardEditorDialog = lazy(() =>
+  import('./FlashcardEditorDialog.tsx').then(({ FlashcardEditorDialog: dialog }) => ({ default: dialog })),
+);
 
 
 type QuoteSelection = {
@@ -153,6 +164,12 @@ export function MessageList({
 }: Props) {
   const [greeting, setGreeting] = useState(() => greetingFor(new Date()));
   const [useWeekendAlternative] = useState(() => Math.random() < 0.2);
+  const [generatingMessageId, setGeneratingMessageId] = useState<string | null>(null);
+  const [draftCards, setDraftCards] = useState<FlashcardDraft[] | null>(null);
+  const [flashcardError, setFlashcardError] = useState('');
+  const [flashcardStatus, setFlashcardStatus] = useState('');
+  const generationRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const [quoteSelection, setQuoteSelection] = useState<QuoteSelection | null>(null);
 
   useEffect(() => {
@@ -203,7 +220,7 @@ export function MessageList({
     return () => window.clearInterval(interval);
   }, [messages.length]);
 
-    const { supported, speakingMessageId, speak, stop } = useSpeech();
+  const { supported, speakingMessageId, speak, stop } = useSpeech();
 
   // Sending a new message stops the current reading.
   useEffect(() => {
@@ -212,6 +229,62 @@ export function MessageList({
 
   // The cleanup runs when the active chat changes and when the list unmounts.
   useEffect(() => () => stop(), [chatId, stop]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationRef.current?.abort();
+      generationRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    generationRef.current?.abort();
+    generationRef.current = null;
+    setGeneratingMessageId(null);
+    setDraftCards(null);
+    setFlashcardError('');
+    setFlashcardStatus('');
+  }, [conversationId]);
+
+  async function makeFlashcards(message: Message) {
+    if (generationRef.current) return;
+    const controller = new AbortController();
+    generationRef.current = controller;
+    setGeneratingMessageId(message.id);
+    setFlashcardError('');
+    setFlashcardStatus('');
+    try {
+      const drafts = await generateFlashcardDrafts(message.content, controller.signal);
+      if (mountedRef.current && !controller.signal.aborted) setDraftCards(drafts);
+    } catch (reason) {
+      if (mountedRef.current && !controller.signal.aborted) {
+        setFlashcardError(reason instanceof Error ? reason.message : 'Unable to generate flashcards.');
+      }
+    } finally {
+      if (mountedRef.current && generationRef.current === controller) {
+        generationRef.current = null;
+        setGeneratingMessageId(null);
+      }
+    }
+  }
+
+  async function saveFlashcards(cards: FlashcardDraft[]) {
+    try {
+      await createFlashcards(cards);
+      if (mountedRef.current) {
+        setDraftCards(null);
+        setFlashcardStatus(`${cards.length} ${cards.length === 1 ? 'flashcard' : 'flashcards'} saved.`);
+      }
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 409) {
+        throw new Error('You have reached the 1,000-flashcard limit. Delete a card before saving more.');
+      }
+      throw reason;
+    }
+  }
+
   if (loading) {
     return (
       <div data-testid="message-placeholders" aria-hidden="true" className="mx-auto max-w-3xl space-y-10 print:hidden">
@@ -308,6 +381,9 @@ export function MessageList({
             activeTools={activeTools}
             canRegenerate={canRegenerate}
             onRegenerate={() => onRegenerate(message.id)}
+            onMakeFlashcards={() => void makeFlashcards(message)}
+            generatingFlashcards={generatingMessageId === message.id}
+            flashcardsDisabled={Boolean(generatingMessageId)}
             onYes={offersYes && message.id === latest?.id ? () => onFollowUp?.('Yes') : undefined}
             canSpeak={supported} speaking={speakingMessageId === message.id}
             onToggleSpeech={() => speakingMessageId === message.id ? stop() : speak(message.id, message.content)}
@@ -317,6 +393,24 @@ export function MessageList({
       })}
       {onFollowUp && replies.length > 0 && (
         <FollowUpChips suggestions={replies} disabled={busy} onPick={onFollowUp} />
+      )}
+      {flashcardError && <p role="alert" className="text-sm text-danger">{flashcardError}</p>}
+      {flashcardStatus && <p role="status" aria-live="polite" className="text-sm text-muted">{flashcardStatus}</p>}
+      {draftCards && (
+        <AsyncLoadBoundary label="flashcard editor">
+          <Suspense fallback={
+            <div role="status" className="fixed inset-0 z-50 grid place-items-center bg-overlay p-4 text-text">
+              Loading flashcard editor…
+            </div>
+          }>
+            <FlashcardEditorDialog
+              title="Review generated flashcards"
+              initialCards={draftCards}
+              onSave={saveFlashcards}
+              onCancel={() => setDraftCards(null)}
+            />
+          </Suspense>
+        </AsyncLoadBoundary>
       )}
       {quoteSelection && onQuote && (
         <QuoteButton
@@ -354,6 +448,9 @@ const AssistantMessage = memo(function AssistantMessage({
   activeTools,
   canRegenerate,
   onRegenerate,
+  onMakeFlashcards,
+  generatingFlashcards,
+  flashcardsDisabled,
   onYes,
   onBranch,
 }: {
@@ -364,6 +461,9 @@ const AssistantMessage = memo(function AssistantMessage({
   canSpeak: boolean; speaking: boolean; onToggleSpeech: () => void;
   canRegenerate: boolean;
   onRegenerate: () => void;
+  onMakeFlashcards: () => void;
+  generatingFlashcards: boolean;
+  flashcardsDisabled: boolean;
   onYes?: () => void;
   onBranch: (messageId: string) => void;
 }) {
@@ -433,6 +533,16 @@ const AssistantMessage = memo(function AssistantMessage({
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3 print:hidden">
           <CopyButton text={message.content} />
+          {isPersistedMessageId(message.id) && !message.stopped && (
+            <button
+              type="button"
+              disabled={flashcardsDisabled}
+              onClick={onMakeFlashcards}
+              className="rounded-full px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+            >
+              {generatingFlashcards ? 'Generating…' : 'Make flashcards'}
+            </button>
+          )}
           {conversationId && isPersistedMessageId(message.id) && (
             <TranslateMenu
               key={`${message.id}:${message.content}`}

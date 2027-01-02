@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type RefObject } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import type { Chat } from '../api/chats.ts';
 import { groupChatsByDate } from '../utils/groupChatsByDate.ts';
 import { Icon } from './Icon.tsx';
@@ -73,6 +73,7 @@ export function ChatSidebar({
   onClose,
   onCollapse,
 }: Props) {
+  const location = useLocation();
   const [query, setQuery] = useState('');
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
@@ -337,6 +338,32 @@ export function ChatSidebar({
           </kbd>
         </button>
 
+        <nav aria-label="Study tools" className="mt-4 space-y-1">
+          <Link
+            to="/flashcards"
+            onClick={onClose}
+            aria-current={location.pathname === '/flashcards' ? 'page' : undefined}
+            className={`block rounded-full px-4 py-2.5 text-sm transition-colors ${
+              location.pathname === '/flashcards'
+                ? 'bg-surface font-medium text-text'
+                : 'text-muted hover:bg-hover hover:text-text'
+            }`}
+          >
+            Flashcards
+          </Link>
+          <Link
+            to="/review"
+            onClick={onClose}
+            aria-current={location.pathname === '/review' ? 'page' : undefined}
+            className={`block rounded-full px-4 py-2.5 text-sm transition-colors ${
+              location.pathname === '/review'
+                ? 'bg-surface font-medium text-text'
+                : 'text-muted hover:bg-hover hover:text-text'
+            }`}
+          >
+            Daily review
+          </Link>
+        </nav>
         <NavLink
           to="/usage"
           onClick={onClose}

@@ -7,10 +7,17 @@ import NotFoundPage from './pages/NotFoundPage.tsx';
 import { PromptsPage } from './pages/PromptsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import UpdatePrompt from './components/UpdatePrompt.tsx';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
+import { AsyncLoadBoundary } from './components/AsyncLoadBoundary.tsx';
 import { ImportPage } from './pages/ImportPage.tsx';
 import { UsagePage } from './pages/UsagePage.tsx';
 
+const FlashcardsPage = lazy(() =>
+  import('./pages/FlashcardsPage.tsx').then(({ FlashcardsPage: page }) => ({ default: page })),
+);
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage.tsx').then(({ ReviewPage: page }) => ({ default: page })),
+);
 
 interface ProtectedChatProps {
   onChatActivityChange: (active: boolean) => void;
@@ -28,6 +35,34 @@ function ProtectedSettings() {
   const { user, loading } = useAuth();
   if (loading) return <main className="grid min-h-screen place-items-center text-muted">Loading…</main>;
   return user ? <SettingsPage /> : <Navigate to="/login" replace />;
+}
+
+function ProtectedFlashcards() {
+  const { user, loading } = useAuth();
+  if (loading) return <main className="grid min-h-screen place-items-center text-muted">Loading…</main>;
+  return user
+    ? (
+      <AsyncLoadBoundary label="flashcards page">
+        <Suspense fallback={<main role="status" aria-live="polite" className="grid min-h-screen place-items-center text-muted">Loading flashcards…</main>}>
+          <FlashcardsPage />
+        </Suspense>
+      </AsyncLoadBoundary>
+    )
+    : <Navigate to="/login" replace />;
+}
+
+function ProtectedReview() {
+  const { user, loading } = useAuth();
+  if (loading) return <main className="grid min-h-screen place-items-center text-muted">Loading…</main>;
+  return user
+    ? (
+      <AsyncLoadBoundary label="review page">
+        <Suspense fallback={<main role="status" aria-live="polite" className="grid min-h-screen place-items-center text-muted">Loading review…</main>}>
+          <ReviewPage />
+        </Suspense>
+      </AsyncLoadBoundary>
+    )
+    : <Navigate to="/login" replace />;
 }
 
 function ProtectedPrompts() {
@@ -69,6 +104,8 @@ export default function App() {
         <Route path="/chats" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/chats/:chatId" element={<ProtectedChat onChatActivityChange={setIsChatActive} />} />
         <Route path="/settings" element={<ProtectedSettings />} />
+        <Route path="/flashcards" element={<ProtectedFlashcards />} />
+        <Route path="/review" element={<ProtectedReview />} />
         <Route path="/import" element={<ProtectedImport />} />
         <Route path="/usage" element={<ProtectedUsage />} />
         <Route path="/prompts" element={<ProtectedPrompts />} />

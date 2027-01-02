@@ -29,6 +29,14 @@ describe('ChatSidebar search', () => {
     );
   }
 
+  it('provides navigation to flashcards and daily review', () => {
+    renderSidebar();
+
+    const navigation = screen.getByRole('navigation', { name: 'Study tools' });
+    expect(within(navigation).getByRole('link', { name: 'Flashcards' })).toHaveAttribute('href', '/flashcards');
+    expect(within(navigation).getByRole('link', { name: 'Daily review' })).toHaveAttribute('href', '/review');
+  });
+
   it('filters chat titles case-insensitively', async () => {
     const user = userEvent.setup();
     renderSidebar();
