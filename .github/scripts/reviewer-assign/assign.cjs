@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
-const { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue, loginKey: key } = require('./lib.cjs');
+const { marker, parseAssignments, pickReviewer, hasResponded, commentsOnHead, isOverdue, loginKey: key, sameLogin } = require('./lib.cjs');
 
 const MAINTAINERS = ['ankurdotio'];
 const PEER_APPROVED = 'peer-approved';
@@ -13,7 +13,7 @@ function labelNames(pull) {
 function skipped(pull) {
   return pull.draft
     || pull.user.type === 'Bot'
-    || MAINTAINERS.includes(pull.user.login)
+    || MAINTAINERS.some((login) => sameLogin(login, pull.user.login))
     || labelNames(pull).includes(PEER_APPROVED);
 }
 

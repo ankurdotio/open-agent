@@ -246,3 +246,17 @@ test('a stale needs-peer-review label is removed only from a peer-approved PR', 
   assert.deepEqual(written.removed, [{ number: 21, name: 'needs-peer-review' }]);
   assert.equal(written.comments.length, 0);
 });
+
+test('author and maintainer names are compared without regard to capitalization', async () => {
+  const { github, written } = fakeGithub({
+    pulls: [
+      pull({ number: 41, labels: [], user: { login: 'ANN', type: 'User' }, head: { sha: 'h' } }),
+      pull({ number: 42, labels: [], user: { login: 'AnkurDotIO', type: 'User' }, head: { sha: 'h' } }),
+    ],
+  });
+  await run({ github, context, core, config: { ...config, reviewers: ['ann', 'bob'] }, now: T0 });
+  // The author is never asked to review their own PR, and the maintainer's PR is left alone.
+  assert.equal(written.comments.length, 1);
+  assert.equal(written.comments[0].number, 41);
+  assert.match(written.comments[0].body, /@bob, please review/);
+});
