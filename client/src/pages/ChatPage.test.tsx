@@ -2712,9 +2712,11 @@ vi.stubGlobal('matchMedia', () => ({
         conversationId: 'chat-1', messageId: 'reply-1', suggestions: ['What shoes?'],
       })));
       expect(await screen.findByRole('button', { name: 'What shoes?' })).toBeInTheDocument();
-      if (shouldScroll) expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
-      else expect(scrollIntoView).not.toHaveBeenCalled();
+      if (shouldScroll) {
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' }));
+      }
       await act(async () => streams[0].close());
+      if (!shouldScroll) expect(scrollIntoView).not.toHaveBeenCalled();
     });
 
     it('ignores late suggestions and a late close from an older stream after another message is sent', async () => {
