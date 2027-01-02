@@ -1,5 +1,5 @@
 import { createRef } from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,8 +12,64 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('reveals secondary actions and returns keyboard focus when dismissed', async () => {
+  const user = userEvent.setup();
+  render(
+    <ThemeProvider>
+      <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()}
+        onSearchClick={vi.fn()} textSize="default" onTextSizeChange={vi.fn()} />
+    </ThemeProvider>,
+    { wrapper: MemoryRouter },
+  );
+  const more = screen.getByRole('button', { name: 'More actions' });
+  expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+
+  more.focus();
+  await user.keyboard('{Enter}');
+  expect(more).toHaveAttribute('aria-expanded', 'true');
+  screen.getByRole('link', { name: 'Settings' }).focus();
+  await user.keyboard('{Escape}');
+
+  expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+  expect(more).toHaveFocus();
+});
+
+it('opens custom instructions from More actions and restores focus on close', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url !== '/api/auth/me/instructions') throw new Error(`Unexpected request: ${url}`);
+    return Response.json({
+      success: true,
+      message: 'Loaded',
+      data: { instructions: { about: 'I study computer science.', style: '' } },
+    });
+  }));
+  const user = userEvent.setup();
+  render(
+    <ThemeProvider>
+      <AppHeader title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()}
+        onSearchClick={vi.fn()} textSize="default" onTextSizeChange={vi.fn()} />
+    </ThemeProvider>,
+    { wrapper: MemoryRouter },
+  );
+
+  const more = screen.getByRole('button', { name: 'More actions' });
+  await user.click(more);
+  await user.click(screen.getByRole('button', { name: 'Custom instructions' }));
+
+  expect(more).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('dialog', { name: 'Custom instructions' })).toBeInTheDocument();
+  const about = screen.getByRole('textbox', { name: 'About you' });
+  await waitFor(() => expect(about).toHaveFocus());
+  expect(about).toHaveValue('I study computer science.');
+
+  await user.keyboard('{Escape}');
+
+  expect(screen.queryByRole('dialog', { name: 'Custom instructions' })).not.toBeInTheDocument();
+  expect(more).toHaveFocus();
+});
+
 describe('AppHeader export', () => {
-  it('disables export when there are no messages or a reply is streaming', () => {
+  it('disables export when there are no messages or a reply is streaming', async () => {
     vi.stubGlobal(
       'matchMedia',
       vi.fn(() => ({ matches: false })),
@@ -34,6 +90,7 @@ onTextSizeChange={vi.fn()}
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Export chat as Markdown' })).toBeDisabled();
 
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
@@ -102,6 +159,7 @@ onTextSizeChange={vi.fn()}
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Export chat as Markdown' }));
 
     expect(createObjectURL).toHaveBeenCalledOnce();
@@ -115,25 +173,6 @@ onTextSizeChange={vi.fn()}
     expect(downloadedName).toBe('trip-to-kyoto.md');
     expect(click).toHaveBeenCalledOnce();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:chat-export');
-  });
-
-  it('opens the custom instructions dialog from the header', async () => {
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-      success: true,
-      message: 'Loaded',
-      data: { instructions: { about: '', style: '' } },
-    })));
-
-    render(
-      <ThemeProvider>
-        <AppHeader textSize="default" onTextSizeChange={vi.fn()} onSearchClick={vi.fn()} title="New chat" sidebarCollapsed={false} onMenuClick={vi.fn()} />
-      </ThemeProvider>,
-      { wrapper: MemoryRouter },
-    );
-    await userEvent.click(screen.getByRole('button', { name: 'Custom instructions' }));
-
-    expect(await screen.findByRole('dialog', { name: 'Custom instructions' })).toBeInTheDocument();
   });
 
   it('activates Large text size when clicked', async () => {
@@ -158,6 +197,7 @@ onTextSizeChange={vi.fn()}
       </ThemeProvider>, { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     const largeButton = screen.getByRole('button', { name: 'large text size' });
 
     await userEvent.click(largeButton);
@@ -244,6 +284,7 @@ describe('AppHeader account data export', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     const exportPromise = userEvent.click(screen.getByRole('button', { name: 'Export my data' }));
 
     const busyButton = await screen.findByRole('button', { name: 'Exporting…' });
@@ -298,13 +339,14 @@ describe('AppHeader account data export', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Export my data' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Export failed');
   });
 });
 
 describe('AppHeader print', () => {
-  it('disables Print chat when messages are empty', () => {
+  it('disables Print chat when messages are empty', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
 
     render(
@@ -314,10 +356,11 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
   });
 
-  it('disables Print chat while busy', () => {
+  it('disables Print chat while busy', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
 
@@ -328,10 +371,11 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Print chat' })).toBeDisabled();
   });
 
-  it('enables Print chat when messages exist and the reply is not busy', () => {
+  it('enables Print chat when messages exist and the reply is not busy', async () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
     const messages: Message[] = [{ id: '1', role: 'user', content: 'Hello' }];
 
@@ -342,6 +386,7 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByRole('button', { name: 'Print chat' })).toBeEnabled();
   });
 
@@ -357,6 +402,7 @@ describe('AppHeader print', () => {
       { wrapper: MemoryRouter },
     );
 
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
     await userEvent.click(screen.getByRole('button', { name: 'Print chat' }));
 
     expect(print).toHaveBeenCalledOnce();

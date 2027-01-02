@@ -76,6 +76,13 @@ export default tool(
 
 Add a test next to the tool and one alphabetized export line in `server/src/tools/index.tools.ts`. Keep the tool's return value short and test it without network access.
 
+### Tools that require an API key
+
+- Prefer a keyless API when available. If a key is required, read it inside the tool and throw a clear error naming the missing environment variable. The server must still start without the key.
+- Add an empty entry with a short comment to [`server/.env.example`](server/.env.example). Never commit a real key or put it in client configuration.
+- Update the [optional tool API keys section](README.md#optional-tool-api-keys) in the same PR. Name the tool, link to where users can obtain a key, and show the exact variable name in the `server/.env` example using a placeholder.
+- Mock `fetch` for tests and cover the missing-key error without using a real key.
+
 ## End-to-end tests
 
 End-to-end tests run the real server and client in a Chromium browser. The test server uses an in-memory MongoDB and a fake model, so no API key or external network is needed.

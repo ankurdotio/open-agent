@@ -1,14 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type FormEvent,
-  type KeyboardEvent,
-  type Ref,
-} from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { ChatAttachment } from '../api/chats.ts';
 import { listPrompts, type SavedPrompt } from '../api/prompts.ts';
 import type { SpeechRecognitionStatus } from '../hooks/useSpeechRecognition.ts';
@@ -37,6 +27,7 @@ type Props = {
   quote?: string | null;
   inputRef?: Ref<HTMLTextAreaElement>;
   voice?: VoiceControl;
+  controls?: ReactNode;
   onChange: (value: string) => void;
   onAttachmentChange?: (attachment: ChatAttachment | undefined) => void;
   onRemoveQuote?: () => void;
@@ -66,6 +57,7 @@ export function MessageInput({
   quote,
   inputRef,
   voice,
+  controls,
   onChange,
   onAttachmentChange,
   onRemoveQuote,
@@ -468,7 +460,7 @@ export function MessageInput({
         </form>
       )}
       <form onSubmit={overLimit ? (event) => event.preventDefault() : onSubmit}
-        className="mx-auto flex max-w-3xl items-end gap-3 rounded-panel bg-surface py-2.5 pl-6 pr-2.5 -outline-offset-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent">
+        className="relative mx-auto max-w-3xl rounded-panel border border-field bg-surface p-2 -outline-offset-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent">
         <textarea ref={setTextareaRef} aria-label="Message" value={value} readOnly={isVoiceActive}
           role={promptMenuOpen ? 'combobox' : undefined} aria-expanded={promptMenuOpen}
           aria-controls={promptMenuOpen ? promptMenuId : undefined}
@@ -479,70 +471,73 @@ export function MessageInput({
           aria-describedby={showCounter ? counterId : undefined}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown} rows={1} placeholder="Message QuietChat…"
-          className="field-sizing-content max-h-48 min-h-11 flex-1 resize-none border-0 bg-transparent py-2.5 leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none" />
-        <div className="flex shrink-0 items-center gap-2">
-          <input ref={fileInput} type="file" accept=".txt" aria-label="Choose text file"
-            className="hidden" onChange={(event) => void handleFileChange(event)} />
-          <button type="button" aria-label="Attach file" disabled={busy || isVoiceActive}
-            onClick={() => fileInput.current?.click()}
-            className="grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-accent/10 disabled:opacity-40">
-            <Icon name="plus" />
-          </button>
-          {voice?.supported && isListening && (
-            <div aria-hidden="true" data-testid="listening-bars"
-              className="flex h-6 w-6 shrink-0 items-center justify-center gap-0.5">
-              {LISTENING_BARS.map((bar, index) => (
-                <span key={index} style={{ animationDelay: bar.delay }}
-                  className={`listening-bar w-0.5 rounded-full bg-danger motion-reduce:animate-none ${bar.height}`} />
-              ))}
-            </div>
-          )}
-          {voice?.supported && (
-            <button
-              ref={micButtonRef}
-              type="button"
-              aria-label={isListening ? 'Stop voice input' : isProcessing ? 'Processing voice input' : 'Start voice input'}
-              aria-pressed={isListening}
-              aria-busy={isProcessing}
-              disabled={isProcessing}
-              onClick={handleMicClick}
-              className={`grid size-11 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60 ${
-                isListening
-                  ? 'bg-danger text-surface hover:opacity-90'
-                  : isProcessing
-                    ? 'bg-accent-soft text-accent'
-                    : 'bg-field text-muted hover:bg-hover hover:text-text'
-              }`}
-            >
-              {isProcessing ? (
-                <span aria-hidden="true"
-                  className="size-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" />
-              ) : (
-                <Icon name={isListening ? 'square' : 'mic'} />
-              )}
+          className="field-sizing-content block max-h-48 min-h-11 w-full resize-none border-0 bg-transparent px-3 py-2.5 leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none" />
+        <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
+          {controls && <div className="relative flex flex-wrap items-center">{controls}</div>}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <input ref={fileInput} type="file" accept=".txt" aria-label="Choose text file"
+              className="hidden" onChange={(event) => void handleFileChange(event)} />
+            <button type="button" aria-label="Attach file" disabled={busy || isVoiceActive}
+              onClick={() => fileInput.current?.click()}
+              className="grid size-11 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-accent/10 disabled:opacity-40">
+              <Icon name="plus" />
             </button>
-          )}
-          {streaming && onStop ? (
-            <button
-              key="stop"
-              type="button"
-              aria-label="Stop generating"
-              onClick={handleStopClick}
-              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              <Icon name="square" />
-            </button>
-          ) : (
-            <button
-              key="send"
-              type="submit"
-              aria-label="Send message"
-              disabled={busy || sendBlocked || isVoiceActive || !hasText || overLimit}
-              className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40"
-            >
-              <Icon name="arrow-up" />
-            </button>
-          )}
+            {voice?.supported && isListening && (
+              <div aria-hidden="true" data-testid="listening-bars"
+                className="flex h-6 w-6 shrink-0 items-center justify-center gap-0.5">
+                {LISTENING_BARS.map((bar, index) => (
+                  <span key={index} style={{ animationDelay: bar.delay }}
+                    className={`listening-bar w-0.5 rounded-full bg-danger motion-reduce:animate-none ${bar.height}`} />
+                ))}
+              </div>
+            )}
+            {voice?.supported && (
+              <button
+                ref={micButtonRef}
+                type="button"
+                aria-label={isListening ? 'Stop voice input' : isProcessing ? 'Processing voice input' : 'Start voice input'}
+                aria-pressed={isListening}
+                aria-busy={isProcessing}
+                disabled={isProcessing}
+                onClick={handleMicClick}
+                className={`grid size-11 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60 ${
+                  isListening
+                    ? 'bg-danger text-surface hover:opacity-90'
+                    : isProcessing
+                      ? 'bg-accent-soft text-accent'
+                      : 'text-muted hover:bg-hover hover:text-text'
+                }`}
+              >
+                {isProcessing ? (
+                  <span aria-hidden="true"
+                    className="size-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" />
+                ) : (
+                  <Icon name={isListening ? 'square' : 'mic'} />
+                )}
+              </button>
+            )}
+            {streaming && onStop ? (
+              <button
+                key="stop"
+                type="button"
+                aria-label="Stop generating"
+                onClick={handleStopClick}
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <Icon name="square" />
+              </button>
+            ) : (
+              <button
+                key="send"
+                type="submit"
+                aria-label="Send message"
+                disabled={busy || sendBlocked || isVoiceActive || !hasText || overLimit}
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40"
+              >
+                <Icon name="arrow-up" />
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </>

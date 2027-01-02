@@ -59,13 +59,13 @@ export function AvailableTools() {
     <details
       ref={detailsRef}
       onToggle={handleToggle}
-      className="mt-8 w-full max-w-xl overflow-hidden rounded-card border border-border bg-surface text-left"
+      className="mt-4 max-w-full rounded-card text-sm text-muted open:w-full open:max-w-xl open:border open:border-field open:bg-surface open:text-left"
     >
-      <summary className="cursor-pointer px-5 py-4 text-sm font-medium transition-colors hover:bg-hover">
+      <summary className="min-h-10 cursor-pointer rounded-card px-4 py-2.5 transition-colors hover:bg-hover hover:text-text">
         Available tools
       </summary>
 
-      <div className="border-t border-border px-5 py-4">
+      <div className="border-t border-field px-5 py-4">
         {loading && (
           <p className="text-sm text-muted" role="status">
             Loading tools...

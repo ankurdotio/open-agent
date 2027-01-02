@@ -1422,7 +1422,7 @@ export function ChatPage({
   }, []);
 
   return (
-    <div className="chat-print-root flex h-dvh min-h-120 bg-background print:block print:h-auto print:min-h-0 print:overflow-visible print:bg-white">
+    <div className="chat-print-root flex h-dvh bg-background print:block print:h-auto print:overflow-visible print:bg-white">
       <ChatSidebar
         drawerRef={drawerRef}
         chats={chats}
@@ -1445,7 +1445,7 @@ export function ChatPage({
 
       <main
         inert={sidebarOpen && window.matchMedia('(max-width: 767px)').matches}
-        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <ReplyAnnouncer message={announcement} />
         <AppHeader
@@ -1507,7 +1507,7 @@ export function ChatPage({
             data-chat-scroll-container="true"
             ref={scrollContainerRef}
             data-text-size={textSize}
-            className="chat-message-scroll h-full overflow-y-auto px-5 pb-10 pt-4 sm:px-10 print:h-auto print:max-h-none print:flex-none print:overflow-visible print:px-0 print:pb-0 print:pt-0"
+            className="chat-message-scroll px-4 py-4 sm:px-10 sm:py-8 print:h-auto print:max-h-none print:flex-none print:overflow-visible print:p-0 md:pl-72"
             onWheel={() => {
             manualNavigationRef.current = false;
           }}
@@ -1572,36 +1572,12 @@ export function ChatPage({
             </IconButton>
           )}
         </div>
-        <div className="chat-composer w-full px-4 pb-4 sm:px-10 sm:pb-6 print:hidden">
+        <div className="chat-composer w-full shrink-0 px-4 pb-3 pt-2 sm:px-10 sm:pb-6 print:hidden fixed bottom-0 left-0 md:pl-72">
           {error && (
             <p role="alert" className="mx-auto mb-3 max-w-3xl px-2 text-sm text-danger">
               {error}
             </p>
           )}
-          <div className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center gap-2">
-            <ChatToolsMenu
-              key={chatId ?? 'new'}
-              disabledTools={disabledTools}
-              busy={busy}
-              onLoad={loadChatTools}
-              onChange={changeChatTools}
-            />
-            <button type="button" aria-label="Web search" aria-pressed={webSearch}
-              disabled={busy || voice.status !== 'idle'}
-              onClick={() => setWebSearch((current) => !current)}
-              className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-40 ${
-                webSearch ? 'bg-accent-soft font-medium text-accent' : 'bg-field text-muted hover:bg-hover hover:text-text'
-              }`}>
-              <Icon name="search" className="size-[18px]" />
-              <span>Web search</span>
-            </button>
-            <ResponseStylePicker
-              style={style}
-              disabled={busy || chatIsMissing}
-              saving={Boolean(pendingStyle)}
-              onChange={(next) => void changeStyle(next)}
-            />
-          </div>
           {remaining !== null && remaining <= 10 && (
             <p role="status" className="mx-auto mb-2 max-w-3xl px-2 text-sm text-muted">
               {remaining === 0
@@ -1624,6 +1600,31 @@ export function ChatPage({
             onAttachmentChange={setAttachment}
             onSubmit={submit}
             onStop={stopGeneration}
+            controls={
+              <>
+                <ChatToolsMenu
+                  key={chatId ?? 'new'}
+                  disabledTools={disabledTools}
+                  busy={busy}
+                  onLoad={loadChatTools}
+                  onChange={changeChatTools}
+                />
+                <button type="button" aria-label="Web search" aria-pressed={webSearch}
+                  disabled={busy || voice.status !== 'idle'}
+                  onClick={() => setWebSearch((current) => !current)}
+                  className={`min-h-10 rounded-full px-3 text-sm transition-colors disabled:opacity-40 ${
+                    webSearch ? 'bg-accent-soft font-medium text-accent' : 'text-muted hover:bg-hover hover:text-text'
+                  }`}>
+                  Web search
+                </button>
+                <ResponseStylePicker
+                  style={style}
+                  disabled={busy || chatIsMissing}
+                  saving={Boolean(pendingStyle)}
+                  onChange={(next) => void changeStyle(next)}
+                />
+              </>
+            }
           />
 
           <p className="mt-3 text-center text-xs text-muted">

@@ -54,6 +54,8 @@ export function AppHeader({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
   const [questionsOpen, setQuestionsOpen] = useState(false);
   const questionsTriggerRef = useRef<HTMLButtonElement>(null);
   const previousChatIdRef = useRef(chatId);
@@ -94,6 +96,11 @@ export function AppHeader({
     .map((message) => `${message.role}: ${message.content}`)
     .join('\n\n');
 
+  function closeActions() {
+    actionsTrigger.current?.focus();
+    setActionsOpen(false);
+  }
+
   function exportChat() {
     if (messages.length === 0 || busy) return;
 
@@ -127,7 +134,7 @@ export function AppHeader({
     }
   }
   return (
-    <header className="print:hidden relative flex min-h-18 shrink-0 flex-wrap items-center gap-2 px-4 py-2 xl:h-18 xl:flex-nowrap sm:px-6 xl:py-0 lg:px-10">
+    <header className="relative flex min-h-16 shrink-0 items-center gap-1 px-4 py-2 sm:px-6 lg:px-10 print:hidden">
       <IconButton ref={menuButtonRef} label="Open sidebar" onClick={onMenuClick} className={sidebarCollapsed ? '' : 'md:hidden'}>
         <Icon name="panel" />
       </IconButton>
@@ -136,20 +143,7 @@ export function AppHeader({
       <IconButton label="Search messages" onClick={onSearchClick}>
         <Icon name="search" />
       </IconButton>
-      <CopyButton
-        text={conversationText}
-        label="Copy conversation"
-        disabled={messages.length === 0 || loading || busy}
-        showLabel
-        className="!inline-flex !h-10 !w-auto shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-text"
-      />
-
-      {exportError && (
-        <p role="alert" className="text-xs text-danger">
-          {exportError}
-        </p>
-      )}
-      {onFindClick && (
+      {onFindClick && messages.length > 0 && (
         <div ref={findButtonRef} className="inline-flex">
           <button
             type="button"
@@ -163,55 +157,86 @@ export function AppHeader({
           </button>
         </div>
       )}
-      <button
-        type="button"
-        onClick={() => void handleExportData()}
-        disabled={exporting}
-        className="rounded-full bg-field px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-hover disabled:opacity-60"
-      >
-        {exporting ? 'Exporting…' : 'Export my data'}
-      </button>
       {userMessageCount >= 3 && (
         <IconButton ref={questionsTriggerRef} label="Questions" onClick={toggleQuestions} aria-expanded={questionsOpen}>
           <Icon name="list" />
         </IconButton>
       )}
-      <IconButton
-        label="Export chat as Markdown"
-        onClick={exportChat}
-        disabled={messages.length === 0 || busy}
+      <div
+        className="relative"
+        onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setActionsOpen(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.shiftKey || !actionsOpen) return;
+          event.stopPropagation();
+          closeActions();
+        }}
       >
-        <Icon name="download" />
-      </IconButton>
-      <IconButton label="Custom instructions" onClick={() => setSettingsOpen(true)}>
-        <Icon name="settings" />
-      </IconButton>
-      <TextSizeControl value={textSize} onChange={onTextSizeChange} />
-      <IconButton label="Print chat" onClick={() => window.print()} disabled={messages.length === 0 || busy}>
-        <Icon name="printer" />
-      </IconButton>
-      {onShortcutsClick && (
-        <IconButton label="Keyboard shortcuts" onClick={onShortcutsClick}>
-          <Icon name="keyboard" />
+        <IconButton ref={actionsTrigger} label="More actions" aria-expanded={actionsOpen}
+          aria-controls={actionsOpen ? 'chat-actions' : undefined}
+          onClick={() => setActionsOpen((open) => !open)}>
+          <Icon name="more" />
         </IconButton>
+        {actionsOpen && (
+          <div id="chat-actions" className="absolute end-0 top-full z-10 mt-2 grid w-64 max-w-[calc(100vw-2rem)] gap-3 rounded-card border border-field bg-surface p-3 shadow-lg">
+            <div className="flex flex-wrap items-center gap-1">
+              <CopyButton text={conversationText} label="Copy conversation" disabled={messages.length === 0 || loading || busy} />
+              <IconButton label="Export chat as Markdown" onClick={exportChat} disabled={messages.length === 0 || busy}>
+                <Icon name="download" />
+              </IconButton>
+              <IconButton label="Print chat" onClick={() => window.print()} disabled={messages.length === 0 || busy}>
+                <Icon name="printer" />
+              </IconButton>
+              {onShortcutsClick && (
+                <IconButton label="Keyboard shortcuts" onClick={() => {
+                  closeActions();
+                  onShortcutsClick();
+                }}>
+                  <Icon name="keyboard" />
+                </IconButton>
+              )}
+              <IconButton label="Custom instructions" aria-haspopup="dialog" onClick={() => {
+                closeActions();
+                setSettingsOpen(true);
+              }}>
+                <Icon name="settings" />
+              </IconButton>
+            </div>
+            <div className="flex flex-wrap items-center gap-1 border-t border-field pt-2">
+              <TextSizeControl value={textSize} onChange={onTextSizeChange} />
+              <ThemeToggle />
+              <Link
+                to="/settings"
+                aria-label="Settings"
+                title="Settings"
+                className="grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-hover hover:text-text"
+              >
+                <Icon name="user" />
+              </Link>
+            </div>
+            <Link to="/prompts" className="min-h-10 rounded-full px-3 py-2 text-start text-sm text-muted hover:bg-hover hover:text-text">
+              Saved prompts
+            </Link>
+            <button type="button" onClick={() => void handleExportData()} disabled={exporting}
+              className="min-h-10 rounded-full px-3 text-start text-sm text-muted hover:bg-hover hover:text-text disabled:opacity-60">
+              {exporting ? 'Exporting…' : 'Export my data'}
+            </button>
+            {exportError && <p role="alert" className="px-3 text-sm text-danger">{exportError}</p>}
+          </div>
+        )}
+      </div>
+      {exportError && !actionsOpen && (
+        <p role="alert" className="absolute end-4 top-full z-10 rounded-card bg-surface px-3 py-2 text-sm text-danger sm:end-6 lg:end-10">
+          {exportError}
+        </p>
       )}
-
-      <Link
-        to="/prompts"
-        className="rounded-full bg-field px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-hover"
-      >
-        Saved prompts
-      </Link>
-      <ThemeToggle />
-      <Link
-        to="/settings"
-        aria-label="Settings"
-        title="Settings"
-        className="grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-hover hover:text-text"
-      >
-        <Icon name="user" />
-      </Link>
-      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsDialog onClose={() => {
+          setSettingsOpen(false);
+          actionsTrigger.current?.focus();
+        }} />
+      )}
       <QuestionOutline
         open={questionsOpen}
         chatId={chatId}

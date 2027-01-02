@@ -87,11 +87,11 @@ describe('keyboard shortcuts', () => {
     expect(messageBox()).toHaveFocus();
   });
 
-  // The header button opens the dialog and gets focus back on close
-  it('opens from the header button and returns focus to it', async () => {
+  it('opens from More actions and returns focus to its trigger', async () => {
     const user = renderChat();
-    const opener = screen.getByRole('button', { name: 'Keyboard shortcuts' });
+    const opener = screen.getByRole('button', { name: 'More actions' });
     await user.click(opener);
+    await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
     await user.keyboard('{Escape}');
     expect(opener).toHaveFocus();
   });
@@ -109,6 +109,7 @@ describe('keyboard shortcuts', () => {
   it.each([['MacIntel', 'Cmd'], ['Win32', 'Ctrl']])('shows the right key on %s', async (platform, key) => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
     const user = renderChat();
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
     await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
     expect(screen.getAllByText(key)).toHaveLength(3);
     const switcher = screen.getByText('Quick switcher', { selector: 'dt' });

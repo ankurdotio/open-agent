@@ -5,9 +5,7 @@ An open-source AI chat assistant whose abilities come from tools (plugins), star
 ## Run locally
 
 1. Install Node.js 24 and Docker Compose.
-2. Copy `server/.env.example` to `server/.env`; set two distinct random JWT secrets of at least 32 characters and a Cohere API key. Google sign-in is optional; configure it below.
-
-   `CALENDARIFIC_API_KEY` is optional. It is only needed for the public holidays tool. The server starts without it, and that tool returns an error until the key is set (see `server/.env.example`).
+2. Copy `server/.env.example` to `server/.env`; set two distinct random JWT secrets of at least 32 characters and a Cohere API key. See [optional tool API keys](#optional-tool-api-keys) and [Google sign-in setup](#google-sign-in-setup) to enable those features.
 3. Run `docker compose up --build`.
 4. Open `http://localhost:5173`. Edits to `server/` and `client/` reload automatically.
 
@@ -28,6 +26,28 @@ If port `27017` is already in use on your machine, use another localhost port, f
 **Reset:** `docker compose down` stops the services but preserves the database volume. `docker compose down -v` also **deletes the database volume and its data**.
 
 After changing dependencies, run `docker compose up --build` again. Each container keeps its own `node_modules` volume; if a new package still is not found, recreate it with `docker compose up --build --renew-anon-volumes`.
+
+## Optional tool API keys
+
+1. Sign in to the provider for the feature you want and create or copy an API key from its account dashboard.
+
+   | Tool or feature | Provider | Variable in `server/.env` |
+   | --- | --- | --- |
+   | Public holidays (`public_holidays`) | [Calendarific](https://calendarific.com/) | `CALENDARIFIC_API_KEY` |
+   | YouTube captions (`youtube_transcript`) | [YouTubeTranscript.dev](https://www.youtubetranscript.dev/) | `YOUTUBE_TRANSCRIPT_API_KEY` |
+   | **Web search** toggle in the chat composer | [Tavily](https://www.tavily.com/) | `TAVILY_API_KEY` |
+
+2. Fill in the matching entries in `server/.env`, replacing the placeholder values below. Leave entries blank for features you don't want to configure.
+
+   ```dotenv
+   CALENDARIFIC_API_KEY=your-calendarific-key
+   YOUTUBE_TRANSCRIPT_API_KEY=your-youtube-transcript-key
+   TAVILY_API_KEY=your-tavily-key
+   ```
+
+3. If the server is already running under Docker Compose, recreate its container to load the updated environment: `docker compose up -d --force-recreate server`. If running outside Docker, restart the server process.
+
+The server starts without these keys. Public holiday and YouTube transcript lookups report a missing key when called. If you enable **Web search** without a Tavily key, chat continues and tells you that the answer wasn't checked against the web. Keep all keys on the server: never put them in the client or commit `server/.env`.
 
 ## Google sign-in setup
 
