@@ -58,6 +58,7 @@ export type Message = {
   toolSteps?: ToolStep[];
   translations?: Partial<Record<TranslationLanguage, string>>;
   usage?: TokenUsage;
+  createdAt?: string;
   stopped?: boolean;
   sources?: WebSource[];
   interrupted?: boolean;

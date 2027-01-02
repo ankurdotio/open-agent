@@ -1632,11 +1632,16 @@ vi.stubGlobal('matchMedia', () => ({
     renderChat('/chats');
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
 
-    expect(await screen.findByRole('link', { name: 'Friendly Greeting' })).toHaveAttribute('href', '/chats/chat-new');
-    expect(screen.getAllByRole('article').map((message) => message.textContent)).toEqual(['Hello', 'Hello back']);
+    expect(await screen.findByRole('link', { name: 'Friendly Greeting' })).toHaveAttribute(
+      'href',
+      '/chats/chat-new',
+    );
+    expect(screen.getAllByRole('article').map((message) => message.textContent?.replace(message.querySelector('time')?.textContent ?? '', '').trim())).toEqual([
+      'Hello',
+      'Hello back',
+    ]);
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
     expect(sent).toEqual([{ content: 'Hello' }]);
-    expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
   });
 
@@ -2011,6 +2016,35 @@ vi.stubGlobal('matchMedia', () => ({
     expect(await screen.findByText('Pack a light jacket.')).toBeInTheDocument();
     expect(sent).toEqual([{ content: 'What should I pack?', conversationId: 'chat-1' }]);
     expect(screen.getAllByRole('link', { name: 'Trip to Kyoto' })).toHaveLength(1);
+  });
+
+  it('renders the timestamp from a freshly streamed assistant reply', async () => {
+    const createdAt = '2026-12-22T10:30:00.000Z';
+
+    stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n'
+      + `event: done\ndata: ${JSON.stringify({
+        messageId: 'reply-timestamp',
+        text: 'Fresh streamed reply',
+        toolsUsed: [],
+        createdAt,
+      })}\n\n`,
+    );
+
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+
+    await screen.findByText('Kyoto is mild this weekend.');
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Message' }),
+      'Hello{Enter}',
+    );
+
+    expect(await screen.findByText('Fresh streamed reply')).toBeInTheDocument();
+
+    const reply = screen.getByText('Fresh streamed reply').closest('article');
+    expect(reply?.querySelector('time')).toHaveAttribute('datetime', createdAt);
   });
 
   it('moves a chat to the top of the sidebar after its reply finishes', async () => {
@@ -3041,7 +3075,7 @@ vi.stubGlobal('matchMedia', () => ({
 
       expect(sent.at(-1)).toEqual({ content: 'Is it rainy?', conversationId: 'chat-1' });
       expect(screen.queryByRole('group', { name: 'Suggested replies' })).not.toBeInTheDocument();
-      expect(screen.getAllByRole('article').map((message) => message.textContent)).toContain('Is it rainy?');
+      expect(screen.getAllByRole('article').map((message) => message.querySelector('.user-message')?.textContent)).toContain('Is it rainy?');
     });
 
     it.each([

@@ -131,6 +131,14 @@ const suggestions = [
   'Explain a tricky idea in simple words',
 ];
 
+function MessageTime({ value }: { value?: string }) {
+  if (!value || Number.isNaN(Date.parse(value))) return null;
+  return (
+    <time dateTime={value} className="mt-1 block text-xs text-muted">
+      {new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}
+    </time>
+  );
+}
 
 function isPersistedMessageId(id: string) {
   return /^[a-f\d]{24}$/i.test(id);
@@ -284,6 +292,7 @@ export function MessageList({
             <div className="user-message print-user-message whitespace-pre-wrap rounded-card bg-accent px-5 py-3.5 leading-7 text-accent-text">
               {message.content}
             </div>
+            <MessageTime value={message.createdAt} />
 
             <div className="mt-1 flex justify-end print:hidden">
               <CopyButton text={message.content} />
@@ -434,6 +443,7 @@ const AssistantMessage = memo(function AssistantMessage({
           </button>
         </div>
       )}
+      <MessageTime value={message.createdAt} />
       {!pending && message.content && (
         <div className="mt-2 flex flex-wrap items-center gap-3 print:hidden">
           <CopyButton text={message.content} />

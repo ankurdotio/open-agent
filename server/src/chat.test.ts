@@ -442,6 +442,10 @@ describe('conversation API', () => {
       `event: title\ndata: {"conversationId":"${chatId}","title":"The Ultimate Answer"}`,
     );
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+    const doneEvent = /event: done\ndata: ([^\n]+)/.exec(response.text);
+    expect(doneEvent).not.toBeNull();
+    const doneData = JSON.parse(doneEvent![1]) as { createdAt: string };
+    expect(doneData.createdAt).toBe(messages[1].createdAt.toISOString());
     expect(messages[1].content).toBe('The answer is 42.');
     expect(savedChat?.title).toBe('The Ultimate Answer');
     expect(titleSpy).toHaveBeenCalledTimes(1);

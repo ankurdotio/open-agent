@@ -877,7 +877,7 @@ export function ChatPage({
     let streamedText = '';
     const clearedPromptRevision = promptRevisionRef.current;
     setMessages((current) => [...current,
-      { id: userMessageId, role: 'user', content },
+      { id: userMessageId, role: 'user', content, createdAt: new Date().toISOString() },
       { id: pendingMessageId, role: 'assistant', content: '' },
     ]);
 
@@ -1092,6 +1092,7 @@ export function ChatPage({
                   ? {
                       ...message,
                       id: event.messageId,
+                      createdAt: event.createdAt,
                       content: event.text,
                       interrupted: false,
                       toolsUsed: event.toolsUsed,
@@ -1303,6 +1304,7 @@ export function ChatPage({
       setMessages((current) => {
         const reply: Message = {
           id: event.messageId,
+          createdAt: event.createdAt,
           role: 'assistant',
           content: event.text,
           toolsUsed: event.toolsUsed,

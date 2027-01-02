@@ -822,6 +822,54 @@ describe('MessageList quote selection', () => {
 });
 
 
+describe('Message timestamps', () => {
+  it('renders timestamp for loaded user messages', () => {
+    renderMessages([
+      {
+        ...userMessage('Hello'),
+        createdAt: '2026-12-22T10:30:00.000Z',
+      },
+    ]);
+
+    expect(document.querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-22T10:30:00.000Z',
+    );
+  });
+
+  it('renders timestamp for loaded assistant messages', () => {
+    renderMessages([
+      {
+        ...assistantMessage('Hello'),
+        createdAt: '2026-12-22T10:30:00.000Z',
+      },
+    ]);
+
+    expect(document.querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-22T10:30:00.000Z',
+    );
+  });
+
+  it('does not render timestamp when createdAt is missing', () => {
+    const { container } = renderMessages([
+      userMessage('Hello'),
+      assistantMessage('Hi'),
+    ]);
+
+    expect(container.querySelectorAll('time')).toHaveLength(0);
+  });
+
+  it('does not render timestamp when createdAt is invalid', () => {
+    const { container } = renderMessages([
+      { ...userMessage('Hello'), createdAt: 'invalid-date' },
+      { ...assistantMessage('Hi'), createdAt: 'invalid-date' },
+    ]);
+
+    expect(container.querySelectorAll('time')).toHaveLength(0);
+  });
+});
+
 describe('MessageList feedback', () => {
   it('shows feedback buttons only under saved, finished answers', () => {
     render(

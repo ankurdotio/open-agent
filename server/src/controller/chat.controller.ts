@@ -555,6 +555,7 @@ export class ChatController {
               writeSseEvent(res, {
                 type: 'done',
                 messageId,
+                createdAt: assistantMessage.createdAt,
                 text: finalText,
                 toolsUsed: event.toolsUsed,
                 toolSteps: event.toolSteps,
@@ -753,6 +754,7 @@ export class ChatController {
             writeSseEvent(res, {
               type: 'done',
               messageId: updatedMessage._id.toString(),
+              createdAt: updatedMessage.createdAt,
               text: finalText,
               toolsUsed: event.toolsUsed,
               toolSteps: event.toolSteps,
