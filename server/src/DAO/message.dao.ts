@@ -1,4 +1,4 @@
-import { MessageModel, type WebSource, type TokenUsage, type ToolStep } from '../models/message.model.js';
+import { MessageModel, type MessageRating, type WebSource, type TokenUsage, type ToolStep } from '../models/message.model.js';
 import { Types } from 'mongoose';
 import type { TranslationLanguage } from '../agent/translateAgent.js';
 
@@ -24,6 +24,37 @@ export function messagesAfter(chatId: string, checkpoint?: MessageCheckpoint) {
   };
 }
 
+export type ImportedMessageInput = {
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: Date | null;
+};
+// describes one day's statistics.
+export interface DailyUsageSummary {
+  date: string;
+  messagesSent: number;
+  answers: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+// describes one tool and how many answers used it.
+export interface TopUsageTool {
+  name: string;
+  count: number;
+}
+
+// describes the complete API result.
+export interface UsageSummary {
+  messagesSent: number;
+  answers: number;
+  inputTokens: number;
+  outputTokens: number;
+  hasEstimatedTokens: boolean;
+  daily: DailyUsageSummary[];
+  topTools: TopUsageTool[];
+}
+
 /** Provides persistence for a chat's messages. */
 export class MessageDAO {
   /** Creates a user or assistant message. */
@@ -39,6 +70,20 @@ export class MessageDAO {
     webSearch?: boolean;
   }) {
     return MessageModel.create(input);
+  }
+
+  /** Inserts imported messages in their original chronological traversal order. */
+  async createImported(chatId: string, userId: string, messages: ImportedMessageInput[]) {
+    return MessageModel.insertMany(
+      messages.map(({ role, content, createdAt }) => ({
+        chatId,
+        userId,
+        role,
+        content,
+        ...(createdAt ? { createdAt, updatedAt: createdAt } : {}),
+      })),
+      { ordered: true },
+    );
   }
 
   /** Lists all messages in chronological order. */
@@ -83,10 +128,7 @@ export class MessageDAO {
             {
               $match: {
                 $expr: {
-                  $and: [
-                    { $eq: ['$_id', '$$chatId'] },
-                    { $eq: ['$userId', '$$messageUserId'] },
-                  ],
+                  $and: [{ $eq: ['$_id', '$$chatId'] }, { $eq: ['$userId', '$$messageUserId'] }],
                 },
               },
             },
@@ -197,13 +239,13 @@ export class MessageDAO {
       });
     }
 
-    return MessageModel.find({ chatId, $and: conditions })
-      .sort({ createdAt: 1, _id: 1 })
-      .limit(limit)
-      .exec();
+    return MessageModel.find({ chatId, $and: conditions }).sort({ createdAt: 1, _id: 1 }).limit(limit).exec();
   }
 
-  /** Replaces an assistant message when it belongs to the specified user and chat. */
+  /**
+   * Replaces an assistant message when it belongs to the specified user and chat.
+   * The old feedback was about the old answer, so it is cleared too.
+   */
   async updateAssistantForRegeneration(input: {
     messageId: string;
     chatId: string;
@@ -226,11 +268,13 @@ export class MessageDAO {
           content: input.content,
           toolsUsed: input.toolsUsed,
           toolSteps: input.toolSteps,
+          rating: null,
           ...(input.usage ? { usage: input.usage } : {}),
           sources: input.sources,
         },
         $unset: {
           translations: 1,
+          ratingReason: 1,
           ...(!input.usage ? { usage: 1 } : {}),
         },
       },
@@ -243,6 +287,20 @@ export class MessageDAO {
     return MessageModel.findOne({ chatId, role: 'user' }).sort({ createdAt: 1, _id: 1 }).exec();
   }
 
+  /**
+   * Saves the rating on an assistant message in this chat and returns it, or null when no such message exists.
+   * Each call replaces the old feedback, so a missing reason removes the saved one.
+   */
+  async updateRating(chatId: string, messageId: string, rating: MessageRating, reason?: string) {
+    const update = rating && reason
+      ? { $set: { rating, ratingReason: reason } }
+      : { $set: { rating }, $unset: { ratingReason: 1 } };
+    return MessageModel.findOneAndUpdate({ _id: messageId, chatId, role: 'assistant' }, update, {
+      new: true,
+      runValidators: true,
+    }).exec();
+  }
+
   /** Lists a bounded batch of a chat's messages for its owner, oldest first. */
   async listBatchByChatForUser(
     chatId: string,
@@ -252,15 +310,145 @@ export class MessageDAO {
   ) {
     const filter = after
       ? {
-        chatId,
-        userId,
-        $or: [
-          { createdAt: { $gt: after.createdAt } },
-          { createdAt: after.createdAt, _id: { $gt: after.id } },
-        ],
-      }
+          chatId,
+          userId,
+          $or: [
+            { createdAt: { $gt: after.createdAt } },
+            { createdAt: after.createdAt, _id: { $gt: after.id } },
+          ],
+        }
       : { chatId, userId };
     return MessageModel.find(filter).sort({ createdAt: 1, _id: 1 }).limit(limit).exec();
+  }
+
+  /** Retrieves usage statistics for one user within a date range. */
+  async getUsageSummary(
+    userId: string,
+    startDate: Date,
+    endDate: Date,
+    timezone: string,
+    dates: string[],
+  ): Promise<UsageSummary> {
+    const [result] = await MessageModel.aggregate([
+      {
+        $match: {
+          userId: new Types.ObjectId(userId),
+          createdAt: {
+            $gte: startDate,
+            $lt: endDate,
+          },
+        },
+      },
+      {
+        $facet: {
+          totals: [
+            {
+              $group: {
+                _id: null,
+                messagesSent: {
+                  $sum: { $cond: [{ $eq: ['$role', 'user'] }, 1, 0] },
+                },
+                answers: {
+                  $sum: { $cond: [{ $eq: ['$role', 'assistant'] }, 1, 0] },
+                },
+                inputTokens: { $sum: { $ifNull: ['$usage.inputTokens', 0] } },
+                outputTokens: { $sum: { $ifNull: ['$usage.outputTokens', 0] } },
+                hasEstimatedTokens: {
+                  $max: {
+                    $cond: [
+                      {
+                        $and: [{ $eq: ['$role', 'assistant'] }, { $eq: ['$usage.isEstimated', true] }],
+                      },
+                      1,
+                      0,
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+          daily: [
+            {
+              $group: {
+                _id: {
+                  $dateToString: {
+                    format: '%Y-%m-%d',
+                    date: '$createdAt',
+                    timezone,
+                  },
+                },
+                messagesSent: {
+                  $sum: { $cond: [{ $eq: ['$role', 'user'] }, 1, 0] },
+                },
+                answers: {
+                  $sum: { $cond: [{ $eq: ['$role', 'assistant'] }, 1, 0] },
+                },
+                inputTokens: { $sum: { $ifNull: ['$usage.inputTokens', 0] } },
+                outputTokens: { $sum: { $ifNull: ['$usage.outputTokens', 0] } },
+              },
+            },
+            { $sort: { _id: 1 } },
+          ],
+          topTools: [
+            { $match: { role: 'assistant' } },
+            {
+              $project: {
+                toolsUsed: {
+                  $setUnion: [{ $ifNull: ['$toolsUsed', []] }, []],
+                },
+              },
+            },
+            { $unwind: '$toolsUsed' },
+            {
+              $group: {
+                _id: '$toolsUsed',
+                count: { $sum: 1 },
+              },
+            },
+            { $sort: { count: -1, _id: 1 } },
+            { $limit: 5 },
+          ],
+        },
+      },
+    ]).exec();
+
+    const totals = result?.totals[0];
+
+    const dailyByDate = new Map<string, DailyUsageSummary>(
+      (result?.daily ?? []).map((day: DailyUsageSummary & { _id: string }) => [
+        day._id,
+        {
+          date: day._id,
+          messagesSent: day.messagesSent,
+          answers: day.answers,
+          inputTokens: day.inputTokens,
+          outputTokens: day.outputTokens,
+        },
+      ]),
+    );
+
+    return {
+      messagesSent: totals?.messagesSent ?? 0,
+      answers: totals?.answers ?? 0,
+      inputTokens: totals?.inputTokens ?? 0,
+      outputTokens: totals?.outputTokens ?? 0,
+      hasEstimatedTokens: Boolean(totals?.hasEstimatedTokens),
+      daily: dates.map((date) => {
+        const day = dailyByDate.get(date);
+
+        return {
+          date,
+          messagesSent: day?.messagesSent ?? 0,
+          answers: day?.answers ?? 0,
+          inputTokens: day?.inputTokens ?? 0,
+          outputTokens: day?.outputTokens ?? 0,
+        };
+      }),
+      topTools: (result?.topTools ?? []).map((tool: { _id: string; count: number }) => ({
+        name: tool._id,
+        count: tool.count,
+      })),
+    };
   }
 }
 

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 
@@ -22,6 +23,7 @@ function renderMessages(
   busy = false,
   onRegenerate = vi.fn(),
   userName?: string,
+  onQuote?: (quote: string) => void,
 ) {
   return render(
     <MessageList
@@ -32,8 +34,35 @@ function renderMessages(
       onSuggestion={vi.fn()}
       onBranch={onBranch}
       onRegenerate={onRegenerate}
+      onQuote={onQuote}
     />,
   );
+}
+
+function makeSelection(
+  anchorNode: Node,
+  focusNode: Node,
+  text: string,
+  isCollapsed = false,
+): Selection {
+  const range = {
+    getBoundingClientRect: () => ({ bottom: 40, left: 20 } as DOMRect),
+  } as Range;
+  const selection = Object.create(Selection.prototype) as Selection;
+  Object.defineProperties(selection, {
+    anchorNode: { configurable: true, value: anchorNode },
+    focusNode: { configurable: true, value: focusNode },
+    isCollapsed: { configurable: true, value: isCollapsed },
+    rangeCount: { configurable: true, value: isCollapsed ? 0 : 1 },
+    toString: { configurable: true, value: () => text },
+    getRangeAt: { configurable: true, value: () => range },
+  });
+  return selection;
+}
+
+function dispatchSelectionChange(selection: Selection) {
+  vi.spyOn(window, 'getSelection').mockReturnValue(selection);
+  fireEvent(document, new Event('selectionchange'));
 }
 
 describe('MessageList', () => {
@@ -296,6 +325,46 @@ describe('MessageList', () => {
     expect(code).toBeInTheDocument();
     expect(code?.textContent).toContain('const answer = 42;');
     expect(code?.querySelector('.hljs-keyword')).toBeInTheDocument();
+  });
+
+  it('renders chart fences in finished assistant messages', () => {
+    const chart = JSON.stringify({
+      type: 'bar',
+      title: 'Population',
+      labels: ['A', 'B'],
+      series: [{ name: 'People', values: [10, 20] }],
+    });
+    renderMessages([assistantMessage(`\`\`\`chart\n${chart}\n\`\`\``)]);
+
+    expect(screen.getByRole('img', { name: 'Bar chart: Population' })).toBeInTheDocument();
+  });
+
+  it('shows a placeholder for chart fences in a streaming assistant message', () => {
+    renderMessages(
+      [
+        {
+          id: 'assistant-pending',
+          role: 'assistant',
+          content: '```chart\n{"type":"bar"}\n```',
+        },
+      ],
+      vi.fn(),
+      true,
+    );
+
+    expect(screen.getByRole('status', { name: 'Chart loading' })).toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('does not render chart fences from user messages', () => {
+    renderMessages([
+      userMessage(
+        '```chart\n{"type":"bar","title":"Population","labels":["A"],"series":[{"name":"People","values":[1]}]}\n```',
+      ),
+    ]);
+
+    expect(screen.queryByRole('img', { name: 'Bar chart: Population' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show data' })).not.toBeInTheDocument();
   });
 
   it('copies only the code from an individual code block', async () => {
@@ -655,3 +724,159 @@ describe('MessageList web search sources', () => {
   });
 });
 
+describe('MessageList quote selection', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows the button for a selection in one finished assistant answer and passes the quote on click', async () => {
+    const onQuote = vi.fn();
+    renderMessages(
+      [assistantMessage('Quote this answer')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      onQuote,
+    );
+    const answer = screen.getByText('Quote this answer');
+
+    dispatchSelectionChange(makeSelection(answer, answer, 'Quote this answer'));
+
+    const button = screen.getByRole('button', { name: 'Quote' });
+    expect(button).toHaveStyle({ top: '48px', left: '20px' });
+
+    await userEvent.setup().click(button);
+
+    expect(onQuote).toHaveBeenCalledWith('Quote this answer');
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button for a user message selection', () => {
+    renderMessages(
+      [userMessage('User message')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      vi.fn(),
+    );
+    const message = screen.getByText('User message');
+
+    dispatchSelectionChange(makeSelection(message, message, 'User message'));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button when the selection crosses assistant answers', () => {
+    const first = { ...assistantMessage('First answer'), id: 'assistant-one' };
+    const second = { ...assistantMessage('Second answer'), id: 'assistant-two' };
+    renderMessages([first, second], undefined, false, undefined, undefined, vi.fn());
+
+    dispatchSelectionChange(makeSelection(
+      screen.getByText('First answer'),
+      screen.getByText('Second answer'),
+      'First answer Second answer',
+    ));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button for a pending assistant message', () => {
+    const pending = { ...assistantMessage('Still generating'), id: 'assistant-pending' };
+    renderMessages([pending], undefined, true, undefined, undefined, vi.fn());
+    const answer = screen.getByText('Still generating');
+
+    dispatchSelectionChange(makeSelection(answer, answer, 'Still generating'));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('hides the button when the selection is cleared or the chat scrolls', () => {
+    renderMessages(
+      [assistantMessage('Quote this answer')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      vi.fn(),
+    );
+    const answer = screen.getByText('Quote this answer');
+    const selected = makeSelection(answer, answer, 'Quote this answer');
+    const getSelection = vi.spyOn(window, 'getSelection').mockReturnValue(selected);
+
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.getByRole('button', { name: 'Quote' })).toBeInTheDocument();
+
+    getSelection.mockReturnValue(makeSelection(answer, answer, '', true));
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+
+    getSelection.mockReturnValue(selected);
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.getByRole('button', { name: 'Quote' })).toBeInTheDocument();
+
+    fireEvent.scroll(document);
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+});
+
+
+describe('MessageList feedback', () => {
+  it('shows feedback buttons only under saved, finished answers', () => {
+    render(
+      <MemoryRouter initialEntries={['/chats/chat-1']}>
+        <Routes>
+          <Route
+            path="/chats/:chatId"
+            element={
+              <MessageList
+                messages={[
+                  userMessage('Hi'),
+                  { ...assistantMessage('Hello!'), id: '507f1f77bcf86cd799439011' },
+                  { id: '507f1f77bcf86cd799439012', role: 'assistant', content: 'Stopped', stopped: true },
+                  { id: 'temporary-id', role: 'assistant', content: 'Not saved' },
+                  { id: 'assistant-pending', role: 'assistant', content: 'Still wri' },
+                ]}
+                busy
+                activeTools={[]}
+                onSuggestion={vi.fn()}
+                onBranch={vi.fn()}
+                onRegenerate={vi.fn()}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByRole('button', { name: 'Good answer' })).toHaveLength(1);
+  });
+
+  it('shows the branch button next to the feedback buttons', () => {
+    const answer = { ...assistantMessage('Hello!'), id: '507f1f77bcf86cd799439011' };
+    render(
+      <MemoryRouter initialEntries={['/chats/chat-1']}>
+        <Routes>
+          <Route
+            path="/chats/:chatId"
+            element={
+              <MessageList
+                messages={[answer]}
+                busy={false}
+                activeTools={[]}
+                onSuggestion={vi.fn()}
+                onBranch={vi.fn()}
+                onRegenerate={vi.fn()}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Good answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Branch from this message' })).toBeInTheDocument();
+  });
+});

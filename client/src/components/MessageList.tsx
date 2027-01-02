@@ -1,16 +1,26 @@
-import { useRef, useEffect, useId, memo, useState } from 'react';
+import { Children, isValidElement, memo, useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { ActiveTool, Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge, toolLabel } from './ToolBadge.tsx';
 import { AvailableTools } from './AvailableTools.tsx';
 import { endsWithYesNoQuestion } from '../utils/endsWithYesNoQuestion.ts';
+import { MessageFeedback } from './MessageFeedback.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import { Skeleton } from './Skeleton.tsx';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
+import { ChartBlock } from './ChartBlock.tsx';
 import { TranslateMenu } from './TranslateMenu.tsx';
+import { QuoteButton } from './QuoteButton.tsx';
 
+
+type QuoteSelection = {
+  text: string;
+  top:number;
+  left:number;
+};
 
 type Greeting = {
   fromHour: number;
@@ -31,8 +41,10 @@ type Props = {
   onFollowUp?: (text: string) => void;
   onBranch: (messageId: string) => void;
   onRegenerate: (messageId: string) => void;
+  onQuote?:(quote:string)=>void;
 };
 type DisplayStep = { key: string; name: string; status: 'started' | 'finished'; input: string };
+
 
 const weekdayGreetings: Greeting[] = [
   {
@@ -99,6 +111,21 @@ function isWeekend(date: Date): boolean {
   return day === 0 || day === 6;
 }
 
+function assistantArticleFor(node: Node | null): HTMLElement | null {
+  const element = node instanceof Element ? node : node?.parentElement;
+  const article = element?.closest<HTMLElement>('article[data-message-id]');
+
+  if (!article || article.dataset.userMessage === 'true') {
+    return null;
+  }
+
+  const id = article.dataset.messageId;
+  if (id === 'assistant-pending' || id === 'assistant-regenerating') {
+    return null;
+  }
+  return article;
+}
+
 const suggestions = [
   'What time is it in Tokyo right now?',
   'What is 18% of 2,450?',
@@ -109,6 +136,20 @@ const suggestions = [
 
 function isPersistedMessageId(id: string) {
   return /^[a-f\d]{24}$/i.test(id);
+}
+
+function markdownText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(markdownText).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return markdownText(node.props.children);
+  return '';
+}
+
+function chartJson(children: ReactNode): string | null {
+  const [code] = Children.toArray(children);
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(code)) return null;
+  if (!code.props.className?.split(/\s+/).includes('language-chart')) return null;
+  return markdownText(code.props.children);
 }
 
 export function MessageList({
@@ -123,9 +164,50 @@ export function MessageList({
   onRegenerate,
   followUps,
   onFollowUp,
+  onQuote,
 }: Props) {
   const [greeting, setGreeting] = useState(() => greetingFor(new Date()));
   const [useWeekendAlternative] = useState(() => Math.random() < 0.2);
+  const [quoteSelection, setQuoteSelection] = useState<QuoteSelection | null>(null);
+
+  useEffect(() => {
+    function updateSelection() {
+      const selection = window.getSelection();
+      const text = selection?.toString() ?? '';
+
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0 || !text) {
+        setQuoteSelection(null);
+        return;
+      }
+
+      const startArticle = assistantArticleFor(selection.anchorNode);
+      const endArticle = assistantArticleFor(selection.focusNode);
+
+      if (!startArticle || startArticle !== endArticle) {
+        setQuoteSelection(null);
+        return;
+      }
+
+      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      setQuoteSelection({
+        text,
+        top: rect.bottom + 8,
+        left: rect.left,
+      });
+    }
+
+    function hideQuoteButton() {
+      setQuoteSelection(null);
+    }
+
+    document.addEventListener('selectionchange', updateSelection);
+    document.addEventListener('scroll', hideQuoteButton, true);
+
+    return () => {
+      document.removeEventListener('selectionchange', updateSelection);
+      document.removeEventListener('scroll', hideQuoteButton, true);
+    };
+  }, []);
 
   useEffect(() => {
     if (messages.length > 0) return;
@@ -240,6 +322,16 @@ export function MessageList({
       {onFollowUp && replies.length > 0 && (
         <FollowUpChips suggestions={replies} disabled={busy} onPick={onFollowUp} />
       )}
+      {quoteSelection && onQuote && (
+        <QuoteButton
+          top={quoteSelection.top}
+          left={quoteSelection.left}
+          onQuote={() => {
+            onQuote(quoteSelection.text);
+            setQuoteSelection(null);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -314,21 +406,31 @@ const AssistantMessage = memo(function AssistantMessage({
       )}
       {message.content && (
         <div className="markdown-content leading-8">
-      <ReactMarkdown
-    rehypePlugins={[rehypeHighlight]}
-    components={{
-      pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
-      img: () => null,
-      a: ({ href, children }) =>
-        message.sources?.some((source) => typeof source.snippet === 'string') && !message.sources.some((source) => source.url === href) ? (
-          <>{children}</>
-        ) : (
-          <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-        ),
-        }}
-       >
-      {message.content}
-       </ReactMarkdown>
+          <ReactMarkdown
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              pre: ({ children }) => {
+                const json = chartJson(children);
+                return json === null ? (
+                  <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
+                ) : (
+                  <ChartBlock json={json} streaming={busy && pending} />
+                );
+              },
+              img: () => null,
+              a: ({ href, children }) =>
+                message.sources?.some((source) => typeof source.snippet === 'string') &&
+                !message.sources.some((source) => source.url === href) ? (
+                  <>{children}</>
+                ) : (
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {children}
+                  </a>
+                ),
+            }}
+          >
+            {message.content}
+          </ReactMarkdown>
         </div>
       )}
 
@@ -369,6 +471,8 @@ const AssistantMessage = memo(function AssistantMessage({
               translations={message.translations}
             />
           )}
+          {/* Only a saved, complete answer can be rated; a stopped one was never stored. */}
+          {!message.stopped && isPersistedMessageId(message.id) && <MessageFeedback message={message} />}
           {!busy && !message.stopped && isPersistedMessageId(message.id) && (
             <IconButton
               label="Branch from this message"
