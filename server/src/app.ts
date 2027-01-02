@@ -11,7 +11,9 @@ import { buildTranslationAgent } from './agent/translateAgent.js';
 import { config } from './config/env.js';
 import { authController as defaultAuthController } from './controller/auth.controller.js';
 import { ChatController } from './controller/chat.controller.js';
+import { ImportController } from './controller/import.controller.js';
 import type { AuthController } from './controller/auth.controller.js';
+import { PromptController } from './controller/prompt.controller.js';
 import { ToolController } from './controller/tool.controller.js';
 import { UsageController } from './controller/usage.controller.js';
 import {
@@ -25,6 +27,8 @@ import { notFoundMiddleware } from './middleware/notFound.middleware.js';
 import { createRequestId } from './middleware/requestId.middleware.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createChatRouter } from './routes/chat.routes.js';
+import { createImportRouter } from './routes/import.routes.js';
+import { createPromptRouter } from './routes/prompt.routes.js';
 import { createToolRouter } from './routes/tool.routes.js';
 import { createUsageRouter } from './routes/usage.routes.js';
 import { sendError, sendSuccess } from './utils/apiResponse.js';
@@ -53,10 +57,11 @@ export function createApp(deps: {
   app.set('trust proxy', deps.trustedProxies ?? config.trustedProxies);
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
   const defaultAgent = lazy(() => buildReplyAgent());
-  // Custom settings get their own agent for that reply, so the shared default agent never changes.
-  const getAgent = (disabledTools: readonly string[], style: ResponseStyle) =>
-    disabledTools.length || style !== DEFAULT_RESPONSE_STYLE
-      ? buildReplyAgent(undefined, disabledTools, style)
+  // Chats with custom settings or users with saved preferences get an agent built for this request,
+  // so settings and prompts never leak across chats or users.
+  const getAgent = (disabledTools: readonly string[], style: ResponseStyle, extraPrompt = '') =>
+    disabledTools.length || style !== DEFAULT_RESPONSE_STYLE || extraPrompt
+      ? buildReplyAgent(undefined, disabledTools, style, extraPrompt)
       : defaultAgent();
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   const getSummaryAgent = lazy(() => (deps.buildSummaryAgent ?? buildSummaryAgent)());
@@ -80,10 +85,12 @@ export function createApp(deps: {
     app.use('/api/auth', createApiRateLimit({ store, limit: AUTH_RATE_LIMIT, keyPrefix: 'auth', methods: ['POST'] }));
     app.use('/api', createApiRateLimit({ store }));
   }
+  app.use('/api/import', createImportRouter(new ImportController()));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
   app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent, getSummaryAgent, undefined, undefined, undefined, getFollowUpAgent, getTranslationAgent)));
+  app.use('/api/prompts', createPromptRouter(new PromptController()));
   app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use('/api/usage', createUsageRouter(new UsageController()));
   app.use(notFoundMiddleware);

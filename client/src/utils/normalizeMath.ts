@@ -7,7 +7,7 @@ export function normalizeMath(content: string): string {
 
   const normalize = (text: string) =>
     text
-      .replace(/\\\(([\s\S]*?)\\\)/g, (_, formula: string) => `$${formula}$`)
+      .replace(/\\\(([\s\S]*?)\\\)/g, (_, formula: string) => `$$${formula}$$`)
       .replace(/\\\[([\s\S]*?)\\\]/g, (_, formula: string) => `\n$$\n${formula}\n$$\n`);
 
   let result = '';

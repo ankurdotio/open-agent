@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { MessageList } from './MessageList.tsx';
 import type { Message } from '../api/chats.ts';
 
@@ -262,6 +263,12 @@ describe('MessageList', () => {
     expect(container.querySelector('.katex-display')).not.toBeInTheDocument();
   });
 
+  it('keeps single-dollar currency as plain text', () => {
+    const { container } = renderMessages([assistantMessage('It costs $5 and $10.')]);
+    expect(screen.getByText('It costs $5 and $10.')).toBeInTheDocument();
+    expect(container.querySelector('.katex')).not.toBeInTheDocument();
+  });
+
   it('renders block mathematical expressions', () => {
     const { container } = renderMessages([assistantMessage('Formula:\n\n\\[x^2 + y^2 = z^2\\]')]);
 
@@ -310,6 +317,46 @@ describe('MessageList', () => {
     expect(code).toBeInTheDocument();
     expect(code?.textContent).toContain('const answer = 42;');
     expect(code?.querySelector('.hljs-keyword')).toBeInTheDocument();
+  });
+
+  it('renders chart fences in finished assistant messages', () => {
+    const chart = JSON.stringify({
+      type: 'bar',
+      title: 'Population',
+      labels: ['A', 'B'],
+      series: [{ name: 'People', values: [10, 20] }],
+    });
+    renderMessages([assistantMessage(`\`\`\`chart\n${chart}\n\`\`\``)]);
+
+    expect(screen.getByRole('img', { name: 'Bar chart: Population' })).toBeInTheDocument();
+  });
+
+  it('shows a placeholder for chart fences in a streaming assistant message', () => {
+    renderMessages(
+      [
+        {
+          id: 'assistant-pending',
+          role: 'assistant',
+          content: '```chart\n{"type":"bar"}\n```',
+        },
+      ],
+      vi.fn(),
+      true,
+    );
+
+    expect(screen.getByRole('status', { name: 'Chart loading' })).toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+
+  it('does not render chart fences from user messages', () => {
+    renderMessages([
+      userMessage(
+        '```chart\n{"type":"bar","title":"Population","labels":["A"],"series":[{"name":"People","values":[1]}]}\n```',
+      ),
+    ]);
+
+    expect(screen.queryByRole('img', { name: 'Bar chart: Population' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show data' })).not.toBeInTheDocument();
   });
 
   it('copies only the code from an individual code block', async () => {
@@ -610,5 +657,65 @@ describe('MessageList web search sources', () => {
     ]);
     const links = screen.getAllByRole('link');
     expect(links.every((link) => link.getAttribute('href') === 'https://example.com/one')).toBe(true);
+  });
+});
+
+
+describe('MessageList feedback', () => {
+  it('shows feedback buttons only under saved, finished answers', () => {
+    render(
+      <MemoryRouter initialEntries={['/chats/chat-1']}>
+        <Routes>
+          <Route
+            path="/chats/:chatId"
+            element={
+              <MessageList
+                messages={[
+                  userMessage('Hi'),
+                  { ...assistantMessage('Hello!'), id: '507f1f77bcf86cd799439011' },
+                  { id: '507f1f77bcf86cd799439012', role: 'assistant', content: 'Stopped', stopped: true },
+                  { id: 'temporary-id', role: 'assistant', content: 'Not saved' },
+                  { id: 'assistant-pending', role: 'assistant', content: 'Still wri' },
+                ]}
+                busy
+                activeTools={[]}
+                onSuggestion={vi.fn()}
+                onBranch={vi.fn()}
+                onRegenerate={vi.fn()}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByRole('button', { name: 'Good answer' })).toHaveLength(1);
+  });
+
+  it('shows the branch button next to the feedback buttons', () => {
+    const answer = { ...assistantMessage('Hello!'), id: '507f1f77bcf86cd799439011' };
+    render(
+      <MemoryRouter initialEntries={['/chats/chat-1']}>
+        <Routes>
+          <Route
+            path="/chats/:chatId"
+            element={
+              <MessageList
+                messages={[answer]}
+                busy={false}
+                activeTools={[]}
+                onSuggestion={vi.fn()}
+                onBranch={vi.fn()}
+                onRegenerate={vi.fn()}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Good answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Branch from this message' })).toBeInTheDocument();
   });
 });

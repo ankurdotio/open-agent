@@ -3,7 +3,7 @@ import { normalizeMath } from './normalizeMath.ts';
 
 describe('normalizeMath', () => {
   it('converts inline LaTeX delimiters', () => {
-    expect(normalizeMath('Formula: \\(x + y\\)')).toBe('Formula: $x + y$');
+    expect(normalizeMath('Formula: \\(x + y\\)')).toBe('Formula: $$x + y$$');
   });
 
   it('converts block LaTeX delimiters', () => {

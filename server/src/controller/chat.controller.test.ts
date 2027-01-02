@@ -1,3 +1,4 @@
+import type { UserDAO } from '../DAO/user.dao.js';
 import { EventEmitter } from 'node:events';
 import { AIMessageChunk } from '@langchain/core/messages';
 import type { Request, Response } from 'express';
@@ -122,6 +123,8 @@ describe('ChatController sendMessage abort handling', () => {
       messages,
       undefined,
       getFollowUpAgent,
+      undefined,
+      { findInstructions: vi.fn().mockResolvedValue(null) } as unknown as UserDAO,
     );
 
     let disconnected = false;
@@ -188,6 +191,8 @@ describe('ChatController sendMessage abort handling', () => {
       messages,
       undefined,
       getFollowUpAgent,
+      undefined,
+      { findInstructions: vi.fn().mockResolvedValue(null) } as unknown as UserDAO,
     );
 
     const req = await makeRequest('Hello', userId);
@@ -253,6 +258,8 @@ describe('ChatController sendMessage abort handling', () => {
       messages,
       undefined,
       getFollowUpAgent,
+      undefined,
+      { findInstructions: vi.fn().mockResolvedValue(null) } as unknown as UserDAO,
     );
 
     const req = await makeRequest('Hello', userId);

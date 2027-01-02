@@ -8,6 +8,7 @@ export const DEFAULT_CHAT_TITLE = 'New chat';
 
 interface ChatFields {
   userId: Types.ObjectId;
+  originalChatId?: string;
   title: string;
   /** Running summary of older messages, and the last message it covers. */
   summary?: string;
@@ -18,6 +19,7 @@ interface ChatFields {
   summaryLeaseUntil?: Date;
   pinnedAt: Date | null;
   disabledTools: string[];
+  archivedAt?: Date | null;
   style: ResponseStyle;
   createdAt: Date;
   updatedAt: Date;
@@ -26,6 +28,7 @@ interface ChatFields {
 const chatSchema = new Schema<ChatFields>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    originalChatId: { type: String, required: false },
     title: { type: String, default: DEFAULT_CHAT_TITLE, maxlength: 80 },
     summary: { type: String, maxlength: 1500 },
     summaryThroughMessageId: { type: Schema.Types.ObjectId, ref: 'Message' },
@@ -34,6 +37,7 @@ const chatSchema = new Schema<ChatFields>(
     summaryLeaseUntil: { type: Date },
     pinnedAt: { type: Date, default: null },
     disabledTools: { type: [String], default: [] },
+    archivedAt: { type: Date, default: null },
     style: { type: String, enum: responseStyleNames, default: DEFAULT_RESPONSE_STYLE },
   },
   {
@@ -44,6 +48,7 @@ const chatSchema = new Schema<ChatFields>(
         const {
           _id,
           __v,
+          originalChatId,
           summary,
           summaryThroughMessageId,
           summaryThroughCreatedAt,
@@ -53,6 +58,7 @@ const chatSchema = new Schema<ChatFields>(
         } = record;
         void [
           __v,
+          originalChatId,
           summary,
           summaryThroughMessageId,
           summaryThroughCreatedAt,
@@ -63,6 +69,11 @@ const chatSchema = new Schema<ChatFields>(
       },
     },
   },
+);
+
+chatSchema.index(
+  { userId: 1, originalChatId: 1 },
+  { unique: true, partialFilterExpression: { originalChatId: { $type: 'string' } } },
 );
 
 /** Mongoose model for a user's conversation container. */

@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 
 const paths = {
+  archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>,
+  'archive-restore': <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M12 17v-5m-2.5 2.5L12 12l2.5 2.5" /></>,
   'arrow-up': <path d="M12 19V5m-6 6 6-6 6 6" />,
   'arrow-down': <path d="M12 5v14m-6-6 6 6 6-6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7" />,
@@ -29,6 +31,7 @@ const paths = {
   printer: <><path d="M7 8V3h10v5" /><path d="M7 17H5a3 3 0 0 1-3-3v-3a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v3a3 3 0 0 1-3 3h-2" /><rect x="7" y="14" width="10" height="7" rx="1" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.4-4.4" /></>,
   sparkles: <><path d="m12 3.5 1.7 4.8 4.8 1.7-4.8 1.7L12 16.5l-1.7-4.8L5.5 10l4.8-1.7L12 3.5Z" /><path d="m18.5 15.5.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" /></>,
+  settings: <><path d="M4 7h10m4 0h2M4 17h4m4 0h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></>,
   square: <rect x="7" y="7" width="10" height="10" rx="2" />,
   sun: (
     <>
@@ -43,6 +46,8 @@ const paths = {
     </>
   ),
   x: <><path d="m5 5 14 14" /><path d="M19 5 5 19" /></>,
+  'thumbs-down': <><path d="M7 13V4H4.5A1.5 1.5 0 0 0 3 5.5v6A1.5 1.5 0 0 0 4.5 13H7Z" /><path d="m7 13 4 7.5a2 2 0 0 0 2.9-2.1L13 14h5.3a2 2 0 0 0 2-2.4l-1.3-6A2 2 0 0 0 17 4H7" /></>,
+  'thumbs-up': <><path d="M7 11v9H4.5A1.5 1.5 0 0 1 3 18.5v-6A1.5 1.5 0 0 1 4.5 11H7Z" /><path d="m7 11 4-7.5a2 2 0 0 1 2.9 2.1L13 10h5.3a2 2 0 0 1 2 2.4l-1.3 6A2 2 0 0 1 17 20H7" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

@@ -22,6 +22,7 @@ export type Chat = {
   updatedAt?: string;
   pinnedAt?: string | null;
   disabledTools?: string[];
+  archivedAt?: string | null;
   style?: ResponseStyle;
 };
 
@@ -46,6 +47,8 @@ export type WebSource = {
   url: string;
   snippet?: string;
 };
+/** A thumbs up or down on an assistant answer; null means not rated. */
+export type MessageRating = 'up' | 'down' | null;
 
 export type Message = {
   id: string;
@@ -57,6 +60,8 @@ export type Message = {
   usage?: TokenUsage;
   stopped?: boolean;
   sources?: WebSource[];
+  rating?: MessageRating;
+  ratingReason?: string;
 };
 export type ChatAttachment = { name: string; text: string };
 
@@ -67,8 +72,9 @@ export type MessageSearchResult = {
   snippet: string;
 };
 
-export async function listChats(): Promise<Chat[]> {
-  return (await request<{ conversations: Chat[] }>('/conversation')).conversations;
+export async function listChats(archived?: boolean): Promise<Chat[]> {
+  const query = archived === undefined ? '' : `?archived=${archived}`;
+  return (await request<{ conversations: Chat[] }>(`/conversation${query}`)).conversations;
 }
 
 export async function getChat(chatId: string): Promise<Chat> {
@@ -121,6 +127,13 @@ export async function pinChat(chatId: string, pinned: boolean): Promise<Chat> {
   ).conversation;
 }
 
+export async function archiveChat(chatId: string, archived: boolean): Promise<Chat> {
+  return (await request<{ conversation: Chat }>(`/conversation/${chatId}/archive`, {
+    method: 'PATCH',
+    body: JSON.stringify({ archived }),
+  })).conversation;
+}
+
 export async function branchChat(chatId: string, messageId: string): Promise<Chat> {
   return (
     await request<{ conversation: Chat }>(`/conversation/${chatId}/messages/${messageId}/branch`, {
@@ -164,6 +177,19 @@ export function streamMessage(
     }),
     signal,
   });
+}
+
+/** Saves a rating, with an optional reason, on an assistant message. A null rating clears it. */
+export async function rateMessage(
+  chatId: string,
+  messageId: string,
+  rating: MessageRating,
+  reason?: string,
+): Promise<Message> {
+  return (await request<{ message: Message }>(`/conversation/${chatId}/messages/${messageId}/feedback`, {
+    method: 'PATCH',
+    body: JSON.stringify({ rating, reason }),
+  })).message;
 }
 
 /** Streams a replacement for the latest assistant answer in a conversation. */

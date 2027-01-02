@@ -1672,10 +1672,11 @@ vi.stubGlobal('matchMedia', () => ({
               messages: [
                 { id: 'user-1', role: 'user', content: 'Explain microservices.' },
                 {
-                  id: 'assistant-1',
+                  id: '507f1f77bcf86cd799439011',
                   role: 'assistant',
                   content: 'Original answer.',
                   usage: { inputTokens: 12, outputTokens: 5 },
+                  rating: 'down',
                 },
               ],
             },
@@ -1687,7 +1688,7 @@ vi.stubGlobal('matchMedia', () => ({
             'event: token\ndata: {"text":"Regenerated answer."}\n\n' +
               'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"started"}\n\n' +
               'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n' +
-              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":["calculator"],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
+              'event: done\ndata: {"messageId":"507f1f77bcf86cd799439011","text":"Regenerated answer.","toolsUsed":["calculator"],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
@@ -1701,6 +1702,8 @@ vi.stubGlobal('matchMedia', () => ({
 
     expect(await screen.findByText('Original answer.')).toBeInTheDocument();
 
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'true');
+
     await user.click(screen.getByRole('button', { name: 'Regenerate answer' }));
 
     expect(await screen.findByText('Regenerated answer.')).toBeInTheDocument();
@@ -1713,6 +1716,8 @@ vi.stubGlobal('matchMedia', () => ({
     expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
     expect(screen.getByText('Calculator')).toBeInTheDocument();
 
+    // The old rating was about the old answer, so it is gone.
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(requests).toContainEqual({
       url: '/api/conversation/chat-1/regenerate',
@@ -3669,6 +3674,47 @@ vi.stubGlobal('matchMedia', () => ({
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
+    it('shows no rating buttons and sends no rating for a reply stopped partway', async () => {
+      const requestedUrls: string[] = [];
+      let stream!: ReturnType<typeof createAbortableStream>;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        requestedUrls.push(url);
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          stream = createAbortableStream(init.signal ?? undefined);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: '507f1f77bcf86cd799439011', role: 'assistant', content: 'Saved answer' }] },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Saved answer');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+      await waitFor(() => expect(stream).toBeDefined());
+      await act(async () => {
+        stream.push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        stream.push('event: token\ndata: {"text":"Partial answer"}\n\n');
+      });
+      await screen.findByText('Partial answer');
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+
+      // The saved answer keeps its buttons; the stopped one has none, so it cannot be rated.
+      const savedAnswer = within(screen.getByText('Saved answer').closest('article')!);
+      const stoppedAnswer = within(screen.getByText('Partial answer').closest('article')!);
+      expect(savedAnswer.getByRole('button', { name: 'Bad answer' })).toBeInTheDocument();
+      expect(stoppedAnswer.queryByRole('button', { name: 'Good answer' })).not.toBeInTheDocument();
+      expect(stoppedAnswer.queryByRole('button', { name: 'Bad answer' })).not.toBeInTheDocument();
+      expect(requestedUrls.filter((url) => url.endsWith('/feedback'))).toEqual([]);
+    });
+
     it('keeps the running tool visible after a new chat navigates to its conversation and clears it on Stop', async () => {
       let streamSignal: AbortSignal | undefined;
       let stream!: ReturnType<typeof createAbortableStream>;
@@ -3713,6 +3759,181 @@ vi.stubGlobal('matchMedia', () => ({
       expect(screen.getByText('Partial answer')).toBeInTheDocument();
       expect(input).toHaveFocus();
     });
+  });
+
+  it('archives an active chat and preserves state when the archive request fails', async () => {
+    let failArchive = true;
+    const archivedConversation = { ...chats[0], archivedAt: new Date().toISOString() };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation?archived=true') {
+        return Response.json({ success: true, data: { conversations: failArchive ? [] : [archivedConversation] } });
+      }
+      if (url === '/api/conversation/chat-1/archive' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ archived: true });
+        if (failArchive) {
+          return Response.json({ success: false, message: 'Unable to archive chat', error: { code: 'ARCHIVE_FAILED', details: [] } }, { status: 500 });
+        }
+        return Response.json({ success: true, data: { conversation: archivedConversation } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats');
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    await user.click(screen.getByRole('button', { name: 'Archive Trip to Kyoto' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to archive chat');
+    expect(screen.getByRole('link', { name: 'Trip to Kyoto' })).toBeInTheDocument();
+
+    failArchive = false;
+    await user.click(screen.getByRole('button', { name: 'Archive Trip to Kyoto' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: 'Trip to Kyoto' })).not.toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: 'Archived' }));
+    expect(await screen.findByRole('link', { name: 'Trip to Kyoto' })).toBeInTheDocument();
+  });
+
+  it('supports direct URLs for archived chats and unarchiving via the banner', async () => {
+    const archivedChat = {
+      id: 'chat-archived',
+      title: 'Archived Kyoto',
+      updatedAt: new Date(Date.now() - 3600_000).toISOString(),
+      archivedAt: new Date(Date.now() - 1800_000).toISOString(),
+    };
+    const unarchivedChat = { ...archivedChat, archivedAt: null };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-archived') {
+        return Response.json({ success: true, data: { conversation: archivedChat } });
+      }
+      if (url === '/api/conversation/chat-archived/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'm1', role: 'assistant', content: 'Archived message content.' }] },
+        });
+      }
+      if (url === '/api/conversation/chat-archived/archive' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ archived: false });
+        return Response.json({ success: true, data: { conversation: unarchivedChat } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-archived');
+
+    expect(await screen.findByText('Archived message content.')).toBeInTheDocument();
+    expect(await screen.findByText('This conversation is archived.')).toBeInTheDocument();
+    expect(within(screen.getByRole('banner')).getByText('Archived Kyoto')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Unarchive' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('This conversation is archived.')).not.toBeInTheDocument();
+    });
+    const sidebar = screen.getByRole('navigation', { name: 'Chats' });
+    expect(within(sidebar).getByRole('link', { name: 'Archived Kyoto' })).toBeInTheDocument();
+  });
+
+  it('moves an archived chat back to active chats when a message is sent to it', async () => {
+    const archivedChat = {
+      id: 'chat-archived',
+      title: 'Archived Kyoto',
+      updatedAt: new Date(Date.now() - 3600_000).toISOString(),
+      archivedAt: new Date(Date.now() - 1800_000).toISOString(),
+    };
+    const unarchivedChat = { ...archivedChat, archivedAt: null, updatedAt: new Date().toISOString() };
+    let unarchived = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        unarchived = true;
+        return new Response(
+          'event: conversation\ndata: {"conversationId":"chat-archived","title":"Archived Kyoto"}\n\n'
+          + 'event: done\ndata: {"messageId":"reply-2","text":"Welcome back!","toolsUsed":[]}\n\n',
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-archived') {
+        return Response.json({
+          success: true,
+          data: { conversation: unarchived ? unarchivedChat : archivedChat },
+        });
+      }
+      if (url === '/api/conversation/chat-archived/messages') {
+        return Response.json({
+          success: true,
+          data: { messages: [{ id: 'm1', role: 'assistant', content: 'Older archived reply.' }] },
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+    const user = userEvent.setup();
+    renderChat('/chats/chat-archived');
+
+    expect(await screen.findByText('This conversation is archived.')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Continue{Enter}');
+
+    expect(await screen.findByText('Welcome back!')).toBeInTheDocument();
+    expect(screen.queryByText('This conversation is archived.')).not.toBeInTheDocument();
+    const sidebar = screen.getByRole('navigation', { name: 'Chats' });
+    expect(within(sidebar).getByRole('link', { name: 'Archived Kyoto' })).toBeInTheDocument();
+  });
+
+  it('hides a pinned chat when archived and restores it to its pinned position when unarchived', async () => {
+    const olderPinned = {
+      id: 'chat-pinned-older',
+      title: 'Older pinned',
+      pinnedAt: '2026-01-01T10:00:00.000Z',
+      updatedAt: '2026-01-01T10:00:00.000Z',
+    };
+    const newerPinned = {
+      id: 'chat-pinned-newer',
+      title: 'Newer pinned',
+      pinnedAt: '2026-01-02T10:00:00.000Z',
+      updatedAt: '2026-01-02T10:00:00.000Z',
+    };
+    const archivedNewerPinned = { ...newerPinned, archivedAt: '2026-01-03T10:00:00.000Z' };
+    const unarchivedNewerPinned = { ...newerPinned, archivedAt: null };
+
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/conversation') {
+        return Promise.resolve(Response.json({ success: true, data: { conversations: [newerPinned, olderPinned] } }));
+      }
+      if (url === '/api/conversation?archived=true') {
+        return Promise.resolve(Response.json({ success: true, data: { conversations: [archivedNewerPinned] } }));
+      }
+      if (url === '/api/conversation/chat-pinned-newer/archive' && init?.method === 'PATCH') {
+        const { archived } = JSON.parse(String(init.body)) as { archived: boolean };
+        return Promise.resolve(Response.json({
+          success: true,
+          data: { conversation: archived ? archivedNewerPinned : unarchivedNewerPinned },
+        }));
+      }
+      return Promise.resolve(Response.json({ success: true, data: {} }));
+    }));
+
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    const sidebar = screen.getByRole('navigation', { name: 'Chats' });
+    expect(await within(sidebar).findByRole('link', { name: 'Newer pinned' })).toBeInTheDocument();
+
+    await user.click(within(sidebar).getByRole('button', { name: 'Archive Newer pinned' }));
+    await waitFor(() => {
+      expect(within(sidebar).queryByRole('link', { name: 'Newer pinned' })).not.toBeInTheDocument();
+    });
+
+    await user.click(within(sidebar).getByRole('button', { name: 'Archived' }));
+    expect(await within(sidebar).findByRole('link', { name: 'Newer pinned' })).toBeInTheDocument();
+
+    await user.click(within(sidebar).getByRole('button', { name: 'Unarchive Newer pinned' }));
+    const pinnedSection = await within(sidebar).findByRole('heading', { name: 'Pinned' });
+    const pinnedLinks = within(pinnedSection.closest('section')!).getAllByRole('link');
+    expect(pinnedLinks.map((link) => link.textContent)).toEqual(['Newer pinned', 'Older pinned']);
   });
 });
 
