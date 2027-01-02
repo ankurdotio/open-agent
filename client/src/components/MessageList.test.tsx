@@ -23,6 +23,7 @@ function renderMessages(
   busy = false,
   onRegenerate = vi.fn(),
   userName?: string,
+  onQuote?: (quote: string) => void,
 ) {
   return render(
     <MessageList
@@ -33,8 +34,35 @@ function renderMessages(
       onSuggestion={vi.fn()}
       onBranch={onBranch}
       onRegenerate={onRegenerate}
+      onQuote={onQuote}
     />,
   );
+}
+
+function makeSelection(
+  anchorNode: Node,
+  focusNode: Node,
+  text: string,
+  isCollapsed = false,
+): Selection {
+  const range = {
+    getBoundingClientRect: () => ({ bottom: 40, left: 20 } as DOMRect),
+  } as Range;
+  const selection = Object.create(Selection.prototype) as Selection;
+  Object.defineProperties(selection, {
+    anchorNode: { configurable: true, value: anchorNode },
+    focusNode: { configurable: true, value: focusNode },
+    isCollapsed: { configurable: true, value: isCollapsed },
+    rangeCount: { configurable: true, value: isCollapsed ? 0 : 1 },
+    toString: { configurable: true, value: () => text },
+    getRangeAt: { configurable: true, value: () => range },
+  });
+  return selection;
+}
+
+function dispatchSelectionChange(selection: Selection) {
+  vi.spyOn(window, 'getSelection').mockReturnValue(selection);
+  fireEvent(document, new Event('selectionchange'));
 }
 
 describe('MessageList', () => {
@@ -71,7 +99,9 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(screen.getByRole('heading', { name: `${greeting}, Student` })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: `${greeting}, Student` }),
+      ).toBeInTheDocument();
     });
 
     it('shows the username after the greeting', () => {
@@ -79,7 +109,9 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(screen.getByRole('heading', { name: 'Good Morning, Student' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Good Morning, Student' }),
+      ).toBeInTheDocument();
     });
 
     it('shows the fallback heading when there is no username', () => {
@@ -87,35 +119,45 @@ describe('MessageList', () => {
 
       renderMessages([]);
 
-      expect(screen.getByRole('heading', { name: 'What would you like to explore?' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'What would you like to explore?' }),
+      ).toBeInTheDocument();
     });
 
     it('changes from Good Morning to Good Afternoon after noon', () => {
       vi.setSystemTime(new Date(2026, 0, 1, 11, 59, 30));
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(screen.getByRole('heading', { name: 'Good Morning, Student' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Good Morning, Student' }),
+      ).toBeInTheDocument();
 
       vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 30));
       act(() => {
         vi.advanceTimersByTime(60_000);
       });
 
-      expect(screen.getByRole('heading', { name: 'Good Afternoon, Student' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Good Afternoon, Student' }),
+      ).toBeInTheDocument();
     });
 
     it('uses the weekday reminder on Monday', () => {
       vi.setSystemTime(new Date(2026, 0, 5, 10, 0));
       renderMessages([]);
 
-      expect(screen.getByText('A fresh weekday — what will you focus on?')).toBeInTheDocument();
+      expect(
+        screen.getByText('A fresh weekday — what will you focus on?'),
+      ).toBeInTheDocument();
     });
 
     it('uses the weekend reminder on Saturday', () => {
       vi.setSystemTime(new Date(2026, 0, 3, 10, 0));
       renderMessages([]);
 
-      expect(screen.getByText('Happy weekend — take it easy.')).toBeInTheDocument();
+      expect(
+        screen.getByText('Happy weekend — take it easy.'),
+      ).toBeInTheDocument();
     });
 
     it('shows the standard greeting when the weekend alternative is not selected', () => {
@@ -124,8 +166,12 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(screen.getByRole('heading', { name: 'Good Morning, Student' })).toBeInTheDocument();
-      expect(screen.getByText('Happy weekend — take it easy.')).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Good Morning, Student' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Happy weekend — take it easy.'),
+      ).toBeInTheDocument();
     });
 
     it('shows the weekend alternative when selected', () => {
@@ -134,8 +180,12 @@ describe('MessageList', () => {
 
       renderMessages([], undefined, false, undefined, 'Student');
 
-      expect(screen.getByRole('heading', { name: 'Happy weekend, Student' })).toBeInTheDocument();
-      expect(screen.queryByText('Happy weekend — take it easy.')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Happy weekend, Student' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText('Happy weekend — take it easy.'),
+      ).not.toBeInTheDocument();
     });
 
     it('keeps the weekend alternative choice stable across rerenders', () => {
@@ -156,7 +206,9 @@ describe('MessageList', () => {
         />,
       );
 
-      expect(screen.getByRole('heading', { name: 'Happy weekend, Student' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Happy weekend, Student' }),
+      ).toBeInTheDocument();
       expect(random).toHaveBeenCalledTimes(1);
     });
 
@@ -306,7 +358,9 @@ describe('MessageList', () => {
     renderMessages([userMessage('# Hello **world**')]);
 
     expect(screen.getByText('# Hello **world**')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Hello world' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Hello world' }),
+    ).not.toBeInTheDocument();
   });
 
   it('renders fenced code with syntax highlighting', () => {
@@ -368,7 +422,9 @@ describe('MessageList', () => {
       value: { writeText },
     });
 
-    renderMessages([assistantMessage('Example:\n\n```js\nconst answer = 42;\n```')]);
+    renderMessages([
+      assistantMessage('Example:\n\n```js\nconst answer = 42;\n```'),
+    ]);
 
     await user.click(screen.getByRole('button', { name: 'Copy code' }));
 
@@ -385,7 +441,9 @@ describe('MessageList', () => {
       value: { writeText },
     });
 
-    renderMessages([assistantMessage('```js\nconst answer = 42;\n```')]);
+    renderMessages([
+      assistantMessage('```js\nconst answer = 42;\n```'),
+    ]);
 
     const copyButton = screen.getByRole('button', { name: 'Copy code' });
 
@@ -405,7 +463,11 @@ describe('MessageList', () => {
       value: { writeText },
     });
 
-    renderMessages([assistantMessage('```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```')]);
+    renderMessages([
+      assistantMessage(
+        '```js\nconst first = 1;\n```\n\n```js\nconst second = 2;\n```',
+      ),
+    ]);
 
     const copyButtons = screen.getAllByRole('button', {
       name: 'Copy code',
@@ -430,7 +492,9 @@ describe('MessageList', () => {
     renderMessages([assistantMessage('<img src=x onerror=alert(1)>')]);
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Copy code' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Copy code' }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -441,7 +505,9 @@ describe('MessageList branching', () => {
 
     renderMessages([userMessage('Hello')], onBranch);
 
-    await user.click(screen.getByRole('button', { name: 'Branch from this message' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Branch from this message' }),
+    );
 
     expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439012');
   });
@@ -452,43 +518,78 @@ describe('MessageList branching', () => {
 
     renderMessages([assistantMessage('Hello')], onBranch);
 
-    await user.click(screen.getByRole('button', { name: 'Branch from this message' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Branch from this message' }),
+    );
 
     expect(onBranch).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
   });
 
   it('hides branch buttons while a response is generating', () => {
-    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), true);
+    renderMessages(
+      [
+        userMessage('Hello'),
+        assistantMessage('Response'),
+      ],
+      vi.fn(),
+      true,
+    );
 
-    expect(screen.queryByRole('button', { name: 'Branch from this message' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Branch from this message' }),
+    ).not.toBeInTheDocument();
   });
 });
 
 describe('MessageList regeneration', () => {
   it('shows regenerate for the latest assistant response', () => {
-    renderMessages([userMessage('Hello'), assistantMessage('Response')]);
+    renderMessages([
+      userMessage('Hello'),
+      assistantMessage('Response'),
+    ]);
 
-    expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Regenerate answer' }),
+    ).toBeInTheDocument();
   });
 
   it('calls onRegenerate with the latest assistant message ID', async () => {
     const user = userEvent.setup();
     const onRegenerate = vi.fn();
 
-    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), false, onRegenerate);
+    renderMessages(
+      [
+        userMessage('Hello'),
+        assistantMessage('Response'),
+      ],
+      vi.fn(),
+      false,
+      onRegenerate,
+    );
 
-    await user.click(screen.getByRole('button', { name: 'Regenerate answer' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Regenerate answer' }),
+    );
 
     expect(onRegenerate).toHaveBeenCalledWith('507f1f77bcf86cd799439011');
   });
 
   it('does not show regenerate while a response is generating', () => {
-    renderMessages([userMessage('Hello'), assistantMessage('Response')], vi.fn(), true);
+    renderMessages(
+      [
+        userMessage('Hello'),
+        assistantMessage('Response'),
+      ],
+      vi.fn(),
+      true,
+    );
 
-    expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Regenerate answer' }),
+    ).not.toBeInTheDocument();
   });
 
-  it('renders source links below the assistant message', () => {
+    it('renders source links below the assistant message', () => {
     renderMessages([
       {
         ...assistantMessage('The weather is 25°C.'),
@@ -511,11 +612,16 @@ describe('MessageList regeneration', () => {
       name: 'Open-Meteo Forecast API',
     });
 
-    expect(forecastLink).toHaveAttribute('href', 'https://api.open-meteo.com/');
+    expect(forecastLink).toHaveAttribute(
+      'href',
+      'https://api.open-meteo.com/',
+    );
     expect(forecastLink).toHaveAttribute('target', '_blank');
     expect(forecastLink).toHaveAttribute('rel', 'noopener noreferrer');
 
-    expect(screen.getByRole('link', { name: 'Open-Meteo Geocoding API' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Open-Meteo Geocoding API' }),
+    ).toBeInTheDocument();
   });
 
   it('does not render sources when the sources array is empty', () => {
@@ -530,7 +636,9 @@ describe('MessageList regeneration', () => {
   });
 
   it('does not render sources when they are missing', () => {
-    renderMessages([assistantMessage('Hello there.')]);
+    renderMessages([
+      assistantMessage('Hello there.'),
+    ]);
 
     expect(screen.queryByText('Sources:')).not.toBeInTheDocument();
   });
@@ -549,7 +657,9 @@ describe('MessageList regeneration', () => {
     ]);
 
     expect(screen.queryByText('Sources:')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Example Source' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Example Source' }),
+    ).not.toBeInTheDocument();
   });
 });
 
@@ -579,9 +689,7 @@ describe('MessageList tool steps', () => {
     expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
     expect(screen.getByText('Get current weather')).toBeInTheDocument();
     expect(screen.getByText('place: Pune')).toBeInTheDocument();
-    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toHaveClass(
-      'tool-steps-panel',
-    );
+    expect(document.getElementById(toggle.getAttribute('aria-controls') ?? '')).toHaveClass('tool-steps-panel');
   });
 
   it('toggles the tool steps panel with the keyboard', async () => {
@@ -625,7 +733,9 @@ describe('MessageList tool steps', () => {
   });
 
   it('keeps rendering legacy messages that only have toolsUsed', () => {
-    renderMessages([{ ...assistantMessage('Old answer.'), toolsUsed: ['calculator'] }]);
+    renderMessages([
+      { ...assistantMessage('Old answer.'), toolsUsed: ['calculator'] },
+    ]);
 
     expect(screen.getByText('Calculator · done')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Used 1 tool' })).not.toBeInTheDocument();
@@ -657,6 +767,103 @@ describe('MessageList web search sources', () => {
     ]);
     const links = screen.getAllByRole('link');
     expect(links.every((link) => link.getAttribute('href') === 'https://example.com/one')).toBe(true);
+  });
+});
+
+describe('MessageList quote selection', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('shows the button for a selection in one finished assistant answer and passes the quote on click', async () => {
+    const onQuote = vi.fn();
+    renderMessages(
+      [assistantMessage('Quote this answer')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      onQuote,
+    );
+    const answer = screen.getByText('Quote this answer');
+
+    dispatchSelectionChange(makeSelection(answer, answer, 'Quote this answer'));
+
+    const button = screen.getByRole('button', { name: 'Quote' });
+    expect(button).toHaveStyle({ top: '48px', left: '20px' });
+
+    await userEvent.setup().click(button);
+
+    expect(onQuote).toHaveBeenCalledWith('Quote this answer');
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button for a user message selection', () => {
+    renderMessages(
+      [userMessage('User message')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      vi.fn(),
+    );
+    const message = screen.getByText('User message');
+
+    dispatchSelectionChange(makeSelection(message, message, 'User message'));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button when the selection crosses assistant answers', () => {
+    const first = { ...assistantMessage('First answer'), id: 'assistant-one' };
+    const second = { ...assistantMessage('Second answer'), id: 'assistant-two' };
+    renderMessages([first, second], undefined, false, undefined, undefined, vi.fn());
+
+    dispatchSelectionChange(makeSelection(
+      screen.getByText('First answer'),
+      screen.getByText('Second answer'),
+      'First answer Second answer',
+    ));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('does not show the button for a pending assistant message', () => {
+    const pending = { ...assistantMessage('Still generating'), id: 'assistant-pending' };
+    renderMessages([pending], undefined, true, undefined, undefined, vi.fn());
+    const answer = screen.getByText('Still generating');
+
+    dispatchSelectionChange(makeSelection(answer, answer, 'Still generating'));
+
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+  });
+
+  it('hides the button when the selection is cleared or the chat scrolls', () => {
+    renderMessages(
+      [assistantMessage('Quote this answer')],
+      undefined,
+      false,
+      undefined,
+      undefined,
+      vi.fn(),
+    );
+    const answer = screen.getByText('Quote this answer');
+    const selected = makeSelection(answer, answer, 'Quote this answer');
+    const getSelection = vi.spyOn(window, 'getSelection').mockReturnValue(selected);
+
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.getByRole('button', { name: 'Quote' })).toBeInTheDocument();
+
+    getSelection.mockReturnValue(makeSelection(answer, answer, '', true));
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
+
+    getSelection.mockReturnValue(selected);
+    fireEvent(document, new Event('selectionchange'));
+    expect(screen.getByRole('button', { name: 'Quote' })).toBeInTheDocument();
+
+    fireEvent.scroll(document);
+    expect(screen.queryByRole('button', { name: 'Quote' })).not.toBeInTheDocument();
   });
 });
 

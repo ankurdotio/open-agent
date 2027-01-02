@@ -6,6 +6,11 @@ import { ApiError } from '../api/client.ts';
 import { FindBar } from '../components/FindBar.tsx';
 import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
 import {
+  buildQuotedMessage,
+  MAX_MESSAGE_LENGTH,
+  truncateQuote,
+} from '../utils/quoteMessage.ts';
+import {
   archiveChat,
   branchChat,
   getChat,
@@ -202,6 +207,7 @@ export function ChatPage({
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [quote, setQuote] = useState<string | null>(null);
   const draftKey = chatId ?? 'new';
   const prompt = drafts[draftKey] ?? '';
   const [attachment, setAttachment] = useState<ChatAttachment>();
@@ -237,6 +243,7 @@ export function ChatPage({
   const input = useRef<HTMLTextAreaElement>(null);
   const startedChatId = useRef<string | null>(null);
   const savedStyleCount = useRef(0);
+  const titleVersion = useRef(0);
   const currentChatId = useRef(chatId);
   const streamControllerRef = useRef<AbortController | null>(null);
   const archivedChatsRef = useRef(archivedChats);
@@ -432,6 +439,7 @@ export function ChatPage({
 
   useEffect(() => {
     currentChatId.current = chatId;
+    setQuote(null);
     if (chatId) {
       setNewChatDisabledTools([]);
       setNewChatStyle('default');
@@ -778,12 +786,17 @@ export function ChatPage({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    const content = prompt.trim();
-    if (!online || !content || busy || savingTools || pendingStyle) return;
+    const userText = prompt.trim();
+    if (!online || !userText || busy || savingTools || pendingStyle) return;
     // With no messages left, keep the typed text. After the reset time, let the server decide.
     if (remaining === 0 && dailyUsage && Date.now() < Date.parse(dailyUsage.resetAt)) return;
+    const content = buildQuotedMessage(quote ?? '', userText);
+    if (Array.from(content).length > MAX_MESSAGE_LENGTH) {
+      setError('Quote and message exceed the 4,000 character limit. Shorten your message or remove the quote.');
+      return;
+    }
     setPrompt('');
+    setQuote(null);
     setAttachment(undefined);
     setAttachmentResetKey((current) => current + 1);
     void sendMessage(content, attachment);
@@ -1060,12 +1073,17 @@ export function ChatPage({
 
   function refreshChat(chatId: string) {
     const countBefore = savedStyleCount.current;
+    const titleVersionBefore = titleVersion.current;
     getChat(chatId)
       .then((updatedChat) => {
         // A style saved while this request was loading is newer than the one in its response.
         const keepStyle = savedStyleCount.current !== countBefore;
-        const mergeChat = (chat: Chat) => (keepStyle ? { ...updatedChat, style: chat.style } : updatedChat);
-
+        const keepTitle = titleVersion.current !== titleVersionBefore;
+        const mergeChat = (chat: Chat) => ({
+          ...updatedChat,
+          ...(keepStyle ? { style: chat.style } : {}),
+          ...(keepTitle ? { title: chat.title } : {}),
+        });
         setChats((current) => current.map((chat) => (chat.id === chatId ? mergeChat(chat) : chat)));
         setArchivedChats((current) => current.map((chat) => (chat.id === chatId ? mergeChat(chat) : chat)));
         setViewedChat((current) => (current?.id === chatId ? mergeChat(current) : current));
@@ -1139,7 +1157,7 @@ export function ChatPage({
           disabledTools: initialTools,
           style: initialStyle,
         },
-        ...current,
+        ...current.filter((chat) => chat.id !== event.conversationId),
       ]);
 
       refreshChat(event.conversationId);
@@ -1216,6 +1234,7 @@ export function ChatPage({
         return [...current, reply];
       });
     } else if (event.type === 'title') {
+      titleVersion.current += 1;
       setChats((current) =>
         current.map((chat) =>
           chat.id === event.conversationId
@@ -1446,6 +1465,7 @@ export function ChatPage({
               followUps={online && remaining !== 0 && followUps?.conversationId === chatId ? followUps : null}
               onFollowUp={sendFollowUp}
                 conversationId={chatId}
+                chatId={chatId}
               messages={messages}
               loading={messagesLoading}
               busy={busy || Boolean(pendingStyle)}
@@ -1453,6 +1473,7 @@ export function ChatPage({
               onSuggestion={applySuggestion}
               onRegenerate={regenerate}
               onBranch={handleBranch}
+              onQuote={(text) => setQuote(truncateQuote(text))}
             />
             <div ref={bottom} className="print:hidden" />
           </section>
@@ -1512,6 +1533,8 @@ export function ChatPage({
             attachmentResetKey={`${chatId ?? 'new'}:${attachmentResetKey}`}
             inputRef={input}
             voice={voice}
+            quote={quote}
+            onRemoveQuote={() => setQuote(null)}
             onChange={setPrompt}
             onAttachmentChange={setAttachment}
             onSubmit={submit}

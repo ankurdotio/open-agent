@@ -31,3 +31,12 @@ describe('normalizeMath', () => {
     expect(normalizeMath('Formula: \\(x + y')).toBe('Formula: \\(x + y');
   });
 });
+
+it('does not normalize math inside an unclosed streaming fence', () => {
+  const content = 'Formula: \\(x\\)\n```js\nconst value = "\\(a\\)";';
+  expect(normalizeMath(content)).toBe('Formula: $$x$$\n```js\nconst value = "\\(a\\)";');
+});
+it('preserves shorter internal fence markers inside longer fences', () => {
+  const content = '````md\n```\n\\(a\\)\n````\n\\(b\\)';
+  expect(normalizeMath(content)).toBe('````md\n```\n\\(a\\)\n````\n$$b$$');
+});

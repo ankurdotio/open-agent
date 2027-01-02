@@ -1,6 +1,7 @@
 // Register every tool here, one alphabetized export per tool file.
 
 export { default as airQuality } from './airQuality.js';
+export { default as algebra } from './algebra.js';
 export { default as analyzeTable } from './analyzeTable.js';
 export { default as arxivSearch } from './arxivSearch.js';
 export { default as bookSearch } from './bookSearch.js';
@@ -51,5 +52,6 @@ export { default as tvShowInfo } from './tvShowInfo.js';
 export { default as unitConverter } from './unitConverter.js';
 export { default as upcomingContests } from './upcomingContests.js';
 export { default as weather } from './weather.js';
+export { default as weatherForecast } from './weatherForecast.js';
 export { default as wikipediaSummary } from './wikipediaSummary.js';
 export { default as youtubeTranscript } from './youtubeTranscript.js';

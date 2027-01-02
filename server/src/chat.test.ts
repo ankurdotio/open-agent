@@ -2889,7 +2889,6 @@ describe('conversation API', () => {
     const app = createApp({
       buildAgent: (_model, disabledTools) => buildAgent(replyModel, disabledTools),
       buildTitleAgent: () => buildTitleAgent(new ScriptedModel([new AIMessage('Release')])),
-      buildFollowUpAgent: noFollowUps,
     });
     const token = await register(app, 'web-search-abort@example.com');
     const authorization = { Authorization: `Bearer ${token}` };
