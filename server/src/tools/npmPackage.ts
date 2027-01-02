@@ -1,5 +1,8 @@
+
 import { tool } from 'langchain';
 import { z } from 'zod';
+import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
+import { withSources } from './sources.js';
 
 const packageNameRegex = /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i;
 
@@ -19,7 +22,7 @@ const responseSchema = z.object({
 });
 
 export default tool(
-  async ({ packageName }) => {
+  async ({ packageName }, config) => {
     const validation = packageNameSchema.safeParse(packageName);
 
     if (!validation.success) {
@@ -28,7 +31,7 @@ export default tool(
 
     try {
       const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`, {
-        signal: AbortSignal.timeout(10_000),
+        signal: combineAbortSignal(config?.signal, 10_000),
       });
 
       if (res.status === 404) {
@@ -46,13 +49,26 @@ export default tool(
         throw new Error('Invalid response schema');
       }
 
-      return JSON.stringify({
+      const content = JSON.stringify({
         name: validData.data.name,
         version: validData.data.version,
         description: validData.data.description ?? '',
         url: `https://www.npmjs.com/package/${validData.data.name}`,
       });
+
+      return withSources(content, [
+        {
+          title: 'npm Registry',
+          url: 'https://registry.npmjs.org/',
+        },
+      ],
+      ['registry.npmjs.org'],
+    );
     } catch (error) {
+      if (isCallerAbort(error, config?.signal)) {
+        throw error;
+      }
+
       if (error instanceof Error) {
         if (error.name === 'TimeoutError') {
           throw new Error('npm registry request timed out after 10 seconds');
@@ -73,7 +89,10 @@ export default tool(
     description:
       'Retrieves the name, latest version, description and URL of an npm package. Use when the user asks for npm package information. npm package names are case-sensitive and almost always lowercase.',
     schema: z.object({
-      packageName: z.string().describe('The npm package name, for example express or @langchain/core'),
+      packageName: z
+        .string()
+        .describe('The npm package name, for example express or @langchain/core'),
     }),
+    responseFormat: 'content_and_artifact',
   },
 );

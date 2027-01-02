@@ -6,7 +6,7 @@ import { AppError } from '../utils/AppError.js';
 import { sendError } from '../utils/apiResponse.js';
 
 /** Converts application and framework failures into the shared error envelope. */
-export const errorMiddleware: ErrorRequestHandler = (error, _req, res, _next) => {
+export const errorMiddleware: ErrorRequestHandler = (error, req, res, _next) => {
   // Logged once the response is sent, so the final status is known. Raw errors and
   // stacks are never logged: their messages can contain secrets.
   res.once('finish', () =>
@@ -36,7 +36,10 @@ export const errorMiddleware: ErrorRequestHandler = (error, _req, res, _next) =>
     return;
   }
   if (typeof error === 'object' && error !== null && 'type' in error && error.type === 'entity.too.large') {
-    sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'The request is too large. Choose a smaller attachment or shorten your message.');
+    const message = req.originalUrl.split('?')[0] === '/api/import/conversation'
+      ? 'The import request must be no larger than 1 MB.'
+      : 'The request is too large. Choose a smaller attachment or shorten your message.';
+    sendError(res, 413, 'PAYLOAD_TOO_LARGE', message);
     return;
   }
   if (error instanceof SyntaxError && 'body' in error) {

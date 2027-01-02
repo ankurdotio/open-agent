@@ -12,6 +12,39 @@ export class ChatDAO {
     return ChatModel.create({ userId, disabledTools: [...disabledTools], style });
   }
 
+  /** Creates a chat imported from an external conversation export. */
+  async createImported(
+    chatId: string,
+    userId: string,
+    originalChatId: string,
+    title: string,
+    createdAt: Date | null,
+    updatedAt: Date | null,
+  ) {
+    const chat = await ChatModel.create({
+      _id: chatId,
+      userId,
+      originalChatId,
+      title,
+      ...(createdAt ? { createdAt } : {}),
+    });
+    const latestActivityAt = updatedAt ?? createdAt;
+    if (!latestActivityAt) return chat;
+
+    const updatedChat = await ChatModel.findByIdAndUpdate(
+      chatId,
+      { $set: { updatedAt: latestActivityAt } },
+      { new: true, runValidators: true, timestamps: false },
+    ).exec();
+    if (!updatedChat) throw new Error('Imported conversation disappeared while being saved');
+    return updatedChat;
+  }
+
+  /** Finds an imported chat only when its original ID belongs to the supplied user. */
+  async findImportedForUser(userId: string, originalChatId: string) {
+    return ChatModel.findOne({ userId, originalChatId }).exec();
+  }
+
   /** Lists a user's pinned chats first, followed by recently active chats. */
   async listByUser(userId: string) {
     return ChatModel.find({ userId }).sort({ pinnedAt: -1, updatedAt: -1, _id: -1 }).limit(50).exec();
@@ -71,9 +104,100 @@ export class ChatDAO {
     ).exec();
   }
 
+  /**
+   * Atomically claims a time-bounded summary lease for this chat so only one replica runs a paid
+   * summary call at a time. Returns true if the caller acquired the lease.
+   */
+  async claimSummaryLease(chatId: string, owner: string, now: Date, leaseMs: number): Promise<boolean> {
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    const result = await ChatModel.updateOne(
+      {
+        _id: chatId,
+        $or: [
+          { summaryLeaseUntil: { $exists: false } },
+          { summaryLeaseUntil: null },
+          { summaryLeaseUntil: { $lte: now } },
+        ],
+      },
+      { $set: { summaryLeaseOwner: owner, summaryLeaseUntil: leaseUntil } },
+      // Claiming a lease must not move the chat to the top of the list.
+      { timestamps: false },
+    ).exec();
+    return result.modifiedCount === 1;
+  }
+
+  /** Releases a summary lease only if the caller still owns it. */
+  async releaseSummaryLease(chatId: string, owner: string): Promise<void> {
+    await ChatModel.updateOne(
+      { _id: chatId, summaryLeaseOwner: owner },
+      { $unset: { summaryLeaseOwner: '', summaryLeaseUntil: '' } },
+      { timestamps: false },
+    ).exec();
+  }
+
+  /**
+   * Saves a summary only if the chat's checkpoint is still the one the summary was built from
+   * (and, when supplied, the caller still holds the summary lease), so an older concurrent job
+   * cannot overwrite a newer one. Returns whether it was saved.
+   */
+  async saveSummary(
+    chatId: string,
+    input: { summary: string; throughMessageId: string; throughCreatedAt: Date },
+    expectedThroughMessageId: string | null,
+    leaseOwner?: string,
+  ): Promise<boolean> {
+    const filter: Record<string, unknown> = {
+      // Matching null also matches a chat that has no checkpoint yet.
+      _id: chatId,
+      summaryThroughMessageId: expectedThroughMessageId,
+    };
+    if (leaseOwner) filter.summaryLeaseOwner = leaseOwner;
+    const result = await ChatModel.updateOne(
+      filter,
+      {
+        $set: {
+          summary: input.summary,
+          summaryThroughMessageId: input.throughMessageId,
+          summaryThroughCreatedAt: input.throughCreatedAt,
+        },
+        $unset: { summaryLeaseOwner: '', summaryLeaseUntil: '' },
+      },
+      // A summary update must not move the chat to the top of the list.
+      { runValidators: true, timestamps: false },
+    ).exec();
+    return result.modifiedCount === 1;
+  }
+
   /** Updates the chat's most-recent activity timestamp. */
   async touch(chatId: string): Promise<void> {
     await ChatModel.updateOne({ _id: chatId }, { $set: { updatedAt: new Date() } }).exec();
+  }
+  /** Updates archivedAt only when the chat belongs to the supplied user. */
+  private async setArchivedAtForUser(chatId: string, userId: string, archivedAt: Date | null) {
+    return ChatModel.findOneAndUpdate(
+      { _id: chatId, userId },
+      { $set: { archivedAt } },
+      { new: true, runValidators: true },
+    ).exec();
+  }
+
+  /** Archives a chat owned by the supplied user. */
+  async archiveForUser(chatId: string, userId: string) {
+    return this.setArchivedAtForUser(chatId, userId, new Date());
+  }
+
+  /** Unarchives a chat owned by the supplied user. */
+  async unarchiveForUser(chatId: string, userId: string) {
+    return this.setArchivedAtForUser(chatId, userId, null);
+  }
+
+  /** Lists a user's active or archived chats with pinned chats first, then newest first, capped at fifty. */
+  async listByUserAndArchiveState(userId: string, archived: boolean) {
+    const filter = archived
+      ? { userId, archivedAt: { $ne: null } }
+      : { userId, archivedAt: null };
+
+    return ChatModel.find(filter).sort({ pinnedAt: -1, updatedAt: -1, _id: -1 }).limit(50).exec();
   }
 
   /** Deletes a chat by its identifier. */

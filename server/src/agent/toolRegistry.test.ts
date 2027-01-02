@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import { tool } from 'langchain';
 import { z } from 'zod';
@@ -15,7 +15,76 @@ describe('tool registry', () => {
   it('includes the built-in tools and every additional tool exported by index.tools.ts', () => {
     const names = tools.map(({ name }) => name);
     expect(names).toEqual(expect.arrayContaining(['calculator', 'current_time','get_current_weather']));
-    expect(tools).toEqual(Object.values(registeredTools));
+    expect(names).toEqual(Object.values(registeredTools).map(({ name }) => name));
+  });
+
+  describe('cached tools', () => {
+    const MINUTE = 60_000;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      vi.stubEnv('CALENDARIFIC_API_KEY', 'test-key');
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    });
+
+    it.each([
+      {
+        name: 'get_current_weather',
+        input: { place: 'Pune' },
+        minutes: 10,
+        responses: [
+          { results: [{ name: 'Pune', country: 'India', latitude: 18.5, longitude: 73.8 }] },
+          { current: { temperature_2m: 25, weather_code: 0 } },
+        ],
+      },
+      {
+        name: 'public_holidays',
+        input: { country: 'IN', year: 2026 },
+        minutes: 24 * 60,
+        responses: [
+          { meta: { code: 200 }, response: { holidays: [{ name: 'Republic Day', date: { iso: '2026-01-26' } }] } },
+        ],
+      },
+      {
+        name: 'npm_package_info',
+        input: { packageName: 'express' },
+        minutes: 60,
+        responses: [{ name: 'express', version: '5.1.0' }],
+      },
+      { name: 'tv_show_info', input: { name: 'Panchayat' }, minutes: 60, responses: [{ name: 'Panchayat' }] },
+    ])('saves $name results for $minutes minutes', async ({ name, input, minutes, responses }) => {
+      let requests = 0;
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json(responses[requests++ % responses.length])));
+      const cachedTool = tools.find((candidate) => candidate.name === name)!;
+
+      const first = await cachedTool.invoke(input);
+      vi.advanceTimersByTime(minutes * MINUTE - 1);
+      expect(await cachedTool.invoke(input)).toBe(first);
+      expect(requests).toBe(responses.length);
+
+      vi.advanceTimersByTime(1);
+      expect(await cachedTool.invoke(input)).toBe(first);
+      expect(requests).toBe(2 * responses.length);
+    });
+
+    it('caches no other tool', () => {
+      const unchanged = tools.filter((candidate) => Object.values<unknown>(registeredTools).includes(candidate));
+      const cachedNames = tools.filter((candidate) => !unchanged.includes(candidate)).map(({ name }) => name);
+
+      expect(cachedNames.sort()).toEqual([
+        'get_current_weather',
+        'npm_package_info',
+        'public_holidays',
+        'tv_show_info',
+      ]);
+    });
   });
 
   it('keeps index.tools.ts exports alphabetized', async () => {
@@ -62,7 +131,14 @@ describe('tool registry', () => {
     const files = await readdir(toolsDirectory);
     const indexSource = await readFile(`${toolsDirectory}/index.tools.ts`, 'utf8');
     const unregistered = files
-      .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && file !== 'index.tools.ts')
+    .filter(
+      (file) =>
+        file.endsWith('.ts') &&
+        !file.endsWith('.test.ts') &&
+        file !== 'index.tools.ts' &&
+        file !== 'sources.ts',
+    )
+
       .filter((file) => {
         const name = file.slice(0, -3);
         return !indexSource.includes(`default as ${name} } from './${name}.js'`);
