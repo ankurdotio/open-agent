@@ -9,6 +9,8 @@ export const API_RATE_LIMIT = 100;
 export const GENERATION_RATE_LIMIT = 20;
 /** Auth attempts get a tighter per-IP quota on top of the in-memory auth limiter. */
 export const AUTH_RATE_LIMIT = 20;
+/** Public share links need no sign-in, so reads get their own per-IP quota. */
+export const SHARED_RATE_LIMIT = 60;
 export const API_RATE_LIMIT_WINDOW_MS = 60_000;
 /** A stalled Redis must not hold requests open: commands are abandoned after this. */
 export const REDIS_COMMAND_DEADLINE_MS = 250;
