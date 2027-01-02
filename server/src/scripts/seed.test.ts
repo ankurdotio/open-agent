@@ -87,6 +87,18 @@ describe('seed script', () => {
     expect(await MessageModel.findOne({ chatId: otherChat._id, content: 'Keep this message' }).exec()).not.toBeNull();
   });
 
+  it('refuses to overwrite an existing non-demo account with the demo email', async () => {
+    const user = await UserModel.create({
+      name: 'Existing User', email: 'demo@quietchat.local', passwordHash: 'already-hashed',
+    });
+    const chat = await ChatModel.create({ userId: user._id, title: 'Keep me' });
+    await MessageModel.create({ userId: user._id, chatId: chat._id, role: 'user', content: 'Keep this' });
+
+    await expect(seedDemoData()).rejects.toThrow(/existing account/i);
+    expect(await ChatModel.findById(chat._id)).not.toBeNull();
+    expect(await MessageModel.findOne({ chatId: chat._id, content: 'Keep this' })).not.toBeNull();
+  });
+
   it('rejects production even with --force-remote', () => {
     expect(() =>
       assertSafeToSeed({

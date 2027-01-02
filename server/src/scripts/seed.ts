@@ -6,6 +6,8 @@ import { MessageModel } from '../models/message.model.js';
 import { UserModel } from '../models/user.model.js';
 import { demoChats, withTimestamps } from './seedData.js';
 
+// A reserved, stable ObjectId identifies only accounts created by this script.
+const demoUserId = new mongoose.Types.ObjectId('000000000000000000000251');
 const demoEmail = 'demo@quietchat.local';
 const demoPassword = 'quietchat-demo-251';
 
@@ -36,8 +38,13 @@ export function assertSafeToSeed(settings: SeedSafetySettings): void {
 export async function seedDemoData(): Promise<void> {
   let user = await UserModel.findOne({ email: demoEmail }).exec();
 
+  if (user && !user._id.equals(demoUserId)) {
+    throw new Error('The demo email belongs to an existing account; refusing to overwrite its data.');
+  }
+
   if (!user) {
     user = await UserModel.create({
+      _id: demoUserId,
       name: 'QuietChat Demo',
       email: demoEmail,
       passwordHash: await bcrypt.hash(demoPassword, 10),
