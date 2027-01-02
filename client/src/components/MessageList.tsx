@@ -1,14 +1,17 @@
-import { useRef, useEffect, useId, memo, useState } from 'react';
+import { Children, isValidElement, memo, useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { ActiveTool, Message } from '../api/chats.ts';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { StatusChip, ToolBadge, toolLabel } from './ToolBadge.tsx';
 import { AvailableTools } from './AvailableTools.tsx';
 import { endsWithYesNoQuestion } from '../utils/endsWithYesNoQuestion.ts';
+import { MessageFeedback } from './MessageFeedback.tsx';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import { Skeleton } from './Skeleton.tsx';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock.tsx';
+import { ChartBlock } from './ChartBlock.tsx';
 import { TranslateMenu } from './TranslateMenu.tsx';
 import { QuoteButton } from './QuoteButton.tsx';
 
@@ -133,6 +136,20 @@ const suggestions = [
 
 function isPersistedMessageId(id: string) {
   return /^[a-f\d]{24}$/i.test(id);
+}
+
+function markdownText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(markdownText).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return markdownText(node.props.children);
+  return '';
+}
+
+function chartJson(children: ReactNode): string | null {
+  const [code] = Children.toArray(children);
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(code)) return null;
+  if (!code.props.className?.split(/\s+/).includes('language-chart')) return null;
+  return markdownText(code.props.children);
 }
 
 export function MessageList({
@@ -389,21 +406,31 @@ const AssistantMessage = memo(function AssistantMessage({
       )}
       {message.content && (
         <div className="markdown-content leading-8">
-      <ReactMarkdown
-    rehypePlugins={[rehypeHighlight]}
-    components={{
-      pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
-      img: () => null,
-      a: ({ href, children }) =>
-        message.sources?.some((source) => typeof source.snippet === 'string') && !message.sources.some((source) => source.url === href) ? (
-          <>{children}</>
-        ) : (
-          <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-        ),
-        }}
-       >
-      {message.content}
-       </ReactMarkdown>
+          <ReactMarkdown
+            rehypePlugins={[rehypeHighlight]}
+            components={{
+              pre: ({ children }) => {
+                const json = chartJson(children);
+                return json === null ? (
+                  <MarkdownCodeBlock>{children}</MarkdownCodeBlock>
+                ) : (
+                  <ChartBlock json={json} streaming={busy && pending} />
+                );
+              },
+              img: () => null,
+              a: ({ href, children }) =>
+                message.sources?.some((source) => typeof source.snippet === 'string') &&
+                !message.sources.some((source) => source.url === href) ? (
+                  <>{children}</>
+                ) : (
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {children}
+                  </a>
+                ),
+            }}
+          >
+            {message.content}
+          </ReactMarkdown>
         </div>
       )}
 
@@ -444,6 +471,8 @@ const AssistantMessage = memo(function AssistantMessage({
               translations={message.translations}
             />
           )}
+          {/* Only a saved, complete answer can be rated; a stopped one was never stored. */}
+          {!message.stopped && isPersistedMessageId(message.id) && <MessageFeedback message={message} />}
           {!busy && !message.stopped && isPersistedMessageId(message.id) && (
             <IconButton
               label="Branch from this message"

@@ -46,6 +46,8 @@ export type WebSource = {
   url: string;
   snippet?: string;
 };
+/** A thumbs up or down on an assistant answer; null means not rated. */
+export type MessageRating = 'up' | 'down' | null;
 
 export type Message = {
   id: string;
@@ -57,6 +59,8 @@ export type Message = {
   usage?: TokenUsage;
   stopped?: boolean;
   sources?: WebSource[];
+  rating?: MessageRating;
+  ratingReason?: string;
 };
 export type ChatAttachment = { name: string; text: string };
 
@@ -164,6 +168,19 @@ export function streamMessage(
     }),
     signal,
   });
+}
+
+/** Saves a rating, with an optional reason, on an assistant message. A null rating clears it. */
+export async function rateMessage(
+  chatId: string,
+  messageId: string,
+  rating: MessageRating,
+  reason?: string,
+): Promise<Message> {
+  return (await request<{ message: Message }>(`/conversation/${chatId}/messages/${messageId}/feedback`, {
+    method: 'PATCH',
+    body: JSON.stringify({ rating, reason }),
+  })).message;
 }
 
 /** Streams a replacement for the latest assistant answer in a conversation. */

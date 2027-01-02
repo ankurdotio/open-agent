@@ -18,6 +18,8 @@ export interface ToolStep {
   name: string;
   input: string;
 }
+/** A user's feedback on an assistant answer; null means not rated. */
+export type MessageRating = 'up' | 'down' | null;
 
 interface MessageFields {
   chatId: Types.ObjectId;
@@ -32,6 +34,8 @@ interface MessageFields {
   usage?: TokenUsage;
   sources?: WebSource[];
   webSearch?: boolean;
+  rating: MessageRating;
+  ratingReason?: string;
 }
 
 const tokenUsageSchema = new Schema<TokenUsage>(
@@ -72,6 +76,8 @@ const messageSchema = new Schema<MessageFields>(
     usage: { type: tokenUsageSchema, required: false },
     sources: { type: [webSourceSchema], required: false },
     webSearch: { type: Boolean, required: false },
+    rating: { type: String, enum: ['up', 'down', null], default: null },
+    ratingReason: { type: String, maxlength: 500 },
   },
   {
     timestamps: true,

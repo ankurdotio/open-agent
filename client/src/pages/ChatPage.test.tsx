@@ -1764,10 +1764,11 @@ vi.stubGlobal('matchMedia', () => ({
               messages: [
                 { id: 'user-1', role: 'user', content: 'Explain microservices.' },
                 {
-                  id: 'assistant-1',
+                  id: '507f1f77bcf86cd799439011',
                   role: 'assistant',
                   content: 'Original answer.',
                   usage: { inputTokens: 12, outputTokens: 5 },
+                  rating: 'down',
                 },
               ],
             },
@@ -1779,7 +1780,7 @@ vi.stubGlobal('matchMedia', () => ({
             'event: token\ndata: {"text":"Regenerated answer."}\n\n' +
               'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"started"}\n\n' +
               'event: tool\ndata: {"id":"regenerate-call","name":"calculator","status":"finished","input":"expression: 2 + 2"}\n\n' +
-              'event: done\ndata: {"messageId":"assistant-1","text":"Regenerated answer.","toolsUsed":["calculator"],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
+              'event: done\ndata: {"messageId":"507f1f77bcf86cd799439011","text":"Regenerated answer.","toolsUsed":["calculator"],"toolSteps":[{"name":"calculator","input":"expression: 2 + 2"}],"usage":{"inputTokens":20,"outputTokens":8}}\n\n',
             { headers: { 'Content-Type': 'text/event-stream' } },
           );
         }
@@ -1793,6 +1794,8 @@ vi.stubGlobal('matchMedia', () => ({
 
     expect(await screen.findByText('Original answer.')).toBeInTheDocument();
 
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'true');
+
     await user.click(screen.getByRole('button', { name: 'Regenerate answer' }));
 
     expect(await screen.findByText('Regenerated answer.')).toBeInTheDocument();
@@ -1805,6 +1808,8 @@ vi.stubGlobal('matchMedia', () => ({
     expect(screen.getByText('expression: 2 + 2')).toBeInTheDocument();
     expect(screen.getByText('Calculator')).toBeInTheDocument();
 
+    // The old rating was about the old answer, so it is gone.
+    expect(screen.getByRole('button', { name: 'Bad answer' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(requests).toContainEqual({
       url: '/api/conversation/chat-1/regenerate',
@@ -3759,6 +3764,47 @@ vi.stubGlobal('matchMedia', () => ({
       expect(await screen.findByText('Partial answer')).toBeInTheDocument();
       expect(await screen.findByText('Complete second answer')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('shows no rating buttons and sends no rating for a reply stopped partway', async () => {
+      const requestedUrls: string[] = [];
+      let stream!: ReturnType<typeof createAbortableStream>;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        requestedUrls.push(url);
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          stream = createAbortableStream(init.signal ?? undefined);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: '507f1f77bcf86cd799439011', role: 'assistant', content: 'Saved answer' }] },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Saved answer');
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Tell me more{Enter}');
+      await waitFor(() => expect(stream).toBeDefined());
+      await act(async () => {
+        stream.push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        stream.push('event: token\ndata: {"text":"Partial answer"}\n\n');
+      });
+      await screen.findByText('Partial answer');
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+
+      // The saved answer keeps its buttons; the stopped one has none, so it cannot be rated.
+      const savedAnswer = within(screen.getByText('Saved answer').closest('article')!);
+      const stoppedAnswer = within(screen.getByText('Partial answer').closest('article')!);
+      expect(savedAnswer.getByRole('button', { name: 'Bad answer' })).toBeInTheDocument();
+      expect(stoppedAnswer.queryByRole('button', { name: 'Good answer' })).not.toBeInTheDocument();
+      expect(stoppedAnswer.queryByRole('button', { name: 'Bad answer' })).not.toBeInTheDocument();
+      expect(requestedUrls.filter((url) => url.endsWith('/feedback'))).toEqual([]);
     });
 
     it('keeps the running tool visible after a new chat navigates to its conversation and clears it on Stop', async () => {
