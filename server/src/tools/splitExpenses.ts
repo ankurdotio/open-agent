@@ -174,6 +174,7 @@ export default tool(
             amount: z
               .number()
               .positive()
+              .refine((amount) => Math.round(amount * 100) >= 1, 'amount must be at least one paise')
               .refine(hasAtMostTwoDecimals, 'amount can have at most 2 decimals')
               .describe('Amount paid in rupees, more than 0 and with at most 2 decimals. Example: 3000'),
             splitBetween: z

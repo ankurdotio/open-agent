@@ -337,6 +337,10 @@ describe('split_expenses tool', () => {
     await expect(run(people, [{ paidBy: 'Aman', amount: 1, splitBetween: [] }])).rejects.toThrow();
   });
 
+  it('rejects a positive amount that rounds to zero paise', async () => {
+    await expect(run(['Aman', 'Riya'], [{ paidBy: 'Aman', amount: 0.000000001 }])).rejects.toThrow();
+  });
+
   it('rejects amounts too large to add up exactly', async () => {
     await expect(run(['Aman', 'Riya'], [{ paidBy: 'Aman', amount: 1e15 }])).rejects.toThrow('too large');
   });
