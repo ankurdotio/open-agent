@@ -53,6 +53,7 @@ function chatApp() {
     regenerate: spyHandler(),
     list: spyHandler(),
     rename: spyHandler(),
+    remove: spyHandler(),
     pin: spyHandler(),
     updateTools: spyHandler(),
     archive: spyHandler(),

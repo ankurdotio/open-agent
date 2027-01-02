@@ -16,7 +16,7 @@ import { ChatModel } from './models/chat.model.js';
 import { MessageModel } from './models/message.model.js';
 import { UserModel } from './models/user.model.js';
 import { ScriptedModel } from './test/scriptedModel.js';
-import { MessageDAO } from './DAO/message.dao.js';
+import { messageDAO, MessageDAO } from './DAO/message.dao.js';
 
 let mongo: MongoMemoryServer;
 
@@ -3002,5 +3002,80 @@ describe('conversation API', () => {
       vi.unstubAllGlobals();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  async function chatWithMessage(app: ReturnType<typeof createApp>, email: string) {
+    const token = await register(app, email);
+    const owner = await UserModel.findOne({ email });
+    const chat = await ChatModel.create({ userId: owner!._id });
+    await MessageModel.create({ chatId: chat._id, userId: owner!._id, role: 'user', content: 'Hi' });
+    return { token, chatId: chat._id.toString() };
+  }
+
+  const remove = (app: ReturnType<typeof createApp>, chatId: string, token: string) =>
+    request(app).delete(`/api/conversation/${chatId}`).set('Authorization', `Bearer ${token}`);
+
+  it('deletes only the owner’s conversation and its messages', async () => {
+    const app = scriptedApp([]);
+    const { token, chatId } = await chatWithMessage(app, 'delete-owner@example.com');
+    const otherToken = await register(app, 'delete-other@example.com');
+
+    expect((await remove(app, chatId, otherToken)).status).toBe(404);
+    expect(await MessageModel.countDocuments({ chatId })).toBe(1);
+
+    expect((await remove(app, chatId, token)).status).toBe(200);
+    expect(await ChatModel.findById(chatId)).toBeNull();
+    expect(await MessageModel.countDocuments({ chatId })).toBe(0);
+  });
+
+  it('cleans up left-over messages when a failed delete is retried', async () => {
+    const app = scriptedApp([]);
+    const { token, chatId } = await chatWithMessage(app, 'delete-retry@example.com');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(messageDAO, 'deleteByChatForUser').mockRejectedValueOnce(new Error('database down'));
+
+    expect((await remove(app, chatId, token)).status).toBe(500);
+    expect(await MessageModel.countDocuments({ chatId })).toBe(1);
+
+    expect((await remove(app, chatId, token)).status).toBe(404);
+    expect(await MessageModel.countDocuments({ chatId })).toBe(0);
+  });
+
+  it('leaves no message and sends no done event when the chat is deleted before the reply is saved', async () => {
+    const app = scriptedApp([new AIMessage('Hello')]);
+    const { token, chatId } = await chatWithMessage(app, 'delete-race@example.com');
+    const create = messageDAO.create.bind(messageDAO);
+    vi.spyOn(messageDAO, 'create').mockImplementation(async (input) => {
+      // Delete in the gap just before the assistant reply is inserted.
+      if (input.role === 'assistant') await remove(app, chatId, token);
+      return create(input);
+    });
+
+    const sent = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello', conversationId: chatId });
+
+    expect(sent.text).toContain('This chat was deleted.');
+    expect(sent.text).not.toContain('event: done');
+    expect(await MessageModel.countDocuments({ chatId })).toBe(0);
+  });
+
+  it('removes the user message when the chat is deleted before it is saved and the reply fails', async () => {
+    const app = scriptedApp([]);
+    const { token, chatId } = await chatWithMessage(app, 'delete-failed-reply@example.com');
+    const create = messageDAO.create.bind(messageDAO);
+    vi.spyOn(messageDAO, 'create').mockImplementation(async (input) => {
+      await remove(app, chatId, token);
+      return create(input);
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Hello', conversationId: chatId });
+
+    await vi.waitFor(async () => expect(await MessageModel.countDocuments({ chatId })).toBe(0));
   });
 });

@@ -200,6 +200,11 @@ export class ChatDAO {
     return ChatModel.find(filter).sort({ pinnedAt: -1, updatedAt: -1, _id: -1 }).limit(50).exec();
   }
 
+  /** Deletes a chat only when it belongs to the supplied user. */
+  async deleteForUser(chatId: string, userId: string) {
+    return ChatModel.findOneAndDelete({ _id: chatId, userId }).exec();
+  }
+
   /** Deletes a chat by its identifier. */
   async deleteById(chatId: string): Promise<void> {
     await ChatModel.deleteOne({ _id: chatId }).exec();

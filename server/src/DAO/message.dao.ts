@@ -168,6 +168,11 @@ export class MessageDAO {
     await MessageModel.deleteMany({ chatId }).exec();
   }
 
+  /** Deletes a user's messages in one chat. */
+  async deleteByChatForUser(chatId: string, userId: string): Promise<void> {
+    await MessageModel.deleteMany({ chatId, userId }).exec();
+  }
+
   /** Finds a message inside a chat. */
   async findByIdForChat(messageId: string, chatId: string) {
     return MessageModel.findOne({ _id: messageId, chatId }).exec();

@@ -118,6 +118,10 @@ export async function renameChat(chatId: string, title: string): Promise<Chat> {
   ).conversation;
 }
 
+export async function deleteChat(chatId: string): Promise<void> {
+  await request(`/conversation/${chatId}`, { method: 'DELETE' });
+}
+
 export async function pinChat(chatId: string, pinned: boolean): Promise<Chat> {
   return (
     await request<{ conversation: Chat }>(`/conversation/${chatId}/pin`, {

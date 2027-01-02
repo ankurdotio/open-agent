@@ -87,6 +87,7 @@ describe('ChatController sendMessage abort handling', () => {
     const chats = {
       create: vi.fn().mockResolvedValue({ _id: chatId, title: DEFAULT_CHAT_TITLE }),
       touch: vi.fn().mockResolvedValue(undefined),
+      findByIdForUser: vi.fn().mockResolvedValue({ _id: chatId }),
     } as unknown as ChatDAO;
 
     const messages = {
@@ -162,6 +163,7 @@ describe('ChatController sendMessage abort handling', () => {
     const chats = {
       create: vi.fn().mockResolvedValue({ _id: chatId, title: DEFAULT_CHAT_TITLE }),
       touch: vi.fn().mockResolvedValue(undefined),
+      findByIdForUser: vi.fn().mockResolvedValue({ _id: chatId }),
     } as unknown as ChatDAO;
 
     const messages = {
@@ -228,6 +230,7 @@ describe('ChatController sendMessage abort handling', () => {
     const chats = {
       create: vi.fn().mockResolvedValue({ _id: chatId, title: DEFAULT_CHAT_TITLE }),
       touch: vi.fn().mockResolvedValue(undefined),
+      findByIdForUser: vi.fn().mockResolvedValue({ _id: chatId }),
       updateTitleIfCurrent,
     } as unknown as ChatDAO;
 

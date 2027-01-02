@@ -20,6 +20,7 @@ type Props = {
   onArchiveChat?: (chatId: string, archived: boolean) => Promise<void>;
   onLoadArchivedChats?: () => Promise<void>;
   onPinChat: (chatId: string, pinned: boolean) => Promise<void>;
+  onDeleteChat?: (chatId: string) => Promise<void>;
   onSignOut: () => void;
   onClose: () => void;
   onCollapse: () => void;
@@ -69,6 +70,7 @@ export function ChatSidebar({
   onArchiveChat,
   onLoadArchivedChats,
   onPinChat,
+  onDeleteChat,
   onSignOut,
   onClose,
   onCollapse,
@@ -82,6 +84,9 @@ export function ChatSidebar({
   const [loadingArchived, setLoadingArchived] = useState(false);
   const [pinningChatId, setPinningChatId] = useState<string | null>(null);
   const [pinError, setPinError] = useState('');
+  const [confirmingChatId, setConfirmingChatId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const search = query.trim().toLowerCase();
 
@@ -173,6 +178,22 @@ export function ChatSidebar({
     }
   }
 
+  async function confirmDelete(id: string) {
+    if (!onDeleteChat || deleting) return;
+
+    setDeleting(true);
+    setDeleteError('');
+
+    try {
+      await onDeleteChat(id);
+      setConfirmingChatId(null);
+    } catch (reason) {
+      setDeleteError(reason instanceof Error ? reason.message : 'Unable to delete chat. Please try again.');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   function renderChat(chat: Chat) {
     const active = chatId === chat.id;
     const chatTitle = chat.title || 'New chat';
@@ -242,6 +263,41 @@ export function ChatSidebar({
       );
     }
 
+    if (confirmingChatId === chat.id) {
+      return (
+        <div key={chat.id} role="group" aria-label={`Delete ${chatTitle}`} className="rounded-card bg-surface p-3">
+          <p className="break-words text-sm">Delete “{chatTitle}”? This cannot be undone.</p>
+
+          {deleteError && (
+            <p role="alert" className="mt-1 text-xs text-danger">
+              {deleteError}
+            </p>
+          )}
+
+          <div className="mt-2 flex justify-end gap-1">
+            <button
+              type="button"
+              autoFocus
+              disabled={deleting}
+              onClick={() => setConfirmingChatId(null)}
+              className="rounded-full px-3 py-1.5 text-xs text-muted hover:bg-hover"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void confirmDelete(chat.id)}
+              className="rounded-full px-3 py-1.5 text-xs font-medium text-danger hover:bg-hover disabled:opacity-60"
+            >
+              {deleting ? 'Deleting…' : 'Delete'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         key={chat.id}
@@ -277,6 +333,18 @@ export function ChatSidebar({
           <Icon name="edit" className="size-4" />
         </IconButton>
 
+        {onDeleteChat && (
+          <IconButton
+            label={`Delete ${chatTitle}`}
+            onClick={() => {
+              setDeleteError('');
+              setConfirmingChatId(chat.id);
+            }}
+            className="mr-1 size-8 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+          >
+            <span aria-hidden="true">✕</span>
+          </IconButton>
+        )}
         {onArchiveChat && (
           <IconButton
             label={`Archive ${chatTitle}`}

@@ -8,6 +8,7 @@ import { findMatches, nextMatchIndex } from '../utils/findMatches.ts';
 import {
   archiveChat,
   branchChat,
+  deleteChat,
   getChat,
   listChats,
   listMessages,
@@ -718,6 +719,22 @@ export function ChatPage({
       );
     }
   }
+  async function handleDeleteChat(id: string) {
+    try {
+      await deleteChat(id);
+    } catch (reason) {
+      // A 404 means the chat is already gone, for example when an earlier delete only partly failed.
+      if (!(reason instanceof ApiError && reason.status === 404)) throw reason;
+    }
+    setChats((current) => current.filter((chat) => chat.id !== id));
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    if (currentChatId.current === id) navigate('/chats');
+  }
+
   async function handlePinChat(id: string, pinned: boolean) {
     const updatedChat = await pinChat(id, pinned);
 
@@ -1334,6 +1351,7 @@ export function ChatPage({
         onArchiveChat={handleArchiveChat}
         onLoadArchivedChats={handleLoadArchivedChats}
         onPinChat={handlePinChat}
+        onDeleteChat={handleDeleteChat}
         onSignOut={() => void logout()}
         onClose={() => setSidebarOpen(false)}
         onCollapse={collapseSidebar}

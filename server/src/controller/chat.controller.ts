@@ -123,6 +123,24 @@ export class ChatController {
     sendSuccess(res, 200, 'Conversation renamed', { conversation });
   };
 
+  /** Deletes a conversation owned by the signed-in user, together with its messages. */
+  remove: RequestHandler = async (req, res) => {
+    const { conversationId } = matchedData<{ conversationId: string }>(req);
+
+    const conversation = await this.chats.deleteForUser(conversationId, req.userId!);
+    await this.messages.deleteByChatForUser(conversationId, req.userId!);
+
+    if (!conversation) throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found');
+    sendSuccess(res, 200, 'Conversation deleted', {});
+  };
+
+  /** Removes messages saved for a chat that was deleted in the meantime. */
+  private async cleanUpIfDeleted(chatId: string, userId: string): Promise<boolean> {
+    if (await this.chats.findByIdForUser(chatId, userId)) return false;
+    await this.messages.deleteByChatForUser(chatId, userId);
+    return true;
+  }
+
   /** Pins or unpins a conversation owned by the signed-in user. */
   pin: RequestHandler = async (req, res) => {
     const { conversationId, pinned } = matchedData<{
@@ -536,6 +554,11 @@ export class ChatController {
               sources: sources.length ? sources : event.sources,
             });
 
+            if (await this.cleanUpIfDeleted(chatId, userId)) {
+              if (isOpen(res)) writeSseEvent(res, { type: 'error', message: 'This chat was deleted.' });
+              break;
+            }
+
             // Generate the title only after the first successful assistant reply.
             if (
               chat.title === DEFAULT_CHAT_TITLE &&
@@ -617,6 +640,7 @@ export class ChatController {
     } finally {
       // Always release the guard, even if saving or generation fails.
       releaseGuard();
+      await this.cleanUpIfDeleted(chatId, userId).catch((error) => console.error(error));
     }
   };
 
