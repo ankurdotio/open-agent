@@ -15,7 +15,14 @@ import {
   refreshCookieName,
   refreshCookieOptions,
 } from '../utils/tokens.js';
-import type { LoginInput, PublicUser, RegisterInput, User, VerifiedGoogleIdentity } from '../types/user.js';
+import type {
+  CustomInstructions,
+  LoginInput,
+  PublicUser,
+  RegisterInput,
+  User,
+  VerifiedGoogleIdentity,
+} from '../types/user.js';
 
 function publicUser(user: { _id: { toString(): string }; name: string; email: string }): PublicUser {
   return { id: user._id.toString(), name: user.name, email: user.email };
@@ -63,7 +70,11 @@ export class AuthController {
     if (existing) {
       if (existing.googleId === identity.googleId) return existing;
       if (existing.googleId) {
-        throw new AppError(409, 'GOOGLE_ACCOUNT_CONFLICT', 'This email is linked to a different Google account');
+        throw new AppError(
+          409,
+          'GOOGLE_ACCOUNT_CONFLICT',
+          'This email is linked to a different Google account',
+        );
       }
       return this.linkGoogleAccount(existing.email, identity);
     }
@@ -87,7 +98,11 @@ export class AuthController {
         return concurrentEmailUser;
       }
       if (concurrentEmailUser.googleId) {
-        throw new AppError(409, 'GOOGLE_ACCOUNT_CONFLICT', 'This email is linked to a different Google account');
+        throw new AppError(
+          409,
+          'GOOGLE_ACCOUNT_CONFLICT',
+          'This email is linked to a different Google account',
+        );
       }
       return this.linkGoogleAccount(concurrentEmailUser.email, identity);
     }
@@ -190,9 +205,52 @@ export class AuthController {
 
   /** Returns the authenticated user's public profile. */
   me: RequestHandler = async (req, res) => {
-    const user = req.userId ? await this.users.findById(req.userId) : null;
+    const user = req.userId ? await this.users.findById(req.userId, { includePassword: true }) : null;
     if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
-    sendSuccess(res, 200, 'Current user', { user: publicUser(user) });
+    sendSuccess(res, 200, 'Current user', {
+      user: publicUser(user),
+      hasPassword: Boolean(user.passwordHash),
+    });
+  };
+
+  /** Updates the authenticated user's display name. */
+  updateMe: RequestHandler = async (req, res) => {
+    const { name } = matchedData<{ name: string }>(req);
+    const user = req.userId ? await this.users.updateName(req.userId, name) : null;
+    if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    sendSuccess(res, 200, 'Profile updated', { user: publicUser(user) });
+  };
+
+  /** Changes the password and ends the current session. */
+  changePassword: RequestHandler = async (req, res) => {
+    const input = matchedData<{ currentPassword: string; newPassword: string }>(req);
+    const user = req.userId ? await this.users.findById(req.userId, { includePassword: true }) : null;
+    if (!user) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    if (!user.passwordHash) {
+      throw new AppError(400, 'NO_PASSWORD', 'This account signs in with Google and has no password');
+    }
+    if (!(await bcrypt.compare(input.currentPassword, user.passwordHash))) {
+      throw new AppError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect');
+    }
+
+    await this.users.updatePassword(user._id.toString(), await bcrypt.hash(input.newPassword, 12));
+    res.clearCookie(refreshCookieName, refreshCookieOptions());
+    sendSuccess(res, 200, 'Password changed; please log in again', {});
+  };
+
+  /** Returns the signed-in user's custom instructions. */
+  getInstructions: RequestHandler = async (req, res) => {
+    const instructions = await this.users.findInstructions(req.userId!);
+    if (!instructions) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    sendSuccess(res, 200, 'Custom instructions', { instructions });
+  };
+
+  /** Saves the signed-in user's custom instructions. */
+  updateInstructions: RequestHandler = async (req, res) => {
+    const { about, style } = matchedData<CustomInstructions>(req);
+    const instructions = await this.users.updateInstructions(req.userId!, { about, style });
+    if (!instructions) throw new AppError(404, 'NOT_FOUND', 'User not found');
+    sendSuccess(res, 200, 'Custom instructions saved', { instructions });
   };
 }
 

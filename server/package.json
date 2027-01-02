@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e:server": "tsx src/test/e2eServer.ts"
   },
   "dependencies": {
     "@langchain/core": "^1.0.0",

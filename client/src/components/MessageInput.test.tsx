@@ -2,14 +2,82 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type FormEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import type { ChatAttachment } from '../api/chats.ts';
 import { MessageInput } from './MessageInput.tsx';
 
 describe('MessageInput', () => {
   function renderInput() {
     const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
-    render(<MessageInput value="Hello" busy={false} onChange={() => undefined} onSubmit={onSubmit} />);
+    render(<MessageInput value="Hello" busy={false} onChange={() => undefined}
+      onAttachmentChange={() => undefined} onSubmit={onSubmit} />);
     return { input: screen.getByRole('textbox', { name: 'Message' }), onSubmit };
   }
+
+  it('shows a two-line quote preview and removes it when requested', async () => {
+    const onRemoveQuote = vi.fn();
+    render(
+      <MessageInput
+        value="Explain this"
+        busy={false}
+        quote={'First line\nSecond line\nThird line'}
+        onChange={vi.fn()}
+        onRemoveQuote={onRemoveQuote}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const preview = screen.getByText(
+      (_, element) => element?.tagName === 'P' && element.textContent === 'First line\nSecond line\nThird line',
+    );
+    expect(preview).toHaveClass('line-clamp-2');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Remove quote' }));
+    expect(onRemoveQuote).toHaveBeenCalledOnce();
+  });
+
+  it('focuses the message box when a quote is added', () => {
+    const props = {
+      busy: false,
+      onChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const { rerender } = render(<MessageInput {...props} value="" quote={null} />);
+    const input = screen.getByRole('textbox', { name: 'Message' });
+
+    expect(input).not.toHaveFocus();
+
+    rerender(<MessageInput {...props} value="" quote="Selected text" />);
+
+    expect(input).toHaveFocus();
+  });
+
+  it('counts Markdown quote formatting toward the 4,000 character limit', () => {
+    const quote = 'q'.repeat(1_000);
+    const onSubmit = vi.fn();
+    const props = {
+      busy: false,
+      quote,
+      onChange: vi.fn(),
+      onSubmit,
+    };
+    const { rerender } = render(<MessageInput {...props} value={'x'.repeat(2_996)} />);
+    const input = screen.getByRole('textbox', { name: 'Message' });
+    const sendButton = screen.getByRole('button', { name: 'Send message' });
+
+    expect(input).toHaveAccessibleDescription('4,000 / 4,000');
+    expect(sendButton).toBeEnabled();
+
+    rerender(<MessageInput {...props} value={'x'.repeat(2_997)} />);
+
+    expect(input).toHaveAccessibleDescription(
+      '4,001 / 4,000 · Quote and message exceed the 4,000 character limit. Shorten the message or remove the quote.',
+    );
+    expect(sendButton).toBeDisabled();
+
+    const form = input.closest('form');
+    expect(form).not.toBeNull();
+    if (form) fireEvent.submit(form);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 
   it('shows the formatted counter from 3,500 trimmed characters', () => {
     const props = { busy: false, onChange: vi.fn(), onSubmit: vi.fn() };
@@ -306,4 +374,208 @@ describe('MessageInput', () => {
       external.remove();
     }
   });
+
+  it('replaces Send with Stop generating while streaming, does not submit, and returns focus to textarea', () => {
+    const onStop = vi.fn();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const { rerender } = render(
+      <MessageInput
+        value="Draft"
+        busy={true}
+        streaming={true}
+        onChange={() => undefined}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const stopButton = screen.getByRole('button', { name: 'Stop generating' });
+    expect(stopButton).toHaveAttribute('type', 'button');
+    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument();
+
+    fireEvent.click(stopButton);
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+
+    rerender(
+      <MessageInput
+        value="Draft"
+        busy={false}
+        streaming={false}
+        onChange={() => undefined}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const sendButton = screen.getByRole('button', { name: 'Send message' });
+    expect(sendButton).toHaveAttribute('type', 'submit');
+    expect(sendButton).not.toBe(stopButton);
+    expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument();
+  });
+
+  it('stops cleanly with an attachment present without submitting, resending, or getting stuck', () => {
+    const onStop = vi.fn();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const onAttachmentChange = vi.fn();
+    const attachment: ChatAttachment = { name: 'notes.txt', text: 'Attached notes' };
+
+    const { rerender } = render(
+      <MessageInput
+        value="Summarize"
+        busy={true}
+        streaming={true}
+        attachment={attachment}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const stopButton = screen.getByRole('button', { name: 'Stop generating' });
+    expect(stopButton).toHaveAttribute('type', 'button');
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeDisabled();
+
+    fireEvent.click(stopButton);
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onAttachmentChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+
+    rerender(
+      <MessageInput
+        value="Summarize"
+        busy={false}
+        streaming={false}
+        attachment={attachment}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Attach file' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  });
+
+  it('cancels an in-flight attachment read when Stop is clicked', async () => {
+    const onStop = vi.fn();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    const onAttachmentChange = vi.fn();
+    let resolveText!: (value: string) => void;
+    const file = new File(['notes'], 'slow.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: () => new Promise<string>((resolve) => {
+        resolveText = resolve;
+      }),
+    });
+
+    const { rerender } = render(
+      <MessageInput
+        value="Draft"
+        busy={false}
+        streaming={false}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    const fileInput = screen.getByLabelText('Choose text file');
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    rerender(
+      <MessageInput
+        value="Draft"
+        busy={true}
+        streaming={true}
+        onChange={() => undefined}
+        onAttachmentChange={onAttachmentChange}
+        onSubmit={onSubmit}
+        onStop={onStop}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop generating' }));
+    expect(onStop).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(fileInput).toHaveValue('');
+
+    resolveText('notes from slow file');
+    await Promise.resolve();
+    expect(onAttachmentChange).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows an error for a non-text filename', async () => {
+    renderInput();
+    const file = new File(['image'], 'photo.png', { type: 'image/png' });
+
+    fireEvent.change(screen.getByLabelText('Choose text file'), { target: { files: [file] } });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only plain text (.txt) files are supported');
+  });
+
+  it.each([
+    ['Hindi', 'न'.repeat(21_845)],
+    ['emoji', '😀'.repeat(16_384)],
+    ['escaped characters', '\n'.repeat(32_768)],
+  ])('shows a clear error for oversized JSON-encoded %s text', async (_description, text) => {
+    const user = userEvent.setup();
+    renderInput();
+    const file = new File(['text'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: vi.fn().mockResolvedValue(text),
+    });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+  });
+
+  it('rejects an oversized text file before reading it', async () => {
+    const user = userEvent.setup();
+    renderInput();
+    const file = new File(['x'.repeat(64 * 1024 + 1)], 'notes.txt', { type: 'text/plain' });
+    const readText = vi.fn().mockResolvedValue('notes');
+    Object.defineProperty(file, 'text', { value: readText });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(readText).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+    expect(screen.getByLabelText('Choose text file')).toHaveValue('');
+  });
+
+  it('shows the chosen filename, explains transient availability, and removes it', async () => {
+    const user = userEvent.setup();
+    function ControlledInput() {
+      const [attachment, setAttachment] = useState<ChatAttachment>();
+      return (
+        <MessageInput value="Hello" busy={false} attachment={attachment}
+          onChange={() => undefined} onAttachmentChange={setAttachment}
+          onSubmit={(event) => event.preventDefault()} />
+      );
+    }
+    render(<ControlledInput />);
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('notes') });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    expect(screen.getByText(/This file is only sent with this message and isn’t saved/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remove attachment' }));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+  });
 });
+
+
