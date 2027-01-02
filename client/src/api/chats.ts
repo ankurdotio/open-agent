@@ -22,6 +22,7 @@ export type Chat = {
   updatedAt?: string;
   pinnedAt?: string | null;
   disabledTools?: string[];
+  archivedAt?: string | null;
   style?: ResponseStyle;
 };
 
@@ -71,8 +72,9 @@ export type MessageSearchResult = {
   snippet: string;
 };
 
-export async function listChats(): Promise<Chat[]> {
-  return (await request<{ conversations: Chat[] }>('/conversation')).conversations;
+export async function listChats(archived?: boolean): Promise<Chat[]> {
+  const query = archived === undefined ? '' : `?archived=${archived}`;
+  return (await request<{ conversations: Chat[] }>(`/conversation${query}`)).conversations;
 }
 
 export async function getChat(chatId: string): Promise<Chat> {
@@ -123,6 +125,13 @@ export async function pinChat(chatId: string, pinned: boolean): Promise<Chat> {
       body: JSON.stringify({ pinned }),
     })
   ).conversation;
+}
+
+export async function archiveChat(chatId: string, archived: boolean): Promise<Chat> {
+  return (await request<{ conversation: Chat }>(`/conversation/${chatId}/archive`, {
+    method: 'PATCH',
+    body: JSON.stringify({ archived }),
+  })).conversation;
 }
 
 export async function branchChat(chatId: string, messageId: string): Promise<Chat> {
