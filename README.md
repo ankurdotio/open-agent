@@ -18,6 +18,7 @@ An open-source AI chat assistant whose abilities come from tools (plugins), star
 - `compose.prod.yaml` will hold production-only settings; it is being added by the Production Docker setup issue.
 
 Compose merges lists such as `ports` and `volumes`, so keep environment-specific settings out of the shared base.
+Flashcard creation and deletion use MongoDB transactions. `docker compose up` configures the development MongoDB as the single-node replica set `rs0` and connects with `mongodb://mongo:27017/chat?replicaSet=rs0`. Production `MONGO_URI` must target a replica-set-enabled deployment; standard `mongodb://` URIs must include `replicaSet=<set-name>`. Standalone MongoDB does not support these flashcard operations. No production Compose configuration is checked in yet.
 
 Inspect the merged development config with `docker compose config`, or inspect only the base with `docker compose -f compose.yaml config`.
 
