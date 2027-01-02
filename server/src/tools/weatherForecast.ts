@@ -139,11 +139,21 @@ export default tool(
       !Array.isArray(daily.precipitation_probability_max) ||
       !Array.isArray(daily.weather_code)
     ) {
-      throw new Error('Weather service returned incomplete current conditions.');
+      throw new Error('Weather service returned incomplete forecast data.');
     }
 
-    const lines = daily.time.map((date, i) => {
-      return `${date}: ${weatherConditions[daily.weather_code[i]] ?? 'Unknown conditions'} max ${daily.temperature_2m_max[i]}C min ${daily.temperature_2m_min[i]}C probabulity ${daily.precipitation_probability_max[i]}%`;
+    const values = [daily.weather_code, daily.temperature_2m_max, daily.temperature_2m_min, daily.precipitation_probability_max];
+    if (
+      daily.time.length === 0 ||
+      daily.time.some((date) => typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) ||
+      values.some((series) => series.length !== daily.time.length || !series.every(Number.isFinite)) ||
+      daily.precipitation_probability_max.some((probability) => probability < 0 || probability > 100)
+    ) {
+      throw new Error('Weather service returned invalid or incomplete forecast data.');
+    }
+
+    const lines = daily.time.slice(0, days).map((date, i) => {
+      return `${date}: ${weatherConditions[daily.weather_code[i]] ?? 'Unknown conditions'} max ${daily.temperature_2m_max[i]}°C min ${daily.temperature_2m_min[i]}°C rain probability ${daily.precipitation_probability_max[i]}%`;
     });
     const placeName = [location.name, location.admin1, location.country].filter(Boolean).join(', ');
     return [placeName, ...lines].join('\n');
