@@ -12,7 +12,10 @@ export const MAX_TOOL_CALLS_PER_REPLY = 6;
 const MAX_LIMIT_ERRORS_BEFORE_STOP = 3;
 
 /** The fixed instructions every reply follows. */
-export const BASE_SYSTEM_PROMPT = 'Use a tool whenever it can provide a more accurate answer than guessing.';
+export const BASE_SYSTEM_PROMPT = [
+  'Use a tool whenever it can provide a more accurate answer than guessing.',
+  'For comparisons, trends, or parts of a whole, emit a fenced chart block containing JSON shaped like {"type":"bar|line|pie","title":"...","labels":["..."],"series":[{"name":"...","values":[...]}]}; use only values from the conversation or tool results and never invent numbers.',
+].join('\n');
 
 /**
  * Turns a user's saved custom instructions into a clearly labeled prompt section.
@@ -55,8 +58,7 @@ const answerAfterToolLimitMiddleware = createMiddleware({
         .slice(lastHumanMessageIndex + 1)
         .filter(
           (message) =>
-            ToolMessage.isInstance(message) &&
-            String(message.content).includes('Tool call limit exceeded'),
+            ToolMessage.isInstance(message) && String(message.content).includes('Tool call limit exceeded'),
         );
 
       if (limitErrors.length > MAX_LIMIT_ERRORS_BEFORE_STOP) {

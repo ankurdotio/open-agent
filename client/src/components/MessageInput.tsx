@@ -1,7 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type Ref } from 'react';
 import type { ChatAttachment } from '../api/chats.ts';
+import { listPrompts, type SavedPrompt } from '../api/prompts.ts';
 import type { SpeechRecognitionStatus } from '../hooks/useSpeechRecognition.ts';
+import { fillPromptTemplate, promptBlanks } from '../utils/promptTemplate.ts';
 import { Icon } from './Icon.tsx';
+import { PromptMenu } from './PromptMenu.tsx';
 
 type VoiceControl = {
   supported: boolean;
@@ -24,6 +27,8 @@ type Props = {
   onAttachmentChange?: (attachment: ChatAttachment | undefined) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onStop?: () => void;
+  /** Saved prompts for the slash menu. Loaded from the API when not supplied. */
+  savedPrompts?: readonly SavedPrompt[];
 };
 
 const MESSAGE_LIMIT = 4_000;
@@ -51,6 +56,7 @@ export function MessageInput({
   onAttachmentChange,
   onSubmit,
   onStop,
+  savedPrompts,
 }: Props) {
   const counterId = useId();
   const length = Array.from(value.trim()).length;
@@ -76,6 +82,15 @@ export function MessageInput({
   const micButtonRef = useRef<HTMLButtonElement | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [attachmentError, setAttachmentError] = useState('');
+  const promptMenuId = useId();
+  const [loadedPrompts, setLoadedPrompts] = useState<readonly SavedPrompt[] | null>(null);
+  const [promptsLoading, setPromptsLoading] = useState(false);
+  const [promptsError, setPromptsError] = useState('');
+  const [activePromptIndex, setActivePromptIndex] = useState(0);
+  const [dismissedPromptValue, setDismissedPromptValue] = useState<string | null>(null);
+  const [blankPrompt, setBlankPrompt] = useState<SavedPrompt | null>(null);
+  const [blankValues, setBlankValues] = useState<Record<string, string>>({});
+  const firstBlankRef = useRef<HTMLInputElement | null>(null);
   const attachmentReadId = useRef(0);
   const prevStatusRef = useRef<SpeechRecognitionStatus>(voiceStatus);
 
@@ -120,9 +135,116 @@ export function MessageInput({
     if (!attachment && fileInput.current) fileInput.current.value = '';
   }, [attachment]);
 
+  // The slash menu only opens when the whole message is a slash command being
+  // typed, so a slash later in the text never opens it.
+  const slashQuery = /^\/([a-z0-9-]*)$/.exec(value)?.[1];
+  const promptMenuOpen =
+    slashQuery !== undefined && !isVoiceActive && !blankPrompt && dismissedPromptValue !== value;
+  const availablePrompts = savedPrompts ?? loadedPrompts ?? [];
+  const filteredPrompts =
+    slashQuery === undefined ? [] : availablePrompts.filter((prompt) => prompt.name.includes(slashQuery));
+  const activePrompt = filteredPrompts[activePromptIndex];
+
+  useEffect(() => {
+    setActivePromptIndex(0);
+  }, [slashQuery]);
+
+  useEffect(() => {
+    if (activePromptIndex >= filteredPrompts.length && filteredPrompts.length > 0) {
+      setActivePromptIndex(filteredPrompts.length - 1);
+    }
+  }, [activePromptIndex, filteredPrompts.length]);
+
+  useEffect(() => {
+    if (blankPrompt) firstBlankRef.current?.focus();
+  }, [blankPrompt]);
+
+  function loadSavedPrompts() {
+    if (savedPrompts || promptsLoading) return;
+    // Keep showing the cached list while refreshing, so a prompt created in
+    // another tab appears next time the menu opens without a loading flash.
+    if (!loadedPrompts) setPromptsLoading(true);
+    setPromptsError('');
+    listPrompts()
+      .then((prompts) => setLoadedPrompts(prompts))
+      .catch(() => {
+        if (!loadedPrompts) setPromptsError('Could not load saved prompts.');
+      })
+      .finally(() => setPromptsLoading(false));
+  }
+
+  const wasPromptMenuOpen = useRef(false);
+  useEffect(() => {
+    if (promptMenuOpen && !wasPromptMenuOpen.current) loadSavedPrompts();
+    wasPromptMenuOpen.current = promptMenuOpen;
+  });
+
+  function insertPromptText(text: string) {
+    onChange(text);
+    setBlankPrompt(null);
+    setBlankValues({});
+    setDismissedPromptValue(null);
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.focus();
+      // The value updates on the next render, so place the caret after it.
+      requestAnimationFrame(() => textarea.setSelectionRange(text.length, text.length));
+    }
+  }
+
+  function selectPrompt(prompt: SavedPrompt) {
+    const blanks = promptBlanks(prompt.text);
+    if (blanks.length === 0) {
+      insertPromptText(prompt.text);
+      return;
+    }
+    setBlankValues(Object.fromEntries(blanks.map((blank) => [blank, ''])));
+    setBlankPrompt(prompt);
+  }
+
+  function submitBlanks(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!blankPrompt) return;
+    insertPromptText(fillPromptTemplate(blankPrompt.text, blankValues));
+  }
+
+  function cancelBlanks() {
+    setBlankPrompt(null);
+    setBlankValues({});
+    textareaRef.current?.focus();
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Some browsers report the composition key as 229 at the IME boundary.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (promptMenuOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (filteredPrompts.length > 0) {
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          setActivePromptIndex(
+            (current) => (current + step + filteredPrompts.length) % filteredPrompts.length,
+          );
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDismissedPromptValue(value);
+        return;
+      }
+      if (event.key === 'Enter' && !event.shiftKey) {
+        // While the menu is open Enter inserts, it never sends the message.
+        event.preventDefault();
+        if (activePrompt) selectPrompt(activePrompt);
+        return;
+      }
+      if (event.key === 'Tab' && activePrompt) {
+        event.preventDefault();
+        selectPrompt(activePrompt);
+        return;
+      }
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       if (voiceStatus === 'listening') {
@@ -241,9 +363,73 @@ export function MessageInput({
           {overLimit && ` · Remove ${excess.toLocaleString('en-US')} ${excess === 1 ? 'character' : 'characters'}.`}
         </p>
       )}
+      {promptMenuOpen && (
+        <PromptMenu
+          id={promptMenuId}
+          prompts={filteredPrompts}
+          activeIndex={activePromptIndex}
+          loading={promptsLoading}
+          error={promptsError}
+          onSelect={selectPrompt}
+          onHover={setActivePromptIndex}
+          onRetry={loadSavedPrompts}
+        />
+      )}
+      {blankPrompt && (
+        <form
+          onSubmit={submitBlanks}
+          aria-label={`Fill in /${blankPrompt.name}`}
+          className="mx-auto mb-2 max-w-3xl space-y-3 rounded-panel bg-surface px-4 py-3"
+        >
+          <p className="text-sm font-medium text-text">Fill in /{blankPrompt.name}</p>
+          {promptBlanks(blankPrompt.text).map((blank, index) => (
+            <div key={blank}>
+              <label
+                htmlFor={`${promptMenuId}-blank-${index}`}
+                className="mb-1 block text-[13px] font-medium text-muted"
+              >
+                {blank}
+              </label>
+              <input
+                id={`${promptMenuId}-blank-${index}`}
+                ref={index === 0 ? firstBlankRef : undefined}
+                value={blankValues[blank] ?? ''}
+                onChange={(event) =>
+                  setBlankValues((current) => ({ ...current, [blank]: event.target.value }))
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') cancelBlanks();
+                }}
+                className="h-11 w-full rounded-card border-0 bg-field px-3 text-text outline-none"
+              />
+            </div>
+          ))}
+          <div className="flex gap-3">
+            <button
+              type="submit"
+              className="rounded-full bg-accent px-4 py-2 text-sm font-medium text-accent-text hover:bg-accent-hover"
+            >
+              Insert prompt
+            </button>
+            <button
+              type="button"
+              onClick={cancelBlanks}
+              className="rounded-full bg-field px-4 py-2 text-sm font-medium text-text hover:bg-hover"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
       <form onSubmit={overLimit ? (event) => event.preventDefault() : onSubmit}
         className="mx-auto flex max-w-3xl items-end gap-3 rounded-panel bg-surface py-2.5 pl-6 pr-2.5 -outline-offset-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent">
         <textarea ref={setTextareaRef} aria-label="Message" value={value} readOnly={isVoiceActive}
+          role={promptMenuOpen ? 'combobox' : undefined} aria-expanded={promptMenuOpen}
+          aria-controls={promptMenuOpen ? promptMenuId : undefined}
+          aria-autocomplete={promptMenuOpen ? 'list' : undefined}
+          aria-activedescendant={
+            promptMenuOpen && activePrompt ? `${promptMenuId}-option-${activePrompt.id}` : undefined
+          }
           aria-describedby={showCounter ? counterId : undefined}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown} rows={1} placeholder="Message QuietChat…"
