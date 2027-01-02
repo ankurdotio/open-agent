@@ -129,6 +129,16 @@ function chartJson(children: ReactNode): string | null {
   return markdownText(code.props.children);
 }
 
+function PendingAnswerCodeBlock({ children }: { children?: ReactNode }) {
+  const json = chartJson(children);
+  return json === null ? <MarkdownCodeBlock>{children}</MarkdownCodeBlock> : <ChartBlock json={json} streaming />;
+}
+
+function FinishedAnswerCodeBlock({ children }: { children?: ReactNode }) {
+  const json = chartJson(children);
+  return json === null ? <AnswerCodeBlock>{children}</AnswerCodeBlock> : <ChartBlock json={json} streaming={false} />;
+}
+
 export function MessageList({
   conversationId,
   messages,
@@ -335,14 +345,7 @@ const AssistantMessage = memo(function AssistantMessage({
           <ReactMarkdown
             rehypePlugins={[rehypeHighlight]}
             components={{
-              pre: ({ children }) => {
-                const json = chartJson(children);
-                return json === null ? (
-                  pending ? <MarkdownCodeBlock>{children}</MarkdownCodeBlock> : <AnswerCodeBlock>{children}</AnswerCodeBlock>
-                ) : (
-                  <ChartBlock json={json} streaming={busy && pending} />
-                );
-              },
+              pre: pending ? PendingAnswerCodeBlock : FinishedAnswerCodeBlock,
               img: () => null,
               a: ({ href, children }) =>
                 message.sources?.some((source) => typeof source.snippet === 'string') &&
