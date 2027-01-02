@@ -215,6 +215,9 @@ export function AppHeader({
                 <Icon name="user" />
               </Link>
             </div>
+            <Link to="/prompts" className="min-h-10 rounded-full px-3 py-2 text-start text-sm text-muted hover:bg-hover hover:text-text">
+              Saved prompts
+            </Link>
             <button type="button" onClick={() => void handleExportData()} disabled={exporting}
               className="min-h-10 rounded-full px-3 text-start text-sm text-muted hover:bg-hover hover:text-text disabled:opacity-60">
               {exporting ? 'Exporting…' : 'Export my data'}

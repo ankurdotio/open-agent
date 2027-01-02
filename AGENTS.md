@@ -19,6 +19,10 @@ QuietChat is a TypeScript/Express 5 and MongoDB chat app. React 19/Vite is the c
 - Follow UI tokens in `client/src/styles/theme.css`: solid colors, generous spacing, accessible controls, and light/dark themes. Do not add raw palette classes or hex values to components.
 - Run typecheck, lint, tests, and build for every changed package.
 
+## Chart blocks
+
+Use fenced `chart` blocks with JSON shaped as `{"type":"bar|line|pie","title":"...","labels":["..."],"series":[{"name":"...","values":[...]}]}`. Each series has one value per label; pie charts have one nonnegative series. Only chart values grounded in the conversation or tool results are allowed; never invent numbers.
+
 ## Docker
 
 - `compose.yaml` is shared; `compose.override.yaml` is development-only and auto-loaded by plain `docker compose up`; `compose.prod.yaml` is production-only and is selected explicitly with `-f`.
