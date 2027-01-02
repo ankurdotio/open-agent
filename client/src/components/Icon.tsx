@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 
 const paths = {
+  archive: <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M10 12h4" /></>,
+  'archive-restore': <><rect x="3" y="4" width="18" height="4" rx="1" /><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8" /><path d="M12 17v-5m-2.5 2.5L12 12l2.5 2.5" /></>,
   'arrow-up': <path d="M12 19V5m-6 6 6-6 6 6" />,
   'arrow-down': <path d="M12 5v14m-6-6 6 6 6-6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7" />,
@@ -44,6 +46,7 @@ const paths = {
     </>
   ),
   x: <><path d="m5 5 14 14" /><path d="M19 5 5 19" /></>,
+  volume: <><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" /><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" /></>,
   'thumbs-down': <><path d="M7 13V4H4.5A1.5 1.5 0 0 0 3 5.5v6A1.5 1.5 0 0 0 4.5 13H7Z" /><path d="m7 13 4 7.5a2 2 0 0 0 2.9-2.1L13 14h5.3a2 2 0 0 0 2-2.4l-1.3-6A2 2 0 0 0 17 4H7" /></>,
   'thumbs-up': <><path d="M7 11v9H4.5A1.5 1.5 0 0 1 3 18.5v-6A1.5 1.5 0 0 1 4.5 11H7Z" /><path d="m7 11 4-7.5a2 2 0 0 1 2.9 2.1L13 10h5.3a2 2 0 0 1 2 2.4l-1.3 6A2 2 0 0 1 17 20H7" /></>,
 } satisfies Record<string, ReactNode>;

@@ -67,9 +67,14 @@ export function SettingsPage() {
   return (
     <div className="min-h-dvh bg-background px-6 pb-16">
       <header className="mx-auto flex max-w-110 items-center justify-between py-6">
-        <Link to="/chats" className="font-medium text-accent hover:underline">
-          Back to chats
-        </Link>
+        <div className="flex items-center gap-4">
+          <Link to="/chats" className="font-medium text-accent hover:underline">
+            Back to chats
+          </Link>
+          <Link to="/import" className="font-medium text-accent hover:underline">
+            Import ChatGPT data
+          </Link>
+        </div>
         <ThemeToggle />
       </header>
       <main className="mx-auto max-w-110 space-y-6">

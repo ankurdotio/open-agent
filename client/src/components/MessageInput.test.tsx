@@ -13,6 +13,72 @@ describe('MessageInput', () => {
     return { input: screen.getByRole('textbox', { name: 'Message' }), onSubmit };
   }
 
+  it('shows a two-line quote preview and removes it when requested', async () => {
+    const onRemoveQuote = vi.fn();
+    render(
+      <MessageInput
+        value="Explain this"
+        busy={false}
+        quote={'First line\nSecond line\nThird line'}
+        onChange={vi.fn()}
+        onRemoveQuote={onRemoveQuote}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const preview = screen.getByText(
+      (_, element) => element?.tagName === 'P' && element.textContent === 'First line\nSecond line\nThird line',
+    );
+    expect(preview).toHaveClass('line-clamp-2');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Remove quote' }));
+    expect(onRemoveQuote).toHaveBeenCalledOnce();
+  });
+
+  it('focuses the message box when a quote is added', () => {
+    const props = {
+      busy: false,
+      onChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const { rerender } = render(<MessageInput {...props} value="" quote={null} />);
+    const input = screen.getByRole('textbox', { name: 'Message' });
+
+    expect(input).not.toHaveFocus();
+
+    rerender(<MessageInput {...props} value="" quote="Selected text" />);
+
+    expect(input).toHaveFocus();
+  });
+
+  it('counts Markdown quote formatting toward the 4,000 character limit', () => {
+    const quote = 'q'.repeat(1_000);
+    const onSubmit = vi.fn();
+    const props = {
+      busy: false,
+      quote,
+      onChange: vi.fn(),
+      onSubmit,
+    };
+    const { rerender } = render(<MessageInput {...props} value={'x'.repeat(2_996)} />);
+    const input = screen.getByRole('textbox', { name: 'Message' });
+    const sendButton = screen.getByRole('button', { name: 'Send message' });
+
+    expect(input).toHaveAccessibleDescription('4,000 / 4,000');
+    expect(sendButton).toBeEnabled();
+
+    rerender(<MessageInput {...props} value={'x'.repeat(2_997)} />);
+
+    expect(input).toHaveAccessibleDescription(
+      '4,001 / 4,000 · Quote and message exceed the 4,000 character limit. Shorten the message or remove the quote.',
+    );
+    expect(sendButton).toBeDisabled();
+
+    const form = input.closest('form');
+    expect(form).not.toBeNull();
+    if (form) fireEvent.submit(form);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('shows the formatted counter from 3,500 trimmed characters', () => {
     const props = { busy: false, onChange: vi.fn(), onSubmit: vi.fn() };
     const { rerender } = render(<MessageInput {...props} value={`  ${'a'.repeat(3499)}  `} />);

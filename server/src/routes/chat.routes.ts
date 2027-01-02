@@ -3,10 +3,12 @@ import type { ChatController } from '../controller/chat.controller.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
+  archiveConversationValidators,
   branchMessageValidators,
   conversationIdValidators,
   conversationStyleValidators,
   conversationToolsValidators,
+  listConversationsValidators,
   messageFeedbackValidators,
   pinConversationValidators,
   renameConversationValidators,
@@ -21,11 +23,12 @@ export function createChatRouter(controller: ChatController): Router {
 
   // Inputs per route (anything not listed is ignored; the owner always comes from the access token):
   // POST /: body content, conversationId (optional), disabledTools and style (optional for new chats).
-  // GET /: none.
+  // GET /: query archived (optional).
   // PATCH /:conversationId: param conversationId, body title.
   // PATCH /:conversationId/pin: param conversationId, body pinned.
   // PATCH /:conversationId/tools: param conversationId, body disabledTools.
   // PATCH /:conversationId/style: param conversationId, body style.
+  // PATCH /:conversationId/archive: param conversationId, body archived.
   // POST /:conversationId/messages/:messageId/branch: param conversationId and messageId.
   // POST /:conversationId/messages/:messageId/translate: param conversationId and messageId, body language.
   // GET /:conversationId and GET /:conversationId/messages: param conversationId.
@@ -35,11 +38,12 @@ export function createChatRouter(controller: ChatController): Router {
 
   router.post('/', sendMessageValidators, validate, controller.sendMessage);
   router.post('/:conversationId/regenerate', conversationIdValidators, validate, controller.regenerate);
-  router.get('/', controller.list);
+  router.get('/', listConversationsValidators, validate, controller.list);
   router.get('/search', searchConversationValidators, validate, controller.search);
   router.patch('/:conversationId', renameConversationValidators, validate, controller.rename);
   router.patch('/:conversationId/pin', pinConversationValidators, validate, controller.pin);
   router.patch('/:conversationId/tools', conversationToolsValidators, validate, controller.updateTools);
+  router.patch('/:conversationId/archive', archiveConversationValidators, validate, controller.archive);
   router.patch('/:conversationId/style', conversationStyleValidators, validate, controller.updateStyle);
   router.get('/:conversationId/messages', conversationIdValidators, validate, controller.listMessages);
   router.patch('/:conversationId/messages/:messageId/feedback', messageFeedbackValidators, validate, controller.rateMessage);

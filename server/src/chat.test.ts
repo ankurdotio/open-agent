@@ -16,6 +16,7 @@ import { ChatModel } from './models/chat.model.js';
 import { MessageModel } from './models/message.model.js';
 import { UserModel } from './models/user.model.js';
 import { ScriptedModel } from './test/scriptedModel.js';
+import { MessageDAO } from './DAO/message.dao.js';
 
 let mongo: MongoMemoryServer;
 
@@ -1045,6 +1046,221 @@ describe('conversation API', () => {
     expect((await ChatModel.findById(chat._id))?.title).toBe('New chat');
   });
 
+
+  it('filters active and archived conversations by default and via the archived query parameter', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'archive-list@example.com');
+    const user = await UserModel.findOne({ email: 'archive-list@example.com' });
+    await ChatModel.create({ userId: user?._id, title: 'Active chat' });
+    await ChatModel.create({ userId: user?._id, title: 'Archived chat', archivedAt: new Date() });
+
+    const defaultList = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
+    const activeList = await request(app).get('/api/conversation?archived=false').set('Authorization', `Bearer ${token}`);
+    const archivedList = await request(app).get('/api/conversation?archived=true').set('Authorization', `Bearer ${token}`);
+
+    expect(defaultList.status).toBe(200);
+    expect(defaultList.body.data.conversations.map((c: { title: string }) => c.title)).toEqual(['Active chat']);
+    expect(activeList.status).toBe(200);
+    expect(activeList.body.data.conversations.map((c: { title: string }) => c.title)).toEqual(['Active chat']);
+    expect(archivedList.status).toBe(200);
+    expect(archivedList.body.data.conversations.map((c: { title: string }) => c.title)).toEqual(['Archived chat']);
+  });
+
+  it('rejects invalid archived query values on conversation listing', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'invalid-archive-query@example.com');
+
+    const invalid = await request(app).get('/api/conversation?archived=maybe').set('Authorization', `Bearer ${token}`);
+    const empty = await request(app).get('/api/conversation?archived=').set('Authorization', `Bearer ${token}`);
+
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+    expect(invalid.body.error.details).toContainEqual({
+      field: 'archived',
+      message: 'archived must be "true" or "false"',
+    });
+    expect(empty.status).toBe(400);
+    expect(empty.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('archives and unarchives an owned conversation', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'archive-toggle@example.com');
+    const user = await UserModel.findOne({ email: 'archive-toggle@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    const archived = await request(app)
+      .patch(`/api/conversation/${chat._id}/archive`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ archived: true });
+
+    expect(archived.status).toBe(200);
+    expect(archived.body.data.conversation.archivedAt).toBeTruthy();
+    expect((await ChatModel.findById(chat._id))?.archivedAt).toBeInstanceOf(Date);
+
+    const unarchived = await request(app)
+      .patch(`/api/conversation/${chat._id}/archive`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ archived: false });
+
+    expect(unarchived.status).toBe(200);
+    expect(unarchived.body.data.conversation.archivedAt).toBeNull();
+    expect((await ChatModel.findById(chat._id))?.archivedAt).toBeNull();
+  });
+
+  it('rejects non-boolean archived values when archiving a conversation', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'invalid-archive-body@example.com');
+    const user = await UserModel.findOne({ email: 'invalid-archive-body@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    const stringValue = await request(app)
+      .patch(`/api/conversation/${chat._id}/archive`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ archived: 'true' });
+    const missingValue = await request(app)
+      .patch(`/api/conversation/${chat._id}/archive`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+
+    expect(stringValue.status).toBe(400);
+    expect(stringValue.body.error.code).toBe('VALIDATION_ERROR');
+    expect(stringValue.body.error.details).toContainEqual({
+      field: 'archived',
+      message: 'archived must be a boolean',
+    });
+    expect(missingValue.status).toBe(400);
+    expect(missingValue.body.error.code).toBe('VALIDATION_ERROR');
+    expect((await ChatModel.findById(chat._id))?.archivedAt).toBeNull();
+  });
+
+  it('does not allow another user to archive or unarchive a conversation', async () => {
+    const app = scriptedApp([]);
+    await register(app, 'archive-owner@example.com');
+    const otherToken = await register(app, 'archive-other@example.com');
+    const user = await UserModel.findOne({ email: 'archive-owner@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id });
+
+    const archiveAttempt = await request(app)
+      .patch(`/api/conversation/${chat._id}/archive`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ archived: true });
+
+    expect(archiveAttempt.status).toBe(404);
+    expect(archiveAttempt.body).toMatchObject({
+      success: false,
+      error: { code: 'CONVERSATION_NOT_FOUND' },
+    });
+    expect((await ChatModel.findById(chat._id))?.archivedAt).toBeNull();
+
+    await ChatModel.updateOne({ _id: chat._id }, { $set: { archivedAt: new Date() } });
+
+    const unarchiveAttempt = await request(app)
+      .patch(`/api/conversation/${chat._id}/archive`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ archived: false });
+
+    expect(unarchiveAttempt.status).toBe(404);
+    expect(unarchiveAttempt.body).toMatchObject({
+      success: false,
+      error: { code: 'CONVERSATION_NOT_FOUND' },
+    });
+    expect((await ChatModel.findById(chat._id))?.archivedAt).toBeInstanceOf(Date);
+  });
+
+  it('unarchives an archived conversation when a new message is sent to it', async () => {
+    const app = scriptedApp([new AIMessage('Welcome back.')]);
+    const token = await register(app, 'auto-unarchive@example.com');
+    const user = await UserModel.findOne({ email: 'auto-unarchive@example.com' });
+    const chat = await ChatModel.create({ userId: user?._id, title: 'Archived conversation' });
+
+    await request(app)
+      .patch(`/api/conversation/${chat._id}/archive`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ archived: true })
+      .expect(200);
+
+    const send = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Continue this chat', conversationId: chat._id.toString() });
+
+    const updatedChat = await ChatModel.findById(chat._id);
+    const activeList = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
+
+    expect(send.status).toBe(200);
+    expect(send.text).toContain('event: done');
+    expect(updatedChat?.archivedAt).toBeNull();
+    expect(activeList.status).toBe(200);
+    expect(activeList.body.data.conversations.map((c: { id: string }) => c.id)).toEqual([chat._id.toString()]);
+  });
+
+  it('preserves pinnedAt when archiving and unarchiving and sorts active and archived lists by pinnedAt', async () => {
+    const app = scriptedApp([]);
+    const token = await register(app, 'pinned-archive@example.com');
+    const user = await UserModel.findOne({ email: 'pinned-archive@example.com' });
+    const olderPinnedAt = new Date('2026-01-01T10:00:00.000Z');
+    const newerPinnedAt = new Date('2026-01-02T10:00:00.000Z');
+
+    await ChatModel.create({ userId: user?._id, title: 'Older pinned', pinnedAt: olderPinnedAt });
+    const newerPinned = await ChatModel.create({ userId: user?._id, title: 'Newer pinned', pinnedAt: newerPinnedAt });
+    await ChatModel.create({ userId: user?._id, title: 'Regular' });
+    await ChatModel.create({ userId: user?._id, title: 'Archived regular', archivedAt: new Date('2026-01-03T10:00:00.000Z') });
+
+    const initialActive = await request(app).get('/api/conversation').set('Authorization', `Bearer ${token}`);
+    expect(initialActive.status).toBe(200);
+    expect(initialActive.body.data.conversations.map((c: { title: string }) => c.title)).toEqual([
+      'Newer pinned',
+      'Older pinned',
+      'Regular',
+    ]);
+
+    const archive = await request(app)
+      .patch(`/api/conversation/${newerPinned._id}/archive`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ archived: true });
+
+    expect(archive.status).toBe(200);
+    expect(archive.body.data.conversation.archivedAt).toBeTruthy();
+    expect(archive.body.data.conversation.pinnedAt).toBe(newerPinnedAt.toISOString());
+
+    const activeAfterArchive = await request(app)
+      .get('/api/conversation?archived=false')
+      .set('Authorization', `Bearer ${token}`);
+    expect(activeAfterArchive.status).toBe(200);
+    expect(activeAfterArchive.body.data.conversations.map((c: { title: string }) => c.title)).toEqual([
+      'Older pinned',
+      'Regular',
+    ]);
+
+    const archivedList = await request(app)
+      .get('/api/conversation?archived=true')
+      .set('Authorization', `Bearer ${token}`);
+    expect(archivedList.status).toBe(200);
+    expect(archivedList.body.data.conversations.map((c: { title: string }) => c.title)).toEqual([
+      'Newer pinned',
+      'Archived regular',
+    ]);
+
+    const unarchive = await request(app)
+      .patch(`/api/conversation/${newerPinned._id}/archive`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ archived: false });
+
+    expect(unarchive.status).toBe(200);
+    expect(unarchive.body.data.conversation.archivedAt).toBeNull();
+    expect(unarchive.body.data.conversation.pinnedAt).toBe(newerPinnedAt.toISOString());
+
+    const activeAfterUnarchive = await request(app)
+      .get('/api/conversation')
+      .set('Authorization', `Bearer ${token}`);
+    expect(activeAfterUnarchive.status).toBe(200);
+    expect(activeAfterUnarchive.body.data.conversations.map((c: { title: string }) => c.title)).toEqual([
+      'Newer pinned',
+      'Older pinned',
+      'Regular',
+    ]);
+  });
   it('regenerates the latest assistant answer and replaces its token usage without creating another message', async () => {
     const app = scriptedApp(
       [
@@ -1175,6 +1391,92 @@ describe('conversation API', () => {
     expect(messages[1].content).toBe('Regenerated answer.');
   });
 
+  it('accepts only one concurrent send while the first message write is delayed', async () => {
+    let markWriteStarted!: () => void;
+    let releaseWrite!: () => void;
+
+    const writeStarted = new Promise<void>((resolve) => {
+      markWriteStarted = resolve;
+    });
+
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+
+    const app = scriptedApp([
+      new AIMessage('Initial reply.'),
+      new AIMessage('First reply.'),
+    ]);
+    const token = await register(app, 'concurrent-send-write@example.com');
+
+    const first = await request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Create a conversation.' });
+
+    const chatId = conversationIdFrom(first.text);
+
+    const originalCreate = MessageDAO.prototype.create;
+
+    vi.spyOn(MessageDAO.prototype, 'create').mockImplementation(async function (
+  this: MessageDAO,
+  input,
+) {
+      if (input.role === 'user' && input.content === 'First concurrent message.') {
+        markWriteStarted();
+        await writeGate;
+      }
+
+      return originalCreate.call(this, input);
+    });
+
+    // Start the first request immediately.
+    const firstSend = request(app)
+      .post('/api/conversation')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        conversationId: chatId,
+        content: 'First concurrent message.',
+      })
+      .then((response) => response);
+
+    // Wait until the first request reaches the delayed database write.
+    await writeStarted;
+
+    try {
+      const secondSend = await request(app)
+        .post('/api/conversation')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          conversationId: chatId,
+          content: 'Second concurrent message.',
+        });
+
+      expect(secondSend.status).toBe(409);
+      expect(secondSend.body.error.code).toBe('GENERATION_IN_PROGRESS');
+    } finally {
+      releaseWrite();
+    }
+
+    const firstResponse = await firstSend;
+
+    const messages = await MessageModel.find({ chatId }).sort({
+      createdAt: 1,
+      _id: 1,
+    });
+
+    expect(firstResponse.status).toBe(200);
+    expect(firstResponse.text).toContain('event: done');
+
+    expect(messages).toHaveLength(4);
+    expect(messages.map((message) => message.content)).toEqual([
+      'Create a conversation.',
+      'Initial reply.',
+      'First concurrent message.',
+      'First reply.',
+    ]);
+  });
+
   it('rejects a concurrent regeneration while another regeneration owns the generation guard', async () => {
     let markGenerationStarted!: () => void;
     let releaseGeneration!: () => void;
@@ -1287,6 +1589,7 @@ describe('conversation API', () => {
       userId: user?._id,
       role: 'user',
       content: 'First question.',
+      createdAt: new Date('2026-01-01T10:00:00.000Z'),
     });
 
     await MessageModel.create({
@@ -1294,6 +1597,7 @@ describe('conversation API', () => {
       userId: user?._id,
       role: 'assistant',
       content: 'First answer.',
+      createdAt: new Date('2026-01-01T10:00:01.000Z'),
     });
 
     await MessageModel.create({
@@ -1301,6 +1605,7 @@ describe('conversation API', () => {
       userId: user?._id,
       role: 'user',
       content: 'Second question.',
+      createdAt: new Date('2026-01-01T10:00:02.000Z'),
     });
 
     const response = await request(app)
